@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict';
+import * as childProcess from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { HANDED_ON, isFileModule, namesIt, reachedFrom, readSource, WAYS_TO_START, type SourceRead } from './testFixtures/sourceReader.js';
+
+const SOURCE = dirname(fileURLToPath(import.meta.url));
+const ENTRY = 'picksMain.ts';
+const TAKE_RUN = 'takeRun.ts';
+const LOCK_STEP = 'kernelGuard.ts';
+const SECRET_NAMES = ['secrets', 'agents-keystores', 'OSPEX_TAKE_PASSWORD_FILE'];
+const STARTERS = ['child_process', 'cluster', 'worker_threads'];
+const NOT_A_WAY_TO_START = ['ChildProcess', '_forkChild', 'default'];
+
+const program = (): Map<string, SourceRead> => reachedFrom(ENTRY, (file) => readFileSync(join(SOURCE, file), 'utf8'));
+
+function readOf(reached: Map<string, SourceRead>, file: string): SourceRead {
+  const read = reached.get(file);
+  assert.ok(read, `${file} is not among ${[...reached.keys()].join(' ')}`);
+  return read;
+}
+
+test("by the source, read as TypeScript reads it: the file that starts take brings in no module of files", () => {
+  const reached = program();
+  const { modules } = readOf(reached, TAKE_RUN);
+  assert.deepEqual(modules.filter(isFileModule), []);
+  assert.deepEqual(modules.filter((name) => !name.startsWith('.')).sort(), ['child_process', 'path', 'readline', 'zod']);
+  assert.deepEqual(readOf(reached, 'pickFile.ts').modules.filter(isFileModule), ['fs']);
+});
+
+test('by the source, read as TypeScript reads it: one start in the file that runs take, one in the lock, and none elsewhere', () => {
+  const starting = [...program()].filter(([, { modules }]) => modules.some((name) => STARTERS.includes(name)));
+  assert.deepEqual(new Map(starting.map(([file, { starts }]) => [file, starts])), new Map([[TAKE_RUN, ['spawn']], [LOCK_STEP, ['spawnSync']]]));
+  assert.deepEqual(Object.keys(childProcess).filter((name) => !NOT_A_WAY_TO_START.includes(name)).sort(), WAYS_TO_START);
+});
+
+test('by the source, read as TypeScript reads it: every module is brought in by a plain name', () => {
+  const unnamed = [...program()].flatMap(([file, { unnamedLoads }]) => unnamedLoads.map((load) => `${file}: ${load}`));
+  assert.deepEqual(unnamed, []);
+});
+
+for (const name of SECRET_NAMES) {
+  test(`by the source, read as TypeScript reads it: one file names ${name}`, () => {
+    const naming = [...program()].filter(([, read]) => namesIt(read, name));
+    assert.deepEqual(naming.map(([file]) => file), [TAKE_RUN]);
+  });
+}
+
+const fileModulesOf = (text: string): string[] => readSource(text).modules.filter(isFileModule);
+const startsOf = (text: string): string[] => readSource(text).starts;
+const unnamedOf = (text: string): string[] => readSource(text).unnamedLoads;
+const secretsOf = (text: string): string[] => SECRET_NAMES.filter((name) => namesIt(readSource(text), name));
+
+/** A made-up text with the shape that the reader is there to catch, and one that differs in that shape alone. */
+interface Control {
+  shape: string;
+  read: (text: string) => string[];
+  text: string;
+  caught: string[];
+  beside: string;
+  passes: string[];
+}
+
+const FROM_CHILD_PROCESS = "from 'node:child_process';\n";
+const ONE_START = `import { spawn } ${FROM_CHILD_PROCESS}spawn('a');`;
+
+const CONTROLS: Control[] = [
+  {
+    shape: 'an import in double quotes',
+    read: fileModulesOf,
+    text: 'import { readFileSync } from "node:fs";',
+    caught: ['fs'],
+    beside: 'import { join } from "node:path";',
+    passes: [],
+  },
+  {
+    shape: 'a bare fs',
+    read: fileModulesOf,
+    text: "import { readFileSync } from 'fs';",
+    caught: ['fs'],
+    beside: "import { join } from 'path';",
+    passes: [],
+  },
+  {
+    shape: 'a part of fs',
+    read: fileModulesOf,
+    text: "import { readFile } from 'node:fs/promises';",
+    caught: ['fs/promises'],
+    beside: "import { setTimeout } from 'node:timers/promises';",
+    passes: [],
+  },
+  {
+    shape: 'an import( of fs inside a template',
+    read: fileModulesOf,
+    text: 'const text = `${(await import("fs")).readFileSync(path)}`;',
+    caught: ['fs'],
+    beside: 'const text = `${(await import("path")).basename(path)}`;',
+    passes: [],
+  },
+  {
+    shape: 'a require( of fs inside a template',
+    read: fileModulesOf,
+    text: "const text = `${require('fs').readFileSync(path)}`;",
+    caught: ['fs'],
+    beside: "const text = `${require('path').basename(path)}`;",
+    passes: [],
+  },
+  {
+    shape: 'a second kind of start',
+    read: startsOf,
+    text: `import { execFile, spawn } ${FROM_CHILD_PROCESS}spawn('a');\nexecFile('b');`,
+    caught: ['spawn', 'execFile'],
+    beside: ONE_START,
+    passes: ['spawn'],
+  },
+  {
+    shape: 'a start by another name',
+    read: startsOf,
+    text: `import { spawn, exec as run } ${FROM_CHILD_PROCESS}spawn('a');\nrun('b');`,
+    caught: ['spawn', 'exec'],
+    beside: `import { spawn, exec as run } ${FROM_CHILD_PROCESS}spawn('a');`,
+    passes: ['spawn'],
+  },
+  {
+    shape: 'a start by the whole module',
+    read: startsOf,
+    text: `import * as programs ${FROM_CHILD_PROCESS}programs.fork('a');\nprograms['execSync']('b');`,
+    caught: ['fork', 'execSync'],
+    beside: `import * as programs ${FROM_CHILD_PROCESS}programs.fork('a');`,
+    passes: ['fork'],
+  },
+  {
+    shape: 'a way to start that is handed on',
+    read: startsOf,
+    text: `import { spawn } ${FROM_CHILD_PROCESS}const go = spawn;\ngo('a');\ngo('b');`,
+    caught: [`spawn${HANDED_ON}`],
+    beside: ONE_START,
+    passes: ['spawn'],
+  },
+  {
+    shape: "a folder's name in double quotes",
+    read: secretsOf,
+    text: 'const folder = join(home, "secrets");',
+    caught: ['secrets'],
+    beside: 'const folder = join(home, "secretary");',
+    passes: [],
+  },
+  {
+    shape: "a folder's name in a template",
+    read: secretsOf,
+    text: 'const folder = join(home, `agents-keystores`);',
+    caught: ['agents-keystores'],
+    beside: 'const folder = join(home, `agents`);',
+    passes: [],
+  },
+  {
+    shape: "a folder's name between two parts of a template",
+    read: secretsOf,
+    text: 'const file = `${home}/secrets/${label}.password`;',
+    caught: ['secrets'],
+    beside: 'const file = `${home}/picks/${label}.password`;',
+    passes: [],
+  },
+  {
+    shape: "a folder's name at the start of a template",
+    read: secretsOf,
+    text: 'const file = `secrets/${label}.password`;',
+    caught: ['secrets'],
+    beside: 'const file = `picks/${label}.password`;',
+    passes: [],
+  },
+  {
+    shape: "the setting's name with no quotes",
+    read: secretsOf,
+    text: 'const file = process.env.OSPEX_TAKE_PASSWORD_FILE;',
+    caught: ['OSPEX_TAKE_PASSWORD_FILE'],
+    beside: 'const file = process.env.OSPEX_TAKE_MAIN;',
+    passes: [],
+  },
+  {
+    shape: 'a require( of a name that is not a plain string',
+    read: unnamedOf,
+    text: "const files = require('f' + 's');",
+    caught: ["require('f' + 's')"],
+    beside: "const paths = require('path');",
+    passes: [],
+  },
+  {
+    shape: 'an import( of a name that is not a plain string',
+    read: unnamedOf,
+    text: 'const files = await import(`${name}`);',
+    caught: ['import(`${name}`)'],
+    beside: 'const paths = await import(`path`);',
+    passes: [],
+  },
+  {
+    shape: 'a module asked of Node itself',
+    read: unnamedOf,
+    text: "const files = process.getBuiltinModule('fs');",
+    caught: ['getBuiltinModule'],
+    beside: "const version = process.versions['node'];",
+    passes: [],
+  },
+];
+
+for (const { shape, read, text, caught, beside, passes } of CONTROLS) {
+  test(`by the source, the control: the reader catches ${shape}`, () => {
+    assert.deepEqual(read(text), caught);
+    assert.deepEqual(read(beside), passes);
+  });
+}
+
+test('by the source, the control: the reader follows an import whatever its quotes and its form, and none for types alone', () => {
+  const files: Record<string, string> = {
+    'main.ts': [
+      'import { a } from "./one.js";',
+      "export * from './folder/two.js';",
+      'await import(`./three.js`);',
+      'import "node:path";',
+      'import type { b } from "./five.js";',
+    ].join('\n'),
+    'one.ts': 'export const a = 1;',
+    'folder/two.ts': 'import "../four.js";',
+    'three.ts': 'import { a } from "./main.js";',
+    'four.ts': '',
+    'five.ts': '',
+  };
+  const reached = reachedFrom('main.ts', (file) => files[file] ?? assert.fail(`${file} was asked for`));
+  assert.deepEqual([...reached.keys()].sort(), ['folder/two.ts', 'four.ts', 'main.ts', 'one.ts', 'three.ts']);
+});
