@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync,
   realpathSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import { canonicalize, sha256Hex } from './canonical.js';
 import { installBytesNoClobber, nodeArtifactFs } from './fireArtifactSink.js';
+import { takeKernelGuard } from './kernelGuard.js';
 
 const ownerSchema = z.object({
   nonce: z.string().regex(/^[0-9a-f]{64}$/), pid: z.number().int().positive().max(2_147_483_647),
@@ -99,13 +99,9 @@ export class LocalProcessLock {
       if (!guard.isFile() || guard.nlink !== 1) throw new Error('guard must be a private regular file');
       this.#guardInode = guard.ino; this.#guardDevice = guard.dev;
       phase = 'acquiring the kernel guard';
-      // flock(2) locks the shared open file description. Exiting this short helper
-      // does NOT unlock the fd retained here; Node exit/SIGKILL/reboot does.
-      const result = spawnSync('/usr/bin/flock', ['--exclusive', '--nonblock', '3'], {
-        stdio: ['ignore', 'ignore', 'ignore', fd], timeout: 5_000,
-      });
-      if (result.status === 1) throw new LocalProcessLockError('LOCK_BUSY', `${label}: another process holds the kernel guard; a live owner or startup is already in progress`);
-      if (result.error || result.status !== 0) throw new LocalProcessLockError('LOCK_UNSUPPORTED', `${label}: cannot acquire kernel exclusion; /usr/bin/flock must be available and working`);
+      const kernel = takeKernelGuard(fd);
+      if (kernel === 'busy') throw new LocalProcessLockError('LOCK_BUSY', `${label}: another process holds the kernel guard; a live owner or startup is already in progress`);
+      if (kernel === 'unsupported') throw new LocalProcessLockError('LOCK_UNSUPPORTED', `${label}: cannot acquire kernel exclusion; /usr/bin/flock must be available and working`);
       this.#fd = fd; this.checkGuard();
       phase = 'persisting the kernel guard';
       fsyncSync(fd); nodeArtifactFs.syncDir(root);
