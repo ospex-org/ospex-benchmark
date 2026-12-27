@@ -5,6 +5,7 @@ import type { BaselineDecision, GameBundle, SlateBundle } from './types.js';
  * "Deterministic baselines and paired design"). Pure versioned code: no
  * model call, no randomness, byte-stable output for identical input.
  * Every version records the common-cutoff decision track only.
+ * This is the frozen record of policies v0.1 to v0.3: new cohorts use `src/baselineRules.ts`.
  *
  * - `baselines-v0.1.0` — six policies: favorite/underdog/home/away
  *   moneyline, over/under at the designated total.
