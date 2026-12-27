@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -1145,3 +1145,110 @@ for (const state of ['filled', 'started']) {
       assert.equal(bench.calls().length, 1);
     }));
 }
+
+const NO_PERMISSION = 0o000;
+const ownerCanBeRefused = {
+  skip: process.platform !== 'linux' ? 'this system has no such file' : process.getuid?.() === 0 ? 'root reads every file' : false,
+};
+
+const CANNOT_BE_READ: { name: string; options: { skip: string | boolean }; change: (path: string) => void }[] = [
+  {
+    name: 'a folder at its path',
+    options: { skip: false },
+    change: (path) => {
+      unlinkSync(path);
+      mkdirSync(path);
+    },
+  },
+  { name: 'a file that its owner cannot read', options: ownerCanBeRefused, change: (path) => chmodSync(path, NO_PERMISSION) },
+];
+
+for (const { name, options, change } of CANNOT_BE_READ) {
+  test(`a file that cannot be read, by any error: ${name} is for a person, and the pick is never decided or run`, options, () =>
+    Bench.use(async (bench) => {
+      await bench.pass(FAVORITE);
+      assert.equal(bench.pick(FAVORITE_PICK).status, 'free');
+      change(join(bench.picks, `${FAVORITE_PICK}.json`));
+      const { code, out, err } = await bench.pass(['--game', BLAZERS_AT_PISTONS]);
+      assert.equal(code, 0);
+      assert.deepEqual(out.filter(({ pick }) => pick === FAVORITE_PICK).map(({ done, status }) => [done, status]), [['for a person', null]]);
+      assert.ok(err.some((line) => line.startsWith(`${FAVORITE_PICK}: for a person: `) && line.includes('cannot be read')));
+      assert.deepEqual((await bench.pass(FAVORITE)).out.map(({ done }) => done), ['for a person']);
+      const later = bench.calls().slice(1).map(({ argv }) => argv[1]);
+      assert.deepEqual(later, ENTRANTS.filter((id) => id !== 'baseline-favorite').map((id) => `ospex-${id}`));
+    }));
+}
+
+test('a repeated ask is on the disk before its run: take finds it marked as not yet answered, and the pick fixed', () =>
+  Bench.use(async (bench) => {
+    bench.answers(NO_QUOTE);
+    assert.equal((await bench.pass(FAVORITE)).out[0]?.status, 'free');
+    await bench.pass(FAVORITE);
+    assert.deepEqual(bench.calls().map(askedOf), [FIRST_ASKED, FIRST_ASKED]);
+    const kept = bench.calls()[1]?.kept;
+    assert.equal(kept?.status, 'fixed');
+    assert.deepEqual(kept?.asked.map(({ side, lineTicks, answered }) => [side, lineTicks, answered]), [['home', -20, false]]);
+  }));
+
+test('a repeated ask is on the disk before its run: a pass that is killed in that run leaves the pick fixed', () =>
+  Bench.use(async (bench) => {
+    bench.answers(NO_QUOTE);
+    assert.equal((await bench.pass(FAVORITE)).out[0]?.status, 'free');
+    bench.answers({ ...NO_QUOTE, holds: true });
+    const killed = bench.passInItsOwnProcess(FAVORITE);
+    const end = ended(killed);
+    await until('the second run', () => bench.calls().length === 2);
+    killed.kill('SIGKILL');
+    bench.release();
+    await end;
+    unlinkSync(join(bench.picks, 'pass.lock.held'));
+    const { status, asked } = bench.pick(FAVORITE_PICK);
+    assert.deepEqual([status, asked.map(({ answered }) => answered)], ['fixed', [false]]);
+
+    bench.board = movedPistonsBoard();
+    await bench.pass(FAVORITE);
+    assert.deepEqual(bench.calls().map(askedOf), [FIRST_ASKED, FIRST_ASKED, FIRST_ASKED]);
+  }));
+
+test("what take is started with: none of the options that node gave the pass, and never --init, over a first run and a fixed pick's", () =>
+  Bench.use(async (bench) => {
+    bench.answers(NOT_KNOWN);
+    for (const run of ['a first run', "a fixed pick's"]) {
+      const pass = bench.realRun(FAVORITE);
+      assert.ok(pass.spawnargs.includes('--import'));
+      const { code, err } = await ended(pass);
+      assert.equal(code, 0, err);
+      assert.equal(bench.pick(FAVORITE_PICK).status, 'fixed', run);
+    }
+    const calls = bench.calls();
+    assert.deepEqual(calls.map(askedOf), [FIRST_ASKED, FIRST_ASKED]);
+    assert.deepEqual(calls.map(({ execArgv }) => execArgv), [[], []]);
+    assert.deepEqual(calls.flatMap(({ argv }) => argv.filter((argument) => argument.startsWith('--init'))), []);
+  }));
+
+const TWENTY_MINUTES_IN_MS = 1_200_000;
+
+test('what take is started with: the limit of a real run is twenty minutes', () =>
+  Bench.use(async (bench) => {
+    bench.recordLimits();
+    const { code, err } = await ended(bench.realRun(FAVORITE));
+    assert.equal(code, 0, err);
+    assert.equal(bench.calls().length, 1);
+    assert.deepEqual(bench.limits(), [String(TWENTY_MINUTES_IN_MS)]);
+  }));
+
+test("pick'em: a spread of 0 is asked with its line by all four, and the home team is the favorite", () =>
+  Bench.use(async (bench) => {
+    bench.board = boardWith('nba', BLAZERS_AT_PISTONS, (game) => {
+      lineOf(game, 'spread').lineTicks = 0;
+    });
+    const { code, out } = await bench.pass(['--game', BLAZERS_AT_PISTONS]);
+    assert.equal(code, 0);
+    assert.deepEqual(bench.calls().slice(0, SIDE_ENTRANTS.length).map(({ argv }) => argv), [
+      expectedArgv(bench.home, 'baseline-home', BLAZERS_AT_PISTONS, 'spread', 'home', '0'),
+      expectedArgv(bench.home, 'baseline-away', BLAZERS_AT_PISTONS, 'spread', 'away', '0'),
+      expectedArgv(bench.home, 'baseline-favorite', BLAZERS_AT_PISTONS, 'spread', 'home', '0'),
+      expectedArgv(bench.home, 'baseline-underdog', BLAZERS_AT_PISTONS, 'spread', 'away', '0'),
+    ]);
+    assert.deepEqual(out.map(({ entrant, done }) => [entrant, done]), ENTRANTS.map((entrant) => [entrant, 'ran take']));
+  }));
