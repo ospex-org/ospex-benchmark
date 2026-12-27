@@ -118,9 +118,9 @@ function statusAfter({ problem, state, refusal, orderHash }: TakeEnding): PickSt
   if (problem !== null) return 'fixed';
   if (state === 'filled' || state === 'started') return 'final';
   if (state === 'refused' && refusal !== null && FOR_A_PERSON.has(refusal)) return 'for a person';
-  if (orderHash !== null) return 'fixed';
+  if (orderHash !== null || (refusal !== null && ORDER_MAY_EXIST.has(refusal))) return 'fixed';
   if (state === 'no quote') return 'free';
-  return state === 'refused' && refusal !== null && !ORDER_MAY_EXIST.has(refusal) ? 'free' : 'fixed';
+  return state === 'refused' && refusal !== null ? 'free' : 'fixed';
 }
 
 function sameEnding(a: TakeEnding, b: TakeEnding): boolean {

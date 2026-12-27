@@ -8,7 +8,7 @@ import { DEFAULT_OSPEX_API_URL, describeErrorWithStack, envValue } from './confi
 import { printError, printLine } from './console.js';
 import { takeKernelGuard } from './kernelGuard.js';
 import { decisionOf, newPick, readPick, withNoBet, type Ask, type PickFile, type PickName } from './pickFile.js';
-import { now, placePick, saves, type Placement } from './pickPlacement.js';
+import { now, placePick, saves, standingBeside, type Placement } from './pickPlacement.js';
 import { jsonLine, plainLines, type PickReport } from './picksReport.js';
 import { marketSchema, readGame, type BoardBlock, type GameRead } from './publicBoard.js';
 import { RUN_LIMIT_MS } from './takeRun.js';
@@ -205,6 +205,8 @@ async function settle(
   decision: DecisionAt,
   tell: (report: PickReport) => void,
 ): Promise<void> {
+  const standing = standingBeside(placement.picks, pick);
+  if (standing !== null) return tell({ pick, done: 'for a person', file, standing });
   if (file?.status === 'final') return tell({ pick, done: 'final already', file });
   if (file?.status === 'for a person') return tell({ pick, done: 'for a person', file });
   if (decision.kind === 'bet') {
@@ -228,6 +230,7 @@ async function place(
 ): Promise<void> {
   const placed = await placePick(placement, pick, known, { side, lineTicks, rules, board });
   if (!placed.ran) {
+    if (placed.standing !== null) return tell({ pick, done: 'for a person', file: known, standing: placed.standing });
     throw new PassStopped(`${decisionOf(pick)}: its file could not be written, so take was not started. The pass ends here.`);
   }
   tell({ pick, done: 'ran take', file: placed.file, ending: placed.ending });

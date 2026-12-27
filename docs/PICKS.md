@@ -53,12 +53,21 @@ A pick has one name for good, such as `baseline-home.778.moneyline`: the entrant
 market. `take` places at most one bet under one name, so asking again under the same name cannot make a
 second bet.
 
+An entrant has one side market in a game, for good: the moneyline or the spread. Once a file is there for an
+entrant and a game under one of the two, whatever its state, no pass decides, writes or asks anything for them
+under the other. It says so, as for a person. The total is a market of its own: it stops no side market, and
+no side market stops it.
+
 ## What a pass does
 
 1. It takes the lock. One pass runs at a time under one `OSPEX_AGENTS_HOME`, whatever the game.
 2. It runs again each pick of the game that is fixed, with what was asked before.
 3. It reads the board once, up to the page that holds the game.
 4. It decides the picks that are free, and runs `take` for each bet.
+
+The board has one listing for each league. A listed game is used only where its league is the league that was
+asked. A listing that gives the game with another league counts as not read, and the other listings are still
+read.
 
 A market is offered only when the board shows it whole: the list of the game's markets is complete, all of
 them were read, and exactly one line has a price on both sides. Otherwise there is no bet on that market,
@@ -82,6 +91,12 @@ A pick's file holds what was asked, the board that it was decided from, and how 
 goes to the disk before `take` starts. So a pass that is cut off leaves its pick fixed. A file that cannot be
 read is for a person: it may hold a bet.
 
+When a pick is for a person because a file of the other side market stands, look at which league the game is
+in. If the file is of that league's side market, there is nothing to do. If it is of the wrong one and its
+status is `free`, no order was made under it: a person can take it out of `picks/`, and the next pass decides
+the game anew. In any other state leave it where it is. A bet may stand under it, and the entrant gets no
+other bet on a side of that game.
+
 ## What it prints
 
 Stdout gets one line of JSON for each pick that it ran or decided:
@@ -89,7 +104,8 @@ Stdout gets one line of JSON for each pick that it ran or decided:
 - `pick`, `entrant`, `game` and `market`;
 - `done`: `ran take`, `no bet`, `final already` or `for a person`;
 - `reason`: why there is no bet, why the answer of `take` cannot be used, or what a person has to look at;
-- `status`: the status in the table above, or null for a pick with no bet and for a file that cannot be read;
+- `status`: the status in the table above, or null for a pick with no bet, for one with no file, and for a file
+  that cannot be read;
 - `asked`: what `take` was asked last: the side, the line in tenths of a point and the stake;
 - `exitCode` and `result`: the exit code of `take`, and its own line as an object.
 

@@ -6,7 +6,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BASELINE_RULES_PARTICIPANTS } from './baselineRules.js';
 import { kernelLock, type PassLock } from './picksMain.js';
-import type { BoardGame } from './publicBoard.js';
+import { placePick, type Placed } from './pickPlacement.js';
+import { offerOf, type BoardGame, type SideName } from './publicBoard.js';
 import {
   Bench,
   capturedBoard,
@@ -20,8 +21,11 @@ import {
   type League,
   type Listing,
   type PageAnswer,
+  type PassEnd,
   type StandInAnswer,
 } from './testFixtures/picksBench.js';
+import { RUN_LIMIT_MS } from './takeRun.js';
+import type { MarketKey } from './types.js';
 
 const STARS_AT_CANADIENS = '778';
 const BLAZERS_AT_PISTONS = '769';
@@ -875,3 +879,269 @@ test('what it says: an account that is short is named, with what it needs', () =
     assert.deepEqual(Object.keys(out[0] ?? {}), ['pick', 'entrant', 'game', 'market', 'done', 'reason', 'status', 'asked', 'exitCode', 'result']);
     assert.deepEqual(out[0]?.asked, { side: 'home', lineTicks: -20, stake: '0.01' });
   }));
+
+const STARS = ['--game', STARS_AT_CANADIENS];
+const STARS_SPREAD = '15';
+const STARS_TOTAL = '55';
+const SIDE_ENTRANTS = ENTRANTS.filter((entrant) => !TOTAL_ENTRANTS.includes(entrant));
+const starsPick = (entrant: string, market: MarketKey): string => `${entrant}.${STARS_AT_CANADIENS}.${market}`;
+const starsGame = (): BoardGame => gameOf(changed('nhl', () => undefined), STARS_AT_CANADIENS);
+
+/** The captured board with the Stars at the Canadiens on the listings named alone, each time with the league given. */
+function starsListed(leagueOn: Partial<Record<League, League>>, change: (game: BoardGame) => void = () => undefined): Record<League, PageAnswer[]> {
+  const board = capturedBoard();
+  for (const listing of ['nba', 'nhl'] as const) {
+    const league = leagueOn[listing];
+    const stars = starsGame();
+    change(stars);
+    board[listing][0] = page(
+      changed(listing, (captured) => {
+        captured.games = captured.games.filter(({ gameId }) => gameId !== STARS_AT_CANADIENS);
+        if (league !== undefined) captured.games.push({ ...stars, league });
+      }),
+    );
+  }
+  return board;
+}
+
+/** What take is asked for the six entrants of the Stars at the Canadiens, at the captured lines. */
+const starsAsked = (home: string, market: MarketKey, line: string | null): string[][] => [
+  expectedArgv(home, 'baseline-home', STARS_AT_CANADIENS, market, 'home', line),
+  expectedArgv(home, 'baseline-away', STARS_AT_CANADIENS, market, 'away', line),
+  expectedArgv(home, 'baseline-favorite', STARS_AT_CANADIENS, market, 'away', line),
+  expectedArgv(home, 'baseline-underdog', STARS_AT_CANADIENS, market, 'home', line),
+  expectedArgv(home, 'baseline-over', STARS_AT_CANADIENS, 'total', 'over', STARS_TOTAL),
+  expectedArgv(home, 'baseline-under', STARS_AT_CANADIENS, 'total', 'under', STARS_TOTAL),
+];
+
+const WRONG_LEAGUE: { listing: League; leagueOn: Partial<Record<League, League>>; league: League }[] = [
+  { listing: 'nba', leagueOn: { nba: 'nhl' }, league: 'nhl' },
+  { listing: 'nhl', leagueOn: { nhl: 'nba' }, league: 'nba' },
+];
+
+for (const { listing, leagueOn, league } of WRONG_LEAGUE) {
+  test(`the league that was asked: a game that the ${listing} listing alone gives, with the league ${league}, is not read`, () =>
+    Bench.use(async (bench) => {
+      bench.board = starsListed(leagueOn);
+      const { code, out, err } = await bench.pass(STARS);
+      assert.deepEqual([code, out, bench.calls(), readdirSync(bench.picks)], [1, [], [], []]);
+      assert.equal(err.length, 1);
+      assert.match(err[0] ?? '', new RegExp(`^The board was not read: ${listing}: .*league "${league}"\\. No free pick was decided\\.$`));
+      assert.deepEqual([...new Set(bench.requests.map((request) => request.split(' ')[0]))], ['nba', 'nhl']);
+    }));
+}
+
+test('the league that was asked, the control: beside the same wrong row, the game on the listing of its own league is used', () =>
+  Bench.use(async (bench) => {
+    bench.board = starsListed({ nba: 'nhl', nhl: 'nhl' });
+    const { code } = await bench.pass(STARS);
+    const calls = bench.calls();
+    assert.equal(code, 0);
+    assert.deepEqual(calls.filter((call) => flagOf(call, '--market') === 'spread'), []);
+    assert.deepEqual(calls.map(({ argv }) => argv), starsAsked(bench.home, 'moneyline', null));
+    assert.deepEqual(bench.requests, ['nba', 'nhl']);
+  }));
+
+const WITH_THE_NBA = { nba: 'nba' } as const;
+const WITH_THE_NHL = { nhl: 'nhl' } as const;
+
+interface FirstFile {
+  name: string;
+  ending: StandInAnswer;
+  status: string;
+  change?: (game: BoardGame) => void;
+  spoilt?: boolean;
+}
+
+const FIRST_FILES: FirstFile[] = [
+  { name: 'final, with its bet filled', ending: FILLED, status: 'final' },
+  {
+    name: 'free, with a reason for no bet alone',
+    ending: FILLED,
+    status: 'free',
+    change: (game) => {
+      delete lineOf(game, 'moneyline').sides.away;
+    },
+  },
+  { name: 'fixed', ending: NOT_KNOWN, status: 'fixed' },
+  { name: 'for a person', ending: refused('ANOTHER_PICK'), status: 'for a person' },
+  { name: 'one that cannot be read', ending: FILLED, status: 'final', spoilt: true },
+];
+
+/** A first pass on the NHL listing: it leaves the side entrants' files as the case has them, and both totals final. */
+async function firstPass(bench: Bench, { ending, status, change, spoilt }: FirstFile): Promise<void> {
+  bench.board = starsListed(WITH_THE_NHL, change);
+  bench.answers(...SIDE_ENTRANTS.map(() => ending), FILLED);
+  assert.equal((await bench.pass(STARS)).code, 0);
+  for (const entrant of SIDE_ENTRANTS) assert.equal(bench.pick(starsPick(entrant, 'moneyline')).status, status);
+  for (const entrant of TOTAL_ENTRANTS) assert.equal(bench.pick(starsPick(entrant, 'total')).status, 'final');
+  if (spoilt === true) for (const entrant of SIDE_ENTRANTS) writeFileSync(join(bench.picks, `${starsPick(entrant, 'moneyline')}.json`), '');
+  bench.answers(ending);
+}
+
+/** One entrant's market was never asked and never written, and both outputs give it to a person with the file that stands. */
+function assertStopped(bench: Bench, { code, out, err }: PassEnd, entrant: string, stopped: MarketKey, standing: MarketKey): void {
+  const name = starsPick(entrant, stopped);
+  const stands = starsPick(entrant, standing);
+  assert.equal(code, 0);
+  assert.deepEqual(bench.calls().filter((call) => flagOf(call, '--decision') === name), []);
+  assert.equal(existsSync(join(bench.picks, `${name}.json`)), false);
+  assert.deepEqual(out.filter(({ pick }) => pick === name).map(({ done, status, asked }) => [done, status, asked]), [['for a person', null, null]]);
+  assert.ok(out.some(({ pick, reason }) => pick === name && String(reason).includes(stands)), stands);
+  assert.ok(err.some((line) => line.startsWith(`${name}: for a person: `) && line.includes(join(bench.picks, `${stands}.json`))), err.join('\n'));
+}
+
+for (const first of FIRST_FILES) {
+  test(`one side market, for good: beside a file of the moneyline that is ${first.name}, the spread is never asked or written`, () =>
+    Bench.use(async (bench) => {
+      await firstPass(bench, first);
+      const files = readdirSync(bench.picks).sort();
+      const totals = TOTAL_ENTRANTS.map((entrant) => bench.pickText(starsPick(entrant, 'total')));
+      const before = bench.calls().length;
+      bench.board = starsListed(WITH_THE_NBA);
+      const end = await bench.pass(STARS);
+      for (const entrant of SIDE_ENTRANTS) assertStopped(bench, end, entrant, 'spread', 'moneyline');
+      const again = first.status === 'fixed' ? SIDE_ENTRANTS.map((entrant) => starsPick(entrant, 'moneyline')) : [];
+      assert.deepEqual(bench.calls().slice(before).map((call) => flagOf(call, '--decision')), again);
+      assert.deepEqual(readdirSync(bench.picks).sort(), files);
+      assert.deepEqual(TOTAL_ENTRANTS.map((entrant) => bench.pickText(starsPick(entrant, 'total'))), totals);
+    }));
+
+  test(`one side market, for good: and never with --entrant either, beside a file that is ${first.name}`, () =>
+    Bench.use(async (bench) => {
+      await firstPass(bench, first);
+      bench.board = starsListed(WITH_THE_NBA);
+      for (const entrant of SIDE_ENTRANTS) {
+        assertStopped(bench, await bench.pass([...STARS, '--entrant', entrant]), entrant, 'spread', 'moneyline');
+      }
+    }));
+}
+
+test('one side market, for good, the control: on the same board a game with no files gets its six runs', () =>
+  Bench.use(async (bench) => {
+    bench.board = starsListed(WITH_THE_NBA);
+    assert.equal((await bench.pass(STARS)).code, 0);
+    assert.deepEqual(bench.calls().map(({ argv }) => argv), starsAsked(bench.home, 'spread', STARS_SPREAD));
+  }));
+
+test('one side market, for good: beside a file of the spread, the moneyline is never asked or written', () =>
+  Bench.use(async (bench) => {
+    bench.answers(FILLED);
+    bench.board = starsListed(WITH_THE_NBA);
+    await bench.pass(STARS);
+    bench.board = capturedBoard();
+    const end = await bench.pass(STARS);
+    for (const entrant of SIDE_ENTRANTS) assertStopped(bench, end, entrant, 'moneyline', 'spread');
+    assert.equal(bench.calls().length, ENTRANTS.length);
+  }));
+
+test('one side market, for good: a reason for no bet is never written under the other name', () =>
+  Bench.use(async (bench) => {
+    bench.answers(FILLED);
+    await bench.pass(STARS);
+    bench.board = starsListed(WITH_THE_NBA, (game) => {
+      homeSide(game).complete = false;
+    });
+    const end = await bench.pass(STARS);
+    for (const entrant of SIDE_ENTRANTS) assertStopped(bench, end, entrant, 'spread', 'moneyline');
+  }));
+
+const HOME_ON_STARS = [...STARS, '--entrant', 'baseline-home'];
+const HOME_MONEYLINE = starsPick('baseline-home', 'moneyline');
+const HOME_SPREAD = starsPick('baseline-home', 'spread');
+
+test('one side market, for good: where files of both are there already, neither is asked again, a fixed one included', () =>
+  Bench.use(async (bench) => {
+    bench.answers(NOT_KNOWN);
+    await bench.pass(HOME_ON_STARS);
+    writeFileSync(join(bench.picks, `${HOME_SPREAD}.json`), bench.pickText(HOME_MONEYLINE).replaceAll('moneyline', 'spread'));
+    const { code, out } = await bench.pass(HOME_ON_STARS);
+    assert.equal(code, 0);
+    assert.deepEqual(out.map(({ pick, done, status }) => [pick, done, status]), [
+      [HOME_MONEYLINE, 'for a person', 'fixed'],
+      [HOME_SPREAD, 'for a person', 'fixed'],
+    ]);
+    assert.equal(bench.calls().length, 1);
+  }));
+
+test('one side market, for good: the part that places a pick holds to it, whoever decided the pick', () =>
+  Bench.use(async (bench) => {
+    const entrant = 'another-entrant';
+    const { block } = changed('nhl', () => undefined);
+    const place = (market: MarketKey, side: SideName): Promise<Placed> => {
+      const offer = offerOf(starsGame(), market);
+      assert.ok(offer.offered);
+      const ask = { side, lineTicks: offer.line.lineTicks, rules: 'other-rules', board: { block, line: offer.line } };
+      const take = { main: bench.main, home: bench.home, limitMs: RUN_LIMIT_MS };
+      return placePick({ picks: bench.picks, take, say: () => undefined }, { entrant, game: STARS_AT_CANADIENS, market }, null, ask);
+    };
+    assert.equal((await place('moneyline', 'home')).ran, true);
+    assert.deepEqual(await place('spread', 'home'), { ran: false, standing: { entrant, game: STARS_AT_CANADIENS, market: 'moneyline' } });
+    assert.equal((await place('total', 'over')).ran, true);
+    const names = (['moneyline', 'total'] as const).map((market) => starsPick(entrant, market));
+    assert.deepEqual(bench.calls().map((call) => flagOf(call, '--decision')), names);
+    assert.deepEqual(readdirSync(bench.picks).sort(), names.map((name) => `${name}.json`));
+  }));
+
+const OVER_TOTAL = starsPick('baseline-over', 'total');
+
+test('a total stops no side market: with a file of the total alone, the moneyline is asked as before', () =>
+  Bench.use(async (bench) => {
+    bench.answers(FILLED);
+    await bench.pass([...STARS, '--entrant', 'baseline-over']);
+    assert.deepEqual(readdirSync(bench.picks), [`${OVER_TOTAL}.json`]);
+    await bench.pass(HOME_ON_STARS);
+    assert.deepEqual(bench.calls().at(-1)?.argv, starsAsked(bench.home, 'moneyline', null)[0]);
+  }));
+
+test("a total stops no side market: nor does the same entrant's own, and the other way round", () =>
+  Bench.use(async (bench) => {
+    bench.answers(FILLED);
+    await bench.pass([...STARS, '--entrant', 'baseline-over']);
+    writeFileSync(join(bench.picks, `${starsPick('baseline-home', 'total')}.json`), bench.pickText(OVER_TOTAL).replaceAll('baseline-over', 'baseline-home'));
+    await bench.pass(HOME_ON_STARS);
+    const underMoneyline = bench.pickText(HOME_MONEYLINE).replaceAll('baseline-home', 'baseline-under');
+    writeFileSync(join(bench.picks, `${starsPick('baseline-under', 'moneyline')}.json`), underMoneyline);
+    await bench.pass([...STARS, '--entrant', 'baseline-under']);
+    const [home, , , , over, under] = starsAsked(bench.home, 'moneyline', null);
+    assert.deepEqual(bench.calls().map(({ argv }) => argv), [over, home, under]);
+  }));
+
+const endsAs = (state: string, refusal: string | null): StandInAnswer => ({ result: { state, refusal, decision: null } });
+const HIDING_AN_ORDER = [
+  ['no quote', 'WITHHELD'],
+  ['not filled', 'WITHHELD'],
+  ['not known', 'WITHHELD'],
+  ['no quote', 'RECORD_NOT_SAVED'],
+] as const;
+
+for (const [state, refusal] of HIDING_AN_ORDER) {
+  test(`a withheld line never frees: after ${state} with ${refusal} the next pass asks what the first asked`, () =>
+    Bench.use(async (bench) => {
+      bench.answers(endsAs(state, refusal), NO_QUOTE);
+      const { out } = await bench.pass(FAVORITE);
+      assert.deepEqual([out[0]?.done, out[0]?.reason, out[0]?.status], ['ran take', null, 'fixed']);
+      bench.board = movedPistonsBoard();
+      await bench.pass(FAVORITE);
+      assert.deepEqual(bench.calls().map(askedOf), [FIRST_ASKED, FIRST_ASKED]);
+    }));
+}
+
+test('a withheld line never frees, the control: no quote with no refusal is free, and is asked at the new line', () =>
+  Bench.use(async (bench) => {
+    bench.answers(endsAs('no quote', null));
+    assert.equal((await bench.pass(FAVORITE)).out[0]?.status, 'free');
+    bench.board = movedPistonsBoard();
+    await bench.pass(FAVORITE);
+    assert.deepEqual(bench.calls().map(askedOf), [FIRST_ASKED, ASKED_ONCE_MOVED]);
+  }));
+
+for (const state of ['filled', 'started']) {
+  test(`a withheld line never frees, the control: ${state} with WITHHELD is final`, () =>
+    Bench.use(async (bench) => {
+      bench.answers(endsAs(state, 'WITHHELD'));
+      assert.equal((await bench.pass(FAVORITE)).out[0]?.status, 'final');
+      assert.deepEqual((await bench.pass(FAVORITE)).out.map(({ done }) => done), ['final already']);
+      assert.equal(bench.calls().length, 1);
+    }));
+}
