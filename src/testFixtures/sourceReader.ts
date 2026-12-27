@@ -1,7 +1,10 @@
 import { posix } from 'node:path';
 import ts from 'typescript';
 
-/** What a source text brings in, starts and names, read from its syntax and not from how it is spelled. */
+/**
+ * What a source text brings in, starts and names, read from its syntax and not from how it is spelled.
+ * A name that is put together from parts, as `"sec" + "rets"`, is not found.
+ */
 export interface SourceRead {
   /** Every module that it brings in, with no `node:` before one of Node's own. One named for its types alone never runs, and is left out. */
   modules: string[];
@@ -9,6 +12,8 @@ export interface SourceRead {
   unnamedLoads: string[];
   /** Every use of a way to start another program, by its own name whatever the text calls it. */
   starts: string[];
+  /** Every form, but the plain names of its ways, in which the module of starts is brought in. A start through one cannot be read. */
+  unreadStarts: string[];
   /** Every identifier, and every piece of a string or a template. */
   words: string[];
 }
@@ -17,10 +22,12 @@ export interface SourceRead {
 export const WAYS_TO_START: readonly string[] = ['exec', 'execFile', 'execFileSync', 'execSync', 'fork', 'spawn', 'spawnSync'];
 
 /** What `starts` says after the name of a way that is not called where it stands. */
-export const HANDED_ON = ', handed on';
+const HANDED_ON = ', handed on';
 
 const OTHER_LOADERS: readonly string[] = ['createRequire', 'getBuiltinModule'];
 const PROGRAM_STARTER = 'child_process';
+
+const withoutPrefix = (name: string): string => name.replace(/^node:/, '');
 
 /** Whether a module of `SourceRead.modules` reads or writes files. */
 export const isFileModule = (name: string): boolean => /^fs(?:\/|$)/.test(name);
@@ -38,11 +45,12 @@ export function readSource(text: string): SourceRead {
     .preProcessFile(text, true, true)
     .importedFiles.filter(({ pos }) => !forTypes.some((declaration) => declaration.pos <= pos && pos < declaration.end))
     .map(({ fileName }) => fileName);
-  const modules = [...new Set([...imported, ...named].map((name) => name.replace(/^node:/, '')))];
+  const modules = [...new Set([...imported, ...named].map(withoutPrefix))];
   return {
     modules,
     unnamedLoads: [...loads.filter(hasNoPlainName), ...nodes.filter(isOtherLoader)].map((node) => node.getText()),
     starts: modules.includes(PROGRAM_STARTER) ? startsAmong(nodes) : [],
+    unreadStarts: nodes.filter(takesWholeModule).map((node) => node.parent.getText()),
     words: nodes.flatMap(wordOf),
   };
 }
@@ -78,7 +86,16 @@ const isLoad = (node: ts.Node): node is ts.CallExpression =>
 
 const hasNoPlainName = ({ arguments: [name] }: ts.CallExpression): boolean => name === undefined || !ts.isStringLiteralLike(name);
 
-const isOtherLoader = (node: ts.Node): boolean => ts.isIdentifier(node) && OTHER_LOADERS.includes(node.text);
+const isOtherLoader = (node: ts.Node): boolean =>
+  (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && OTHER_LOADERS.includes(node.text);
+
+/** Whether a node names the module of starts where anything but the plain names of its ways, or types alone, is taken from it. */
+function takesWholeModule(node: ts.Node): boolean {
+  if (!ts.isStringLiteralLike(node) || withoutPrefix(node.text) !== PROGRAM_STARTER || isForTypesAlone(node.parent)) return false;
+  const taken = ts.isImportDeclaration(node.parent) ? node.parent.importClause : undefined;
+  if (taken?.namedBindings === undefined || taken.name !== undefined || !ts.isNamedImports(taken.namedBindings)) return true;
+  return !taken.namedBindings.elements.every(({ isTypeOnly, propertyName, name }) => isTypeOnly || WAYS_TO_START.includes((propertyName ?? name).text));
+}
 
 function wordOf(node: ts.Node): string[] {
   const hasWords = ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node);

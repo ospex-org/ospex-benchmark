@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { HANDED_ON, isFileModule, namesIt, reachedFrom, readSource, WAYS_TO_START, type SourceRead } from './testFixtures/sourceReader.js';
+import { isFileModule, namesIt, reachedFrom, readSource, WAYS_TO_START, type SourceRead } from './testFixtures/sourceReader.js';
 
 const SOURCE = dirname(fileURLToPath(import.meta.url));
 const ENTRY = 'picksMain.ts';
@@ -33,6 +33,7 @@ test("by the source, read as TypeScript reads it: the file that starts take brin
 test('by the source, read as TypeScript reads it: one start in the file that runs take, one in the lock, and none elsewhere', () => {
   const starting = [...program()].filter(([, { modules }]) => modules.some((name) => STARTERS.includes(name)));
   assert.deepEqual(new Map(starting.map(([file, { starts }]) => [file, starts])), new Map([[TAKE_RUN, ['spawn']], [LOCK_STEP, ['spawnSync']]]));
+  assert.deepEqual(starting.flatMap(([file, { unreadStarts }]) => unreadStarts.map((form) => `${file}: ${form}`)), []);
   assert.deepEqual(Object.keys(childProcess).filter((name) => !NOT_A_WAY_TO_START.includes(name)).sort(), WAYS_TO_START);
 });
 
@@ -50,6 +51,7 @@ for (const name of SECRET_NAMES) {
 
 const fileModulesOf = (text: string): string[] => readSource(text).modules.filter(isFileModule);
 const startsOf = (text: string): string[] => readSource(text).starts;
+const unreadOf = (text: string): string[] => readSource(text).unreadStarts;
 const unnamedOf = (text: string): string[] => readSource(text).unnamedLoads;
 const secretsOf = (text: string): string[] => SECRET_NAMES.filter((name) => namesIt(readSource(text), name));
 
@@ -65,6 +67,15 @@ interface Control {
 
 const FROM_CHILD_PROCESS = "from 'node:child_process';\n";
 const ONE_START = `import { spawn } ${FROM_CHILD_PROCESS}spawn('a');`;
+const UNREAD_FORMS = [
+  "import * as programs from 'node:child_process';",
+  "import all from 'node:child_process';",
+  "import same, { spawn } from 'node:child_process';",
+  "import { default as again } from 'node:child_process';",
+  "export * from 'node:child_process';",
+  "import('child_process')",
+  "require('child_process')",
+];
 
 const CONTROLS: Control[] = [
   {
@@ -135,9 +146,17 @@ const CONTROLS: Control[] = [
     shape: 'a way to start that is handed on',
     read: startsOf,
     text: `import { spawn } ${FROM_CHILD_PROCESS}const go = spawn;\ngo('a');\ngo('b');`,
-    caught: [`spawn${HANDED_ON}`],
+    caught: ['spawn, handed on'],
     beside: ONE_START,
     passes: ['spawn'],
+  },
+  {
+    shape: 'a start by a key that is worked out, at the import of the whole module',
+    read: unreadOf,
+    text: [...UNREAD_FORMS, "programs[how]('a');"].join('\n'),
+    caught: UNREAD_FORMS,
+    beside: `import { spawn, type ChildProcess } ${FROM_CHILD_PROCESS}import type * as programs ${FROM_CHILD_PROCESS}spawn('a');`,
+    passes: [],
   },
   {
     shape: "a folder's name in double quotes",
@@ -201,6 +220,14 @@ const CONTROLS: Control[] = [
     text: "const files = process.getBuiltinModule('fs');",
     caught: ['getBuiltinModule'],
     beside: "const version = process.versions['node'];",
+    passes: [],
+  },
+  {
+    shape: 'a module asked of Node itself, by a string key',
+    read: unnamedOf,
+    text: 'const files = process["getBuiltinModule"]("fs");\nconst load = module["createRequire"](path);',
+    caught: ['"getBuiltinModule"', '"createRequire"'],
+    beside: 'const version = process["version"];\nconst file = module["filename"];',
     passes: [],
   },
 ];
