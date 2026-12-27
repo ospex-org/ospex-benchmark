@@ -3,7 +3,8 @@ import ts from 'typescript';
 
 /**
  * What a source text brings in, starts and names, read from its syntax and not from how it is spelled.
- * A name that is put together from parts, as `"sec" + "rets"`, is not found.
+ * What a value becomes is not read: a name that is put together from parts, as `"sec" + "rets"`, a key that is worked out, or
+ * a way to run text as a program, or to reach Node's own internals, that the lists here do not name.
  */
 export interface SourceRead {
   /** Every module that it brings in, with no `node:` before one of Node's own. One named for its types alone never runs, and is left out. */
@@ -25,7 +26,7 @@ export const WAYS_TO_START: readonly string[] = ['exec', 'execFile', 'execFileSy
 const HANDED_ON = ', handed on';
 
 const REQUIRE = 'require';
-const OTHER_LOADERS: readonly string[] = ['createRequire', 'getBuiltinModule'];
+const OTHER_LOADERS: readonly string[] = ['createRequire', 'getBuiltinModule', 'eval', 'Function', 'constructor'];
 const PROGRAM_STARTER = 'child_process';
 
 const withoutPrefix = (name: string): string => name.replace(/^node:/, '');

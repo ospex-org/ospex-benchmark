@@ -12,6 +12,7 @@ const TAKE_RUN = 'takeRun.ts';
 const LOCK_STEP = 'kernelGuard.ts';
 const SECRET_NAMES = ['secrets', 'agents-keystores', 'OSPEX_TAKE_PASSWORD_FILE'];
 const STARTERS = ['child_process', 'cluster', 'worker_threads'];
+const OUTSIDE_MODULES = ['child_process', 'fs', 'path', 'readline', 'url', 'util', 'zod'];
 const NOT_A_WAY_TO_START = ['ChildProcess', '_forkChild', 'default'];
 
 const program = (): Map<string, SourceRead> => reachedFrom(ENTRY, (file) => readFileSync(join(SOURCE, file), 'utf8'));
@@ -25,6 +26,10 @@ function readOf(reached: Map<string, SourceRead>, file: string): SourceRead {
 /** Every start that cannot be read, by its file, in every file of a reached graph, whatever modules that file names. */
 const unreadIn = (reached: Map<string, SourceRead>): string[] =>
   [...reached].flatMap(([file, { unreadStarts }]) => unreadStarts.map((form) => `${file}: ${form}`));
+
+/** Every module from outside this repo that a reached graph brings in, once, by its name's order. */
+const outsideModulesOf = (reached: Map<string, SourceRead>): string[] =>
+  [...new Set([...reached.values()].flatMap(({ modules }) => modules))].filter((name) => !name.startsWith('.')).sort();
 
 test("by the source, read as TypeScript reads it: the file that starts take brings in no module of files", () => {
   const reached = program();
@@ -44,6 +49,7 @@ test('by the source, read as TypeScript reads it: one start in the file that run
 test('by the source, read as TypeScript reads it: every module is brought in by a plain name', () => {
   const unnamed = [...program()].flatMap(([file, { unnamedLoads }]) => unnamedLoads.map((load) => `${file}: ${load}`));
   assert.deepEqual(unnamed, []);
+  assert.deepEqual(outsideModulesOf(program()), OUTSIDE_MODULES);
 });
 
 for (const name of SECRET_NAMES) {
@@ -242,6 +248,14 @@ const CONTROLS: Control[] = [
     beside: 'require("path");',
     passes: [],
   },
+  {
+    shape: 'each way to run text as a program',
+    read: unnamedOf,
+    text: 'eval("import(\'fs\')");\nnew Function("return import(\'fs\')");\nload.constructor("return import(\'fs\')");',
+    caught: ['eval', 'Function', 'constructor'],
+    beside: 'const text = "import(\'fs\')";\nload.name;',
+    passes: [],
+  },
 ];
 
 for (const { shape, read, text, caught, beside, passes } of CONTROLS) {
@@ -251,11 +265,19 @@ for (const { shape, read, text, caught, beside, passes } of CONTROLS) {
   });
 }
 
+/** A made-up program of two files, the second of them with the given text. */
+function graphOf(helper: string): Map<string, SourceRead> {
+  const files: Record<string, string> = { 'main.ts': "import './helper.js';", 'helper.ts': helper };
+  return reachedFrom('main.ts', (file) => files[file] ?? assert.fail(`${file} was asked for`));
+}
+
+test('by the source, the control: a module from outside that is not on the list is refused, whatever file brings it in', () => {
+  const listed = OUTSIDE_MODULES.map((name) => `import '${name}';`).join('\n');
+  assert.deepEqual(outsideModulesOf(graphOf(`${listed}\nimport 'node:vm';`)), [...OUTSIDE_MODULES, 'vm'].sort());
+  assert.deepEqual(outsideModulesOf(graphOf(listed)), OUTSIDE_MODULES);
+});
+
 test('by the source, the control: a start that cannot be read is found in a reached file whose modules name no starter', () => {
-  const graphOf = (helper: string): Map<string, SourceRead> => {
-    const files: Record<string, string> = { 'main.ts': "import './helper.js';", 'helper.ts': helper };
-    return reachedFrom('main.ts', (file) => files[file] ?? assert.fail(`${file} was asked for`));
-  };
   const hidden = graphOf("const how = 'getBuiltin' + 'Module';\nprocess[how]('node:child_process').spawn('a');");
   assert.deepEqual(readOf(hidden, 'helper.ts').modules, []);
   assert.deepEqual(unreadIn(hidden), ["helper.ts: process[how]('node:child_process')"]);
