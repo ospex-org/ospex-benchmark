@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runPicks, type PassLock } from '../picksMain.js';
 import type { PickFile } from '../pickFile.js';
 import type { BoardBlock, BoardGame } from '../publicBoard.js';
@@ -34,8 +34,9 @@ export interface StandInAnswer {
   holds?: boolean;
 }
 
-/** What the stand-in wrote down as it started: its arguments, its environment, and the pick's file at that moment. */
+/** What the stand-in wrote down as it started: node's own options, its arguments, its environment, and the pick's file at that moment. */
 export interface Call {
+  execArgv: string[];
   argv: string[];
   env: Record<string, string>;
   kept: PickFile | null;
@@ -70,7 +71,7 @@ const file = path.join(path.dirname(flag('keystores')), 'picks', flag('decision'
 const kept = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
 const asked = new Date().toISOString();
 const beside = path.join(__dirname, 'call.new');
-fs.writeFileSync(beside, JSON.stringify({ argv, env: process.env, kept }));
+fs.writeFileSync(beside, JSON.stringify({ execArgv: process.execArgv, argv, env: process.env, kept }));
 fs.renameSync(beside, path.join(folder, String(number).padStart(4, '0') + '.json'));
 if (answer.words !== undefined) process.stderr.write(answer.words + '\\n');
 const EXIT = { filled: 0, refused: 1, 'not filled': 1, 'no quote': 1, started: 1, 'not known': 2 };
@@ -94,6 +95,19 @@ if (answer.holds) {
   setTimeout(() => process.exit(9), ${LONG_LIMIT_MS}).unref();
   wait();
 } else end();
+`;
+
+const LIMITS_FILE = 'limits.txt';
+const LIMIT_RECORDER = `
+import childProcess from 'node:child_process';
+import { appendFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const { spawn } = childProcess;
+childProcess.spawn = (program, argv, options) => {
+  if (argv.includes('take')) appendFileSync(new URL('${LIMITS_FILE}', import.meta.url), options.timeout + '\\n');
+  return spawn(program, argv, options);
+};
+syncBuiltinESMExports();
 `;
 
 const captured = (league: League): Listing =>
@@ -253,6 +267,23 @@ export class Bench {
   /** The command itself, in a process of its own, with the system's lock. */
   command(argv: string[]): ChildProcess {
     return this.start(join(REPO, 'src', 'picksMain.ts'), argv);
+  }
+
+  /** The command itself, or on a system without its lock a pass in a process of its own. Both hand on the real limit. */
+  realRun(argv: string[]): ChildProcess {
+    return process.platform === 'linux' ? this.command(argv) : this.passInItsOwnProcess(argv);
+  }
+
+  /** Makes each later process of a pass write down the time limit, in milliseconds, with which it starts take. */
+  recordLimits(): void {
+    const recorder = join(this.root, 'recorder.mjs');
+    writeFileSync(recorder, LIMIT_RECORDER);
+    this.environment = { ...this.environment, NODE_OPTIONS: `--import=${pathToFileURL(recorder).href}` };
+  }
+
+  /** The limits that were written down, one for each run. */
+  limits(): string[] {
+    return readFileSync(join(this.root, LIMITS_FILE), 'utf8').trimEnd().split('\n');
   }
 
   private start(script: string, argv: string[]): ChildProcess {

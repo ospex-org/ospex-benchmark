@@ -3,12 +3,15 @@ import type { SideName } from './publicBoard.js';
 import { accountLabel, parsedJson, shortfallOf, STAKE, takeStateFolder, type TakeEnding } from './takeRun.js';
 import type { MarketKey } from './types.js';
 
-/** What a pass did with one pick. A `file` of null is one that cannot be read. */
+/**
+ * What a pass did with one pick. `standing` is the entrant's pick on the game's other side market, which stops
+ * this one. A `file` of null is one that cannot be read or, beside a pick that is standing, one that is not there.
+ */
 export type PickReport = { pick: PickName } & (
   | { done: 'ran take'; file: PickFile; ending: TakeEnding }
   | { done: 'no bet'; reason: string }
   | { done: 'final already'; file: PickFile }
-  | { done: 'for a person'; file: PickFile | null }
+  | { done: 'for a person'; file: PickFile | null; standing?: PickName }
 );
 
 const TICKS_PER_POINT = 10;
@@ -44,7 +47,10 @@ export function plainLines(report: PickReport, home: string, picks: string): str
   const name = decisionOf(report.pick);
   if (report.done === 'no bet') return [`${name}: no bet: ${report.reason}.`];
   if (report.done === 'final already') return [`${name}: final already. Not run.`];
-  if (report.done === 'for a person') return [`${name}: ${personWords(report.pick, report.file, home, picks)}`];
+  if (report.done === 'for a person') {
+    const { pick, file, standing } = report;
+    return [`${name}: ${standing === undefined ? personWords(pick, file, home, picks) : standingWords(standing, picks)}`];
+  }
   const lines = [`${name}: ${endingWords(report, home, picks)}`];
   const shortfall = shortfallOf(report.ending);
   if (shortfall !== null) {
@@ -58,6 +64,7 @@ function reasonOf(report: PickReport): string | null {
   if (report.done === 'no bet') return report.reason;
   if (report.done === 'ran take') return report.ending.problem;
   if (report.done === 'final already') return null;
+  if (report.standing !== undefined) return `${decisionOf(report.standing)} stands in the game's other side market`;
   return report.file === null ? FILE_UNREADABLE : lastRefusal(report.file);
 }
 
@@ -85,6 +92,9 @@ function personWords(pick: PickName, file: PickFile | null, home: string, picks:
   const folder = takeStateFolder(home, pick.entrant);
   return `for a person: take holds this name with another account, side, line or stake. Compare ${folder} with ${path}. Not run again.`;
 }
+
+const standingWords = (standing: PickName, picks: string): string =>
+  `for a person: ${pickPath(picks, standing)} stands, and an entrant has one side market in a game for good. Check which league the game is in. Not run, and not decided.`;
 
 function betWords(market: MarketKey, side: SideName, lineTicks: number): string {
   if (market === 'moneyline') return side;

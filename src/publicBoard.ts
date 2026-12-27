@@ -74,7 +74,7 @@ export type Offer = { offered: true; line: BoardLine } | { offered: false; reaso
 
 /**
  * Reads the public board once for one game: each league's listing in turn, page by page, up to the page
- * that holds the game.
+ * that holds the game. A listing that gives the game with another league than its own counts as not read.
  */
 export async function readGame(
   apiUrl: string,
@@ -136,7 +136,9 @@ async function readLeague(apiUrl: string, gameId: string, league: string, get: H
     const read = await readPage(pageUrl(apiUrl, league, cursor), get);
     if (typeof read === 'string') return { kind: 'not read', why: read };
     const game = read.games.find((listed) => listed.gameId === gameId);
-    if (game !== undefined) return { kind: 'listed', block: read.block, game };
+    if (game !== undefined) {
+      return game.league === league ? { kind: 'listed', block: read.block, game } : { kind: 'not read', why: anotherLeague(game.league) };
+    }
     stopped ??= read.stopped;
     if (page === MAX_PAGES) return { kind: 'not read', why: `${MAX_PAGES} pages were read, and no more are` };
     if (read.next === undefined) {
@@ -147,6 +149,9 @@ async function readLeague(apiUrl: string, gameId: string, league: string, get: H
     cursor = read.next;
   }
 }
+
+const anotherLeague = (league: string): string =>
+  `its listing gives the game with the league ${JSON.stringify(league.slice(0, WHY_LIMIT))}`;
 
 function pageUrl(apiUrl: string, league: string, cursor: string | undefined): string {
   const query = new URLSearchParams({ sport: league, ...(cursor === undefined ? {} : { cursor }) });
