@@ -4,7 +4,6 @@ import ts from 'typescript';
 /**
  * What a source text brings in, starts and names, read from its syntax and not from how it is spelled.
  * A name that is put together from parts, as `"sec" + "rets"`, is not found.
- * A `require` that is not called by its plain name (in parentheses, through a comma, or handed on) is not read into `modules`.
  */
 export interface SourceRead {
   /** Every module that it brings in, with no `node:` before one of Node's own. One named for its types alone never runs, and is left out. */
@@ -25,6 +24,7 @@ export const WAYS_TO_START: readonly string[] = ['exec', 'execFile', 'execFileSy
 /** What `starts` says after the name of a way that is not called where it stands. */
 const HANDED_ON = ', handed on';
 
+const REQUIRE = 'require';
 const OTHER_LOADERS: readonly string[] = ['createRequire', 'getBuiltinModule'];
 const PROGRAM_STARTER = 'child_process';
 
@@ -83,12 +83,15 @@ const isForTypesAlone = (node: ts.Node): boolean =>
 
 const isLoad = (node: ts.Node): node is ts.CallExpression =>
   ts.isCallExpression(node) &&
-  (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require'));
+  (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === REQUIRE));
 
 const hasNoPlainName = ({ arguments: [name] }: ts.CallExpression): boolean => name === undefined || !ts.isStringLiteralLike(name);
 
-const isOtherLoader = (node: ts.Node): boolean =>
-  (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && OTHER_LOADERS.includes(node.text);
+/** Whether a node names a loader of modules, but for a `require` that is the plain callee of a load. */
+function isOtherLoader(node: ts.Node): boolean {
+  if (!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) return false;
+  return OTHER_LOADERS.includes(node.text) || (node.text === REQUIRE && !(isLoad(node.parent) && node.parent.expression === node));
+}
 
 /** Whether a node names the module of starts where anything but the plain names of its ways, or types alone, is taken from it. */
 function takesWholeModule(node: ts.Node): boolean {

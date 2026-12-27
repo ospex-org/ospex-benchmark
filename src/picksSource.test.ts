@@ -234,6 +234,14 @@ const CONTROLS: Control[] = [
     beside: 'const version = process["version"];\nconst file = module["filename"];',
     passes: [],
   },
+  {
+    shape: 'a require that is not the plain callee of a load',
+    read: unnamedOf,
+    text: '(require)("fs");\n(0, require)("fs");\nmodule["require"]("fs");\nconst load = require;',
+    caught: ['require', 'require', '"require"', 'require'],
+    beside: 'require("path");',
+    passes: [],
+  },
 ];
 
 for (const { shape, read, text, caught, beside, passes } of CONTROLS) {
@@ -248,9 +256,9 @@ test('by the source, the control: a start that cannot be read is found in a reac
     const files: Record<string, string> = { 'main.ts': "import './helper.js';", 'helper.ts': helper };
     return reachedFrom('main.ts', (file) => files[file] ?? assert.fail(`${file} was asked for`));
   };
-  const hidden = graphOf("(require)('node:child_process').spawn('a');");
+  const hidden = graphOf("const how = 'getBuiltin' + 'Module';\nprocess[how]('node:child_process').spawn('a');");
   assert.deepEqual(readOf(hidden, 'helper.ts').modules, []);
-  assert.deepEqual(unreadIn(hidden), ["helper.ts: (require)('node:child_process')"]);
+  assert.deepEqual(unreadIn(hidden), ["helper.ts: process[how]('node:child_process')"]);
   assert.deepEqual(unreadIn(graphOf(ONE_START)), []);
 });
 
