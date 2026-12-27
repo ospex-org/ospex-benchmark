@@ -59,6 +59,8 @@ const SECRET_ENV_VARS = [
   'STORE_DATABASE_URL',
   'STORE_STATUS_DATABASE_URL',
   'STORE_MIGRATION_DATABASE_URL',
+  'POLYGON_RPC_URL',
+  'OSPEX_COURIER_URL',
 ] as const;
 
 export function envValue(name: string): string | undefined {

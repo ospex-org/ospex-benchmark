@@ -103,7 +103,8 @@ export class BaselineRulesError extends Error {
   }
 }
 
-type SideMarket = 'spread' | 'moneyline';
+/** The markets that a league's side market can be. */
+export type SideMarket = 'spread' | 'moneyline';
 
 type SideRoles = { favorite: 'home'; underdog: 'away' } | { favorite: 'away'; underdog: 'home' };
 
@@ -136,6 +137,22 @@ const RULES: Readonly<Record<BaselineRulesParticipantId, Rule>> = {
   'baseline-over': totalRule('over'),
   'baseline-under': totalRule('under'),
 };
+
+/** The leagues that these rules cover. */
+export const BASELINE_RULES_LEAGUES: readonly string[] = [...SIDE_MARKET_BY_LEAGUE.keys()];
+
+/**
+ * The side market of a league that these rules cover.
+ *
+ * @throws {BaselineRulesError}
+ */
+export function sideMarketOf(league: string): SideMarket {
+  const market = SIDE_MARKET_BY_LEAGUE.get(league);
+  if (market === undefined) {
+    throw new BaselineRulesError('league_not_covered', `these rules do not cover the league "${league}"`);
+  }
+  return market;
+}
 
 /**
  * One answer for each entrant, in the order of `BASELINE_RULES_PARTICIPANTS`: a pick, or the name of
@@ -170,10 +187,7 @@ function totalRule(side: 'over' | 'under'): Rule {
 }
 
 function readSideMarket(league: string, offer: BaselineRulesInput['sideMarket']): SideBoard | null {
-  const leagueMarket = SIDE_MARKET_BY_LEAGUE.get(league);
-  if (leagueMarket === undefined) {
-    throw new BaselineRulesError('league_not_covered', `these rules do not cover the league "${league}"`);
-  }
+  const leagueMarket = sideMarketOf(league);
   if (offer === null) return null;
   if (offer.market !== leagueMarket) {
     throw new BaselineRulesError(

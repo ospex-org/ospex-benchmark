@@ -49,7 +49,8 @@ export type HttpGet = (
   timeoutMs?: number,
 ) => Promise<unknown>;
 
-async function getJson(
+/** The network's `HttpGet`. Any status but a 2xx throws, and so does a body that is not JSON. */
+export async function getJson(
   url: string,
   headers: Record<string, string>,
   timeoutMs: number = FETCH_TIMEOUT_MS,

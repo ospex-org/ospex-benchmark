@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
+import { syncDir } from './durableFile.js';
 import { MARKET_ORDINAL } from './fireArtifact.js';
 import { parseFireArtifactV1, serializeFireArtifactV1, verifyFireArtifactReplay } from './fireArtifactWriter.js';
 import { serializeSpendEscalationSidecar } from './spendEscalationSidecar.js';
@@ -71,18 +72,7 @@ export const nodeArtifactFs: ArtifactFs = {
   fsync: (fd) => fsyncSync(fd),
   close: (fd) => closeSync(fd),
   link: (existingPath, newPath) => linkSync(existingPath, newPath),
-  syncDir: (dir) => {
-    // Windows provides no directory-entry fsync (a directory handle cannot be fsync'd — the
-    // syscall raises EPERM), so on that platform this is a no-op. On POSIX it fsyncs the
-    // directory so the new hard-link entry is durable, and a genuine failure propagates.
-    if (process.platform === 'win32') return;
-    const dfd = openSync(dir, 'r');
-    try {
-      fsyncSync(dfd);
-    } finally {
-      closeSync(dfd);
-    }
-  },
+  syncDir,
   readFile: (path) => readFileSync(path),
   unlink: (path) => unlinkSync(path),
 };

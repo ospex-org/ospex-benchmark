@@ -1,0 +1,118 @@
+# Picks: one game's six baseline bets
+
+```bash
+yarn -s picks --game <id> [--entrant <entrant>]
+```
+
+The command makes one pass for one game. It reads the public board once, asks the rules of
+[`src/baselineRules.ts`](../src/baselineRules.ts) what each of the six baseline entrants takes, and places
+each answer by running the `take` command of by-hand once. Each entrant bets from its own account. The
+stake is 0.01 USDC.
+
+These are real bets with real money. The command has no timer: it runs when it is started, for the one game
+that it is given.
+
+| Entrant | What it takes |
+| --- | --- |
+| `baseline-home`, `baseline-away` | that team |
+| `baseline-favorite`, `baseline-underdog` | the team that the first prices or the spread favor, and the other one |
+| `baseline-over`, `baseline-under` | that side of the total |
+
+In the NHL the first four bet on the moneyline. In the NBA they bet on the spread.
+
+## Settings
+
+| Name | What it is |
+| --- | --- |
+| `OSPEX_AGENTS_HOME` | The full path of the folder that holds the accounts and the picks. It must be there. |
+| `OSPEX_TAKE_MAIN` | The full path of by-hand's built `main.js`. |
+
+`OSPEX_API_URL` names another public API than the usual one, as it does for the other commands here. The
+command reads the environment only, and no `.env` file.
+
+`take` needs `POLYGON_RPC_URL` and `OSPEX_COURIER_URL`. This command hands them on as they are, and `take`
+says so when one is missing. It hands on no other variable of its own environment.
+
+In `OSPEX_AGENTS_HOME`, for an entrant whose label is `ospex-<entrant>`:
+
+| Path | What it holds | Who writes it |
+| --- | --- | --- |
+| `agents-keystores/` | the accounts' keystores | a person |
+| `secrets/<label>.password` | the password of one keystore | a person |
+| `take-<label>/` | what `take` knows of that account's bets | `take` |
+| `picks/` | one file for each pick, and the lock | this command |
+
+The command makes none of these folders. Without `picks/` it says so and runs nothing. Without an account's
+folder, `take` refuses.
+
+It needs a system with `/usr/bin/flock`, so it runs on Linux. Elsewhere it says so and runs nothing.
+
+## The name of a pick
+
+A pick has one name for good, such as `baseline-home.778.moneyline`: the entrant, the game's number and the
+market. `take` places at most one bet under one name, so asking again under the same name cannot make a
+second bet.
+
+## What a pass does
+
+1. It takes the lock. One pass runs at a time under one `OSPEX_AGENTS_HOME`, whatever the game.
+2. It runs again each pick of the game that is fixed, with what was asked before.
+3. It reads the board once, up to the page that holds the game.
+4. It decides the picks that are free, and runs `take` for each bet.
+
+A market is offered only when the board shows it whole: the list of the game's markets is complete, all of
+them were read, and exactly one line has a price on both sides. Otherwise there is no bet on that market,
+and the reason is kept.
+
+`--entrant` narrows the pass to one entrant. It does nothing for the other five.
+
+## What the state of a pick means
+
+| Status | What it means | What the next pass does |
+| --- | --- | --- |
+| `free` | No order was made: `take` refused, or found no quote. Or there was no bet to ask for. | It decides the pick from the board as it then is. |
+| `fixed` | An order may exist, or how the run ended is not known. | It asks `take` for the same side and line again, whatever the board says. |
+| `final` | The bet is filled, or the game has started. | It does not run it. |
+| `for a person` | `take` holds this name with another bet, or could not read what it was asked. | It does not run it, and says so again. |
+
+Once a run has left a pick fixed, it is never free again. It can stay fixed: no rule here ends one that never
+becomes final.
+
+A pick's file holds what was asked, the board that it was decided from, and how each run ended. What is asked
+goes to the disk before `take` starts. So a pass that is cut off leaves its pick fixed. A file that cannot be
+read is for a person: it may hold a bet.
+
+## What it prints
+
+Stdout gets one line of JSON for each pick that it ran or decided:
+
+- `pick`, `entrant`, `game` and `market`;
+- `done`: `ran take`, `no bet`, `final already` or `for a person`;
+- `reason`: why there is no bet, why the answer of `take` cannot be used, or what a person has to look at;
+- `status`: the status in the table above, or null for a pick with no bet and for a file that cannot be read;
+- `asked`: what `take` was asked last: the side, the line in tenths of a point and the stake;
+- `exitCode` and `result`: the exit code of `take`, and its own line as an object.
+
+Stderr gets the words of `take`, and a plain line for each pick. It names an account that is short, and what
+the account needs.
+
+The exit code is 0 when the pass ran to its end, whatever became of the bets. It is 1 when the arguments or
+settings are wrong, another pass is running, the board was not read, or a pick's file could not be written.
+"The board was not read" and "the game is not on the board" are two answers: the second one is given only
+after every page was read.
+
+## What it never does
+
+- It asks for no bet that the rules did not answer, and gives no pick a second name.
+- It runs no command of by-hand but `take`, and no stake but 0.01.
+- It reads no keystore, key or password file. It gives `take` their paths.
+- It prints and writes neither the node's address nor the courier's, and puts nothing secret in an argument.
+- It writes nothing outside `picks/`.
+
+## What bounds a fault
+
+Each account's own balance, and what it has approved, bound what can be spent from it. Nothing in this
+command raises either. Keep in each account only what it may lose.
+
+Anyone who can write to `OSPEX_AGENTS_HOME`, or who can change the file that `OSPEX_TAKE_MAIN` names, can make
+the accounts bet. Keep both writable by their owner only.
