@@ -4,6 +4,7 @@ import ts from 'typescript';
 /**
  * What a source text brings in, starts and names, read from its syntax and not from how it is spelled.
  * A name that is put together from parts, as `"sec" + "rets"`, is not found.
+ * A `require` that is not called by its plain name (in parentheses, through a comma, or handed on) is not read into `modules`.
  */
 export interface SourceRead {
   /** Every module that it brings in, with no `node:` before one of Node's own. One named for its types alone never runs, and is left out. */

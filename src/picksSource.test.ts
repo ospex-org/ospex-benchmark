@@ -22,6 +22,10 @@ function readOf(reached: Map<string, SourceRead>, file: string): SourceRead {
   return read;
 }
 
+/** Every start that cannot be read, by its file, in every file of a reached graph, whatever modules that file names. */
+const unreadIn = (reached: Map<string, SourceRead>): string[] =>
+  [...reached].flatMap(([file, { unreadStarts }]) => unreadStarts.map((form) => `${file}: ${form}`));
+
 test("by the source, read as TypeScript reads it: the file that starts take brings in no module of files", () => {
   const reached = program();
   const { modules } = readOf(reached, TAKE_RUN);
@@ -33,7 +37,7 @@ test("by the source, read as TypeScript reads it: the file that starts take brin
 test('by the source, read as TypeScript reads it: one start in the file that runs take, one in the lock, and none elsewhere', () => {
   const starting = [...program()].filter(([, { modules }]) => modules.some((name) => STARTERS.includes(name)));
   assert.deepEqual(new Map(starting.map(([file, { starts }]) => [file, starts])), new Map([[TAKE_RUN, ['spawn']], [LOCK_STEP, ['spawnSync']]]));
-  assert.deepEqual(starting.flatMap(([file, { unreadStarts }]) => unreadStarts.map((form) => `${file}: ${form}`)), []);
+  assert.deepEqual(unreadIn(program()), []);
   assert.deepEqual(Object.keys(childProcess).filter((name) => !NOT_A_WAY_TO_START.includes(name)).sort(), WAYS_TO_START);
 });
 
@@ -238,6 +242,17 @@ for (const { shape, read, text, caught, beside, passes } of CONTROLS) {
     assert.deepEqual(read(beside), passes);
   });
 }
+
+test('by the source, the control: a start that cannot be read is found in a reached file whose modules name no starter', () => {
+  const graphOf = (helper: string): Map<string, SourceRead> => {
+    const files: Record<string, string> = { 'main.ts': "import './helper.js';", 'helper.ts': helper };
+    return reachedFrom('main.ts', (file) => files[file] ?? assert.fail(`${file} was asked for`));
+  };
+  const hidden = graphOf("(require)('node:child_process').spawn('a');");
+  assert.deepEqual(readOf(hidden, 'helper.ts').modules, []);
+  assert.deepEqual(unreadIn(hidden), ["helper.ts: (require)('node:child_process')"]);
+  assert.deepEqual(unreadIn(graphOf(ONE_START)), []);
+});
 
 test('by the source, the control: the reader follows an import whatever its quotes and its form, and none for types alone', () => {
   const files: Record<string, string> = {
