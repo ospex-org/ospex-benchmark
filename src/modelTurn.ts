@@ -8,16 +8,21 @@ const HTTP_OK = 200;
 const FINISHED = 'end_turn';
 
 const TEXT = 'text';
+const SEARCH = { type: 'server_tool_use', name: 'web_search' } as const;
+const NO_RESULT = 'no result that can be read';
 const DATA = 'data:';
 
 const usageForm = z.record(z.string(), z.unknown());
 const errorForm = z.object({ type: z.literal('error'), error: z.object({ type: z.string(), message: z.string() }) });
 const pieceForm = z.object({ text: z.string().optional(), partial_json: z.string().optional(), thinking: z.string().optional() });
+const blockForm = pieceForm.extend({ type: z.string(), id: z.unknown(), name: z.unknown(), tool_use_id: z.unknown(), content: z.unknown() });
+const queryForm = z.object({ query: z.string() });
+const foundForm = z.union([z.array(z.object({ url: z.string(), title: z.string().nullable().default(null) })), z.object({ error_code: z.string() })]);
 
 /** What is read of a stream. Each event of another type is passed over, as the provider asks. */
 const eventForm = z.discriminatedUnion('type', [
   z.object({ type: z.literal('message_start'), message: z.object({ id: z.string(), model: z.string(), usage: usageForm }) }),
-  z.object({ type: z.literal('content_block_start'), index: z.int(), content_block: pieceForm.extend({ type: z.string() }) }),
+  z.object({ type: z.literal('content_block_start'), index: z.int(), content_block: blockForm }),
   z.object({ type: z.literal('content_block_delta'), index: z.int(), delta: pieceForm }),
   z.object({ type: z.literal('message_delta'), delta: z.object({ stop_reason: z.string().nullable() }), usage: usageForm }),
   z.object({ type: z.literal('message_stop') }),
@@ -26,6 +31,13 @@ const eventForm = z.discriminatedUnion('type', [
 type StreamEvent = z.infer<typeof eventForm>;
 
 const READ_TYPES: ReadonlySet<unknown> = new Set(eventForm.options.map(({ shape }) => shape.type.value));
+
+/** A search that a model ran: its query as it was sent, each result's address and title as the provider gives them, and why there are none. */
+export interface Search {
+  query: string;
+  found: { url: string; title: string | null }[];
+  failed: string | null;
+}
 
 /** What one call to a model gave. */
 export interface Turn {
@@ -36,6 +48,7 @@ export interface Turn {
   usage: Record<string, unknown> | null;
   /** All that the model wrote, each text whole. The body has them in pieces. */
   texts: string[];
+  searches: Search[];
   /** The last text of a finished turn, or null. */
   answer: string | null;
   /** Why there is no finished answer, or null. */
@@ -49,14 +62,34 @@ export function readTurn(came: Came): Turn {
   const blocks = [...stream.blocks.values()];
   const answer = blocks.filter(({ type }) => type === TEXT).at(-1)?.text ?? '';
   const why = whyUnfinished(came, stream, answer);
-  return { id, model, usage, texts: blocks.map(({ text }) => text), answer: why === null ? answer : null, why: why === null ? null : plainLine(why) };
+  const said = { texts: blocks.map(({ text }) => text), searches: searchesIn(blocks) };
+  return { id, model, usage, ...said, answer: why === null ? answer : null, why: why === null ? null : plainLine(why) };
+}
+
+function searchesIn(blocks: readonly Block[]): Search[] {
+  const calls = blocks.filter(({ type, name }) => type === SEARCH.type && name === SEARCH.name);
+  return calls.map(({ id, text }) => {
+    const { data } = foundForm.safeParse(blocks.find((block) => block.tool_use_id === id)?.content);
+    const query = queryForm.safeParse(jsonOf(text)).data?.query ?? text;
+    return Array.isArray(data) ? { query, found: data, failed: null } : { query, found: [], failed: data?.error_code ?? NO_RESULT };
+  });
+}
+
+/** A block of a turn with its text whole, and the rest of it as the provider gave it. */
+interface Block {
+  type: string;
+  text: string;
+  id?: unknown;
+  name?: unknown;
+  tool_use_id?: unknown;
+  content?: unknown;
 }
 
 interface Stream {
   id: string | null;
   model: string | null;
   usage: Record<string, unknown> | null;
-  blocks: Map<number, { type: string; text: string }>;
+  blocks: Map<number, Block>;
   stop: string | null;
   error: string | null;
   hasEnd: boolean;
@@ -80,10 +113,10 @@ function readStream(body: string): Stream {
     } else if (event.type === 'message_start') {
       ({ id: stream.id, model: stream.model, usage: started } = event.message);
     } else if (event.type === 'content_block_start') {
-      stream.blocks.set(event.index, { type: event.content_block.type, text: pieceOf(event.content_block) });
+      stream.blocks.set(event.index, { ...event.content_block, text: pieceOf(event.content_block) });
     } else if (event.type === 'content_block_delta') {
-      const { type, text } = stream.blocks.get(event.index) ?? { type: '', text: '' };
-      stream.blocks.set(event.index, { type, text: `${text}${pieceOf(event.delta)}` });
+      const block = stream.blocks.get(event.index) ?? { type: '', text: '' };
+      stream.blocks.set(event.index, { ...block, text: `${block.text}${pieceOf(event.delta)}` });
     } else if (event.type === 'message_delta') {
       stream.stop = event.delta.stop_reason;
       stream.usage = { ...started, ...event.usage };

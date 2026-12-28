@@ -6,6 +6,7 @@ import type { FileLock } from '../kernelGuard.js';
 import { PROVIDER_KEY_VARS } from '../config.js';
 import type { ModelRequest } from '../ask.js';
 import { PROVIDER, type Call, type Came } from '../modelCall.js';
+import { readPrices } from '../modelCost.js';
 import { MODELS } from '../modelEntrants.js';
 import { CAPTURED_AT_MS, type Bench } from './picksBench.js';
 
@@ -79,14 +80,22 @@ export const filesUnder = (bench: Bench): string[] =>
     .filter((path) => !path.startsWith('picks') && !path.includes('/locks/') && statSync(join(bench.home, path)).isFile())
     .sort();
 
-/** What the provider says that a made-up turn used. */
-export const USED = { input_tokens: 1234, output_tokens: 567, output_tokens_details: { thinking_tokens: 400 }, server_tool_use: { web_search_requests: 1 } };
+/** What the provider says at the start of a made-up turn, at its end, and so in all. */
+const AT_START = { input_tokens: 1000, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, service_tier: 'standard', inference_geo: 'global' };
+export const AT_END = { input_tokens: 1234, output_tokens: 567, output_tokens_details: { thinking_tokens: 400 }, server_tool_use: { web_search_requests: 1 } };
+export const USED = { ...AT_START, ...AT_END };
+
+/** What such a turn cost in dollars: 1,234 tokens in at 4 a million, 567 out at 20 a million, and one search at 10 a thousand. */
+export const COST = 0.026276;
+
+/** The one search of a made-up turn, as a record keeps it. */
+export const SEARCHED = { query: 'a made-up query', found: [{ url: 'https://example.com/a', title: 'A made-up page' }], failed: null };
 
 /** The stream of a turn, with one search before its last text. `stop` is how the turn ends. */
 export function streamOf(text: string, stop = 'end_turn'): string {
   const half = Math.floor(text.length / 2);
   const events = [
-    { type: 'message_start', message: { id: 'msg_made_up', type: 'message', role: 'assistant', model: 'claude-opus-5-6', content: [], usage: { input_tokens: 1000, output_tokens: 1, service_tier: 'standard' } } },
+    { type: 'message_start', message: { id: 'msg_made_up', type: 'message', role: 'assistant', model: 'claude-opus-5-6', content: [], usage: AT_START } },
     { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } },
     { type: 'ping' },
     { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'bWFkZSB1cA==' } },
@@ -104,7 +113,7 @@ export function streamOf(text: string, stop = 'end_turn'): string {
     { type: 'content_block_delta', index: 4, delta: { type: 'text_delta', text: text.slice(0, half) } },
     { type: 'content_block_delta', index: 4, delta: { type: 'text_delta', text: text.slice(half) } },
     { type: 'content_block_stop', index: 4 },
-    { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: USED },
+    { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: AT_END },
     { type: 'message_stop' },
   ];
   return events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
@@ -157,6 +166,7 @@ export async function ask(bench: Bench, argv: string[], over: Partial<AskWorld> 
     clock: () => CAPTURED_AT_MS,
     models: MODELS,
     prompts: PROMPTS,
+    prices: readPrices(),
     call: () => Promise.reject(new Error('a model was called')),
     lock,
     ...over,

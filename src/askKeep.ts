@@ -9,6 +9,7 @@ import { GAME_INPUT_VERSION, NOT_GIVEN, type AskedMarket } from './gameInput.js'
 import { KEPT_ANSWER_VERSION, type KeptAnswer } from './keptAnswerForm.js';
 import { ANSWER_VERSION, type ModelPick } from './modelAnswer.js';
 import { PROVIDER } from './modelCall.js';
+import { dollarsOf, sumOf } from './modelCost.js';
 import { decisionOf, pickPath } from './pickName.js';
 import type { MarketKey } from './types.js';
 
@@ -84,15 +85,18 @@ function recordText({ entrant, game, block, asked, prompt, input }: Ask, at: num
     notAgain,
     answer: { version: ANSWER_VERSION, came: last?.turn.answer ?? null },
     check: { passed: last !== undefined && faults.length === 0, faults },
-    cost: NOT_KNOWN,
+    cost: costWords(sumOf(tries.map(({ cost }) => cost))),
   });
 }
+
+/** A cost as a record holds it: in dollars, or that it is not known. */
+const costWords = (cost: number | null): number | string => (cost === null ? NOT_KNOWN : dollarsOf(cost));
 
 /**
  * One try as a record holds it: the request but for its key, what came as it came, and the provider's own count. A body
  * has each text in pieces, so where a text of it holds a secret the whole body is struck out.
  */
-const tryRecord = ({ at, seconds, request, came, turn, checked }: Try) => ({
+const tryRecord = ({ at, seconds, request, came, turn, checked, cost, price }: Try) => ({
   at: new Date(at).toISOString(),
   seconds,
   sent: { to: `https://${PROVIDER.host}${PROVIDER.path}`, version: PROVIDER.version, body: request },
@@ -103,6 +107,9 @@ const tryRecord = ({ at, seconds, request, came, turn, checked }: Try) => ({
   turn: turn.id,
   model: turn.model,
   used: turn.usage ?? NOT_KNOWN,
+  cost: costWords(cost),
+  price,
+  searches: turn.searches,
   noAnswer: turn.why,
   faults: checked?.faults ?? null,
 });
