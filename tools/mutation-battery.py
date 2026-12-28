@@ -1577,6 +1577,10 @@ MUTANTS = [
      'MS_PER_SECOND <= now',
      'MS_PER_SECOND < now',
      ['src/ask.test.ts']),
+    ('M271-ask-prints-without-the-scrubbing', 'src/askMain.ts',
+     'out: printLine, err: printError,',
+     'out: console.log, err: console.error,',
+     ['src/ask.test.ts']),
 ]
 
 
