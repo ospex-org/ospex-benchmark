@@ -1351,7 +1351,6 @@ MUTANTS = [
       '    if (false) {',),
      ['src/scoredProjection.test.ts']),
 
-    # --- keptAnswer.ts and picksMain.ts: a model's pick from a kept answer ---
     ('M209-no-answer-takes-a-default-side', 'src/keptAnswer.ts',
      '    if (answer === null) return noBet(NO_ANSWER);',
      '    const open = offerOf(game, market);\n'

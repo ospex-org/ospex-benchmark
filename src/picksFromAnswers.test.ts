@@ -547,6 +547,20 @@ test("asked again as a rule's pick is: after no quote the pick is free, and the 
     assert.equal(bench.pick(nameOf(GOOD)).status, 'final');
   }));
 
+test('asked again from another answer with the same side and line: its one entry keeps the block of the first one', () =>
+  Bench.use(async (bench) => {
+    bench.answers(NO_QUOTE, FILLED);
+    keep(bench, GOOD);
+    await passOf(bench, SEARCH, BLAZERS_AT_PISTONS);
+    const first = bench.pick(nameOf(GOOD)).asked[0];
+    keep(bench, { ...GOOD, block: { ...SHOWN, number: '99793500' } });
+    await passOf(bench, SEARCH, BLAZERS_AT_PISTONS);
+    const { status, asked } = bench.pick(nameOf(GOOD));
+    assert.deepEqual([status, asked.length, asked[0]?.endings.length], ['final', 1, 2]);
+    assert.deepEqual([asked[0]?.board, asked[0]?.firstSeen], [first?.board, first?.firstSeen]);
+    assert.deepEqual(asked[0]?.board.block, SHOWN);
+  }));
+
 test('its arguments: an entrant that is not known is refused, with the names that are', () =>
   Bench.use(async (bench) => {
     keep(bench, ...pistonsAnswers('claude-opus-5-6'));

@@ -110,6 +110,10 @@ the block is the one that the model was shown, and the line is as the board offe
 goes to the disk before `take` starts. So a pass that is cut off leaves its pick fixed. A file that cannot be
 read is for a person: it may hold a bet.
 
+A pick that is asked again for the same side and line keeps one entry for all those asks: the block and the line
+of the first one, and the times of the first and the last. So its board is not always what the last ask was
+decided from: another answer, or another board, may have been read since.
+
 When a pick is for a person because a file of the other side market stands, look at which league the game is
 in. If the file is of that league's side market, there is nothing to do. If it is of the wrong one and its
 status is `free`, no order was made under it: a person can take it out of `picks/`, and the next pass decides
