@@ -48,10 +48,9 @@ holds an answer to those. With a schema the provider gives no citations.
   its key, the body as it came, the provider's id for the call, the seconds, and the tokens and searches as the provider
   counts them. `stoppedBefore` names each earlier ask that was stopped before it had a record and may have been paid for.
   `searches` holds each query as it was sent, and each result's address and title as the provider gives them. `cost` is
-  in dollars, for each try and for the ask. The price beside it is the published one, from
-  [`prices/models.json`](../prices/models.json), with its page and the day it was read. The cost says "not known", and
-  never 0, when the call broke off, when nothing came out, when the model has no price there, or when the provider
-  counts a cache, a fetched page, another region, tier or speed, which are priced otherwise.
+  in dollars, for a try and for the ask, at the published price beside it: [`prices/models.json`](../prices/models.json)
+  has it, with its page and the day it was read. It says "not known", and never 0, for a model with no price there, a
+  try that broke off or put nothing out, and a count with a cache, a fetched page, another region, tier or speed in it.
   A key of the program that an answer says back is struck out where it is written plainly. A text that holds one under
   JSON escapes, up to eight layers of them, or that has more layers than that, is kept as `[REDACTED]` and nothing else.
   This holds for every value that is written, a number included, and for the name of each field. A key in another
