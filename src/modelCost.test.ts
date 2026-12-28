@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { AskWorld } from './askMain.js';
@@ -12,7 +13,7 @@ const NOT_KNOWN = 'not known';
 
 type Costs = {
   cost: unknown;
-  tries: { cost: unknown; price: unknown; searches: unknown }[];
+  tries: { cost: unknown; price: unknown; searches: unknown; came: string }[];
 };
 
 /** What the record of an ask says of its costs, after calls that gave these bodies. */
@@ -31,6 +32,27 @@ test('a paid answer is not lost over a block of later whose fields have another 
     const later = { type: 'content_block_start', index: 9, content_block: { type: 'a_block_of_later', id: null, name: 7, tool_use_id: {}, content: 'later' } };
     const { cost, tries } = await costsOf(bench, [`event: content_block_start\ndata: ${JSON.stringify(later)}\n\n${streamOf(GOOD)}`]);
     assert.deepEqual([cost, tries.map((each) => each.searches)], [COST, [[SEARCHED]]]);
+  }));
+
+test("never a provider's key written to a file: one that a search's query gives in pieces is struck out of the query and of the body, and of a call that broke off", () =>
+  Bench.use(async (bench) => {
+    const key = 'a-made-up-key-that-is-split';
+    bench.environment = { BENCHMARK_WRITER: key };
+    const query = '{"query":"a made-up query"}';
+    const searched = streamOf(GOOD);
+    const pieces = [`{"query":"${key.slice(0, 13)}`, `${key.slice(13)}"}`];
+    const event = searched.split(/(?<=\n\n)/).find((each) => each.includes(JSON.stringify(query))) ?? '';
+    const [first = '', second = ''] = pieces.map((piece) => event.replace(JSON.stringify(query), () => JSON.stringify(piece)));
+    const whole = searched.replace(event, () => first + second);
+    const cutOff = whole.slice(0, whole.indexOf(second) + second.length - '"}}\n\n'.length);
+    for (const [body, said, kept] of [
+      [whole, '[REDACTED]', '[REDACTED]'],
+      [cutOff, pieces[0], `${whole.slice(0, whole.indexOf(second))}[REDACTED]`],
+    ] as const) {
+      const { tries } = await costsOf(bench, [body]);
+      assert.deepEqual(tries.map(({ searches, came }) => [(searches as { query: string }[]).map((each) => each.query), came]), tries.map(() => [[said], kept]));
+      rmSync(join(bench.home, 'answers'), { recursive: true });
+    }
   }));
 
 test('the published prices: each model that an entrant has is in the file, with the page that says so and the day it was read', () => {
