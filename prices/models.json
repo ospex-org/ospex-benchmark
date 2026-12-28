@@ -1,0 +1,9 @@
+{
+  "claude-opus-5-6": {
+    "inputPerMillion": 4,
+    "outputPerMillion": 20,
+    "perThousandSearches": 10,
+    "page": "https://platform.claude.com/docs/en/about-claude/pricing",
+    "read": "2026-12-28"
+  }
+}

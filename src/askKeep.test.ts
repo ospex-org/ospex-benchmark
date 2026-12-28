@@ -4,83 +4,82 @@ import fs, { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } fro
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import type { ModelRequest } from './ask.js';
+import { requestOf, type Ask } from './ask.js';
+import { keepAsk } from './askKeep.js';
 import type { AskWorld } from './askMain.js';
-import { ask, EACH_STRUCK_OUT, escaped, EVERY_KEY, KEYS, PART_OF_A_KEY, PLAIN, PROMPTS, scored, SEARCH, STRUCK_OUT, type AskEnd } from './testFixtures/askBench.js';
+import { readPrices } from './modelCost.js';
+import { MODELS } from './modelEntrants.js';
+import { readTurn, type BodyRead } from './modelTurn.js';
+import {
+  ANOTHER_TYPE,
+  argvOf,
+  ask,
+  AT_END,
+  BLOCK,
+  CANADIENS,
+  CANADIENS_ANSWER,
+  COST,
+  EACH_STRUCK_OUT,
+  escaped,
+  EVERY_KEY,
+  FACTS,
+  filesUnder,
+  keptOf,
+  KEYS,
+  LINE_ENDS,
+  PART_OF_A_KEY,
+  PISTONS,
+  PISTONS_ANSWER,
+  PLAIN,
+  PLAYER,
+  PROMPTS,
+  provider,
+  readAs,
+  readJson,
+  scored,
+  SEARCH,
+  SEARCHED,
+  SPREAD_PICK,
+  STAMP,
+  streamOf,
+  STRUCK_OUT,
+  TOTAL_PICK,
+  USED,
+  type AskEnd,
+} from './testFixtures/askBench.js';
 import { pathsUsed } from './testFixtures/pathsUsed.js';
 import { Bench, CAPTURED_AT_MS } from './testFixtures/picksBench.js';
 
-const PISTONS = '769';
-const CANADIENS = '778';
-const STAMP = '20261227T183247000Z';
-const BLOCK = { number: '99793890', hash: '0x8683df3c2494251b5fb80adc5ef64e8f156a114e29f6cfb903355baf2772fc95', time: '1798396367' };
-
-const SPREAD_PICK = {
-  side: 'away',
-  valuation: 2,
-  trend: 1,
-  consensus: 3,
-  news: 5,
-  softness: 1,
-  driver: 'news',
-  expects: 'A made-up starter is ruled out and the number falls.',
-  close: 1.5,
-  wins: 0.52,
-  beatsClose: 0.61,
-  wouldPass: false,
-  reasons: 'Made up for a test.',
-};
-const TOTAL_PICK = { ...SPREAD_PICK, side: 'under', driver: 'trend', close: 218, wins: 0.5, beatsClose: 0.5, wouldPass: true };
 const RATINGS = ['valuation', 'trend', 'consensus', 'news', 'softness'];
 const NOTHING_MOVES = { valuation: 1, trend: 1, consensus: 1, news: 1, softness: 1, driver: 'none' };
-const PLAYER = { team: 'home', name: 'Made-up Player', plays: false, note: 'Made up for a test.' };
-const FACTS = { players: [PLAYER] };
-const PISTONS_ANSWER = { facts: FACTS, picks: { spread: SPREAD_PICK, total: TOTAL_PICK } };
-const CANADIENS_ANSWER = {
-  facts: { ...FACTS, goalies: { home: 'Made-up Goalie', away: null } },
-  picks: { moneyline: { ...SPREAD_PICK, side: 'home', close: 106 }, total: { ...TOTAL_PICK, close: 5.5 } },
-};
 
-/** A stand-in for the call to a model: it gives one body, and keeps the requests that it got. */
-function answering(body: string): { send: (request: ModelRequest) => Promise<string>; requests: ModelRequest[] } {
-  const requests: ModelRequest[] = [];
-  return {
-    requests,
-    send: async (request) => {
-      requests.push(request);
-      return body;
-    },
-  };
-}
-
-const argvOf = (game: string, entrant = SEARCH, ...extra: string[]): string[] => ['--game', game, '--entrant', entrant, ...extra];
 const askAnswered = (bench: Bench, game: string, answer: unknown, over: Partial<AskWorld> = {}): Promise<AskEnd> =>
-  ask(bench, argvOf(game), { ...scored(bench), send: answering(JSON.stringify(answer)).send, ...over });
+  ask(bench, argvOf(game), { ...scored(bench), call: provider(JSON.stringify(answer)).call, ...over });
 
 const sha256Of = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex');
-const readJson = (path: string): Record<string, unknown> => JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-
-/** Every file under a bench's home folder but the picks' own, by its path with plain slashes. */
-const filesUnder = (bench: Bench): string[] =>
-  readdirSync(bench.home, { recursive: true })
-    .map((path) => String(path).replaceAll('\\', '/'))
-    .filter((path) => !path.startsWith('picks') && statSync(join(bench.home, path)).isFile())
-    .sort();
 
 test('what is sent: the bytes of the prompt, the input that --show prints, the model and its search, for both ways of entering', () =>
   Bench.use(async (bench) => {
     const { models, prompts } = scored(bench);
-    for (const [entrant, search] of [[SEARCH, { on: true, most: 5 }], [PLAIN, { on: false, most: 0 }]] as const) {
-      const { send, requests } = answering('{}');
+    for (const [entrant, tools] of [[SEARCH, { tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }] }], [PLAIN, {}]] as const) {
+      const { call, sent } = provider(JSON.stringify(PISTONS_ANSWER));
       const shown = await ask(bench, argvOf(PISTONS, entrant, '--show'), { models, prompts });
-      await ask(bench, argvOf(PISTONS, entrant), { models, prompts, send });
-      await ask(bench, argvOf(PISTONS, entrant), { send });
+      await ask(bench, argvOf(PISTONS, entrant), { models, prompts, call });
+      await ask(bench, argvOf(PISTONS, entrant), { call });
       const drafted = entrant === SEARCH ? 'full-draft-2.txt' : 'plain-draft-2.txt';
       const files = [join(prompts, 'full-v1.txt'), join(PROMPTS, drafted)];
-      assert.deepEqual(
-        requests.map(({ schema: _, prompt, ...rest }) => [Buffer.from(prompt, 'utf8').toString('hex'), rest]),
-        files.map((file) => [readFileSync(file).toString('hex'), { model: 'claude-opus-5-6', search, input: shown.out[1] }]),
-      );
+      assert.equal(sent.length, files.length);
+      for (const [index, { body }] of sent.entries()) {
+        const { schema } = body.output_config.format;
+        assert.deepEqual(body, {
+          model: 'claude-opus-5-6',
+          max_tokens: 32000,
+          stream: true,
+          ...tools,
+          output_config: { effort: 'medium', format: { type: 'json_schema', schema } },
+          messages: [{ role: 'user', content: [{ type: 'text', text: readFileSync(files[index] ?? '', 'utf8') }, { type: 'text', text: shown.out.at(-1) }] }],
+        });
+      }
     }
   }));
 
@@ -89,23 +88,45 @@ test('what is kept of an ask: its record, whole', () =>
     const over = scored(bench);
     const body = `  ${JSON.stringify(PISTONS_ANSWER)}\n`;
     const shown = await ask(bench, argvOf(PISTONS, SEARCH, '--show'), over);
-    const end = await ask(bench, argvOf(PISTONS), { ...over, send: answering(body).send });
+    const { call, sent } = provider(body);
+    let now = CAPTURED_AT_MS;
+    const end = await ask(bench, argvOf(PISTONS), { ...over, clock: () => now, call: (...args) => call(...args).finally(() => (now += 61_500)) });
     const files = [`answers/records/${SEARCH}.769.${STAMP}.json`, `answers/${SEARCH}.769.spread.json`, `answers/${SEARCH}.769.total.json`];
-    assert.deepEqual([end.code, end.err, end.out.map((path) => path.replaceAll('\\', '/'))], [0, [], files]);
+    const said = ['record: ', 'spread: away, ', 'total: under, '].map((what, index) => `${what}${files[index]}`);
+    assert.deepEqual([end.code, end.err, end.out.map((line) => line.replaceAll('\\', '/'))], [0, [], said]);
     assert.deepEqual(filesUnder(bench), [...files].sort());
     assert.deepEqual(readJson(join(bench.home, files[0] ?? '')), {
       version: 'ask-record-v1',
       at: '2026-12-27T18:32:47.000Z',
-      entrant: { entrant: SEARCH, model: 'claude-opus-5-6', prompt: 'full-v1.txt', search: { on: true, most: 5 } },
+      entrant: { entrant: SEARCH, model: 'claude-opus-5-6', prompt: 'full-v1.txt', search: { on: true, most: 5 }, effort: 'medium', mostOutput: 32000 },
       game: PISTONS,
       markets: ['spread', 'total'],
       block: BLOCK,
       prompt: { file: 'full-v1.txt', version: 'v1', sha256: sha256Of(join(over.prompts, 'full-v1.txt')) },
       given: { search: { on: true, most: 5 }, sheet: 'none', notebook: 'none' },
-      input: { version: 'game-input-v2', sent: shown.out[1] },
+      input: { version: 'game-input-v2', sent: shown.out.at(-1) },
+      stoppedBefore: [],
+      tries: [{
+        at: '2026-12-27T18:32:47.000Z',
+        seconds: 61.5,
+        sent: { to: 'https://api.anthropic.com/v1/messages', version: '2026-10-21', body: sent[0]?.body },
+        call: 'req_made_up',
+        status: 200,
+        came: keptOf(body),
+        broken: null,
+        turn: 'msg_made_up',
+        model: 'claude-opus-5-6',
+        used: USED,
+        cost: COST,
+        price: readPrices()['claude-opus-5-6'],
+        searches: [SEARCHED],
+        noAnswer: null,
+        faults: [],
+      }],
+      notAgain: null,
       answer: { version: 'answer-v1', came: body },
       check: { passed: true, faults: [] },
-      cost: 'not known',
+      cost: COST,
     });
   }));
 
@@ -308,13 +329,13 @@ const BROKEN: Record<string, { change: Change; faults: RegExp[] }> = {
 
 /** Asks with an answer that must not pass: the record is there with each fault, and nothing else is. */
 async function refused(bench: Bench, game: string, body: string, faults: RegExp[]): Promise<void> {
-  const end = await ask(bench, argvOf(game), { ...scored(bench), send: answering(body).send });
+  const end = await ask(bench, argvOf(game), { ...scored(bench), call: provider(body).call });
   const file = `answers/records/${SEARCH}.${game}.${STAMP}.json`;
   assert.deepEqual([end.code, filesUnder(bench)], [1, [file]]);
   const record = readJson(join(bench.home, file)) as { answer: { came: string }; check: { passed: boolean; faults: string[] } };
   assert.deepEqual([record.answer.came, record.check.passed, record.check.faults.length], [body, false, faults.length], record.check.faults.join(' / '));
   for (const [index, fault] of faults.entries()) assert.match(record.check.faults[index] ?? '', fault);
-  assert.deepEqual(end.err, record.check.faults.map((fault) => `The answer is not used: ${fault}.`));
+  assert.deepEqual(end.err, [1, 2].flatMap((number) => record.check.faults.map((fault) => `The answer of try ${number} is not used: ${fault}.`)));
 }
 
 for (const [name, { change, faults }] of Object.entries(BROKEN)) {
@@ -329,11 +350,11 @@ for (const [name, { change, faults }] of Object.entries(BROKEN)) {
 test('never a kept answer from an answer that the check did not pass: one with no JSON, or cut off', () =>
   Bench.use(async (bench) => {
     const good = JSON.stringify(PISTONS_ANSWER);
-    for (const [index, body] of ['', 'I would rather not.', good.slice(0, -1), `\`\`\`json\n${good}\n\`\`\``].entries()) {
-      const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), send: answering(body).send });
-      assert.deepEqual([end.code, end.err, filesUnder(bench).length], [1, ['The answer is not used: it is not JSON.'], index + 1]);
+    for (const [index, body] of ['I would rather not.', good.slice(0, -1), `\`\`\`json\n${good}\n\`\`\``].entries()) {
+      const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider(body).call });
+      assert.deepEqual([end.code, end.err, filesUnder(bench).length], [1, [1, 2].map((number) => `The answer of try ${number} is not used: it is not JSON.`), index + 1]);
     }
-    for (const body of ['null', '[]', '"x"']) assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), send: answering(body).send })).code, 1);
+    for (const body of ['null', '[]', '"x"']) assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider(body).call })).code, 1);
     assert.deepEqual(filesUnder(bench).filter((path) => !path.startsWith('answers/records/')), []);
   }));
 
@@ -377,7 +398,7 @@ test('a fault that quotes the answer is one plain line of a bounded length: no c
     Object.assign(answer.picks.spread, { ['\u001b[2J\u0007a\r\nThe answer is used.\u202e']: 1 });
     Object.assign(answer.picks.total, { ['k'.repeat(5000)]: 1 });
     const { code, err } = await askAnswered(bench, PISTONS, answer);
-    assert.deepEqual([code, err.length], [1, 2]);
+    assert.deepEqual([code, err.length], [1, 4]);
     for (const line of err) assert.match(line, /^[\x20-\x7e]{1,400}$/);
   }));
 
@@ -405,7 +426,7 @@ test('the close of a moneyline is an American price: a whole number of 100 or mo
     for (const [close, code] of [[100, 0], [-100, 0], [99, 1], [-99, 1], [0, 1], [2.05, 1], [110.5, 1]] as const) {
       at += 1000;
       const body = JSON.stringify({ ...CANADIENS_ANSWER, picks: { moneyline: { ...moneyline, close }, total } });
-      const end = await ask(bench, argvOf(CANADIENS, SEARCH, '--trial'), { ...over, clock: () => at, send: answering(body).send });
+      const end = await ask(bench, argvOf(CANADIENS, SEARCH, '--trial'), { ...over, clock: () => at, call: provider(body).call });
       assert.equal(end.code, code, String(close));
     }
   }));
@@ -420,7 +441,7 @@ const TRIALS: { how: string; extra: string[]; isDraft: boolean }[] = [
 for (const { how, extra, isDraft } of TRIALS) {
   test(`never a file under answers/ from ${how}: all of it is under trials/, each ask has files of its own, and picks finds none`, () =>
     Bench.use(async (bench) => {
-      const over = { ...(isDraft ? {} : scored(bench)), send: answering(JSON.stringify(PISTONS_ANSWER)).send };
+      const over = { ...(isDraft ? {} : scored(bench)), call: provider(JSON.stringify(PISTONS_ANSWER)).call };
       const filesOf = (stamp: string): string[] => [
         `trials/${SEARCH}.769.spread.${stamp}.json`,
         `trials/${SEARCH}.769.total.${stamp}.json`,
@@ -444,24 +465,25 @@ test('never a second ask for a market that has a kept answer: the other one is a
     const spread = join(bench.home, 'answers', `${SEARCH}.769.spread.json`);
     mkdirSync(dirname(spread));
     writeFileSync(spread, 'kept before');
-    const { send, requests } = answering(JSON.stringify({ facts: FACTS, picks: { total: TOTAL_PICK } }));
-    assert.equal((await ask(bench, argvOf(PISTONS), { ...over, send })).code, 0);
-    assert.deepEqual(requests.map(({ input }) => Object.keys((JSON.parse(input) as { markets: object }).markets)), [['total']]);
+    const { call, sent } = provider(JSON.stringify({ facts: FACTS, picks: { total: TOTAL_PICK } }));
+    assert.equal((await ask(bench, argvOf(PISTONS), { ...over, call })).code, 0);
+    assert.deepEqual(sent.map(({ body }) => Object.keys((JSON.parse(body.messages[0]?.content[1]?.text ?? '') as { markets: object }).markets)), [['total']]);
     const files = filesUnder(bench);
-    const end = await ask(bench, argvOf(PISTONS), { ...over, send });
-    assert.deepEqual([end.code, end.out, requests.length, filesUnder(bench)], [1, [], 1, files]);
+    const end = await ask(bench, argvOf(PISTONS), { ...over, call });
+    assert.deepEqual([end.code, end.out, sent.length, filesUnder(bench)], [1, [], 1, files]);
     assert.equal(readFileSync(spread, 'utf8'), 'kept before');
   }));
 
 test('never a file written over: a kept answer that came while the model was asked stays, and this ask has its record', () =>
   Bench.use(async (bench) => {
     const spread = join(bench.home, 'answers', `${SEARCH}.769.spread.json`);
-    const send = async (): Promise<string> => {
+    const { call } = provider(JSON.stringify(PISTONS_ANSWER));
+    const meanwhile: typeof call = (...args) => {
       mkdirSync(dirname(spread), { recursive: true });
       writeFileSync(spread, 'from another ask');
-      return JSON.stringify(PISTONS_ANSWER);
+      return call(...args);
     };
-    const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), send });
+    const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call: meanwhile });
     assert.deepEqual([end.code, end.err], [1, ['The spread got a kept answer from another ask, which stays.']]);
     assert.equal(readFileSync(spread, 'utf8'), 'from another ask');
     assert.deepEqual(filesUnder(bench), [`answers/${SEARCH}.769.spread.json`, `answers/${SEARCH}.769.total.json`, `answers/records/${SEARCH}.769.${STAMP}.json`]);
@@ -472,18 +494,20 @@ test("never a provider's key sent or written to a file: with each one set no req
     bench.environment = KEYS;
     const answer = structuredClone(PISTONS_ANSWER);
     answer.picks.spread.reasons = EVERY_KEY;
-    const { send, requests } = answering(JSON.stringify(answer));
-    for (const extra of [[], ['--trial']]) assert.equal((await ask(bench, argvOf(PISTONS, SEARCH, ...extra), { ...scored(bench), send })).code, 0);
+    const { call, sent } = provider(JSON.stringify(answer));
+    for (const extra of [[], ['--trial']]) assert.equal((await ask(bench, argvOf(PISTONS, SEARCH, ...extra), { ...scored(bench), call })).code, 0);
     const texts = filesUnder(bench).map((file) => readFileSync(join(bench.home, file), 'utf8'));
-    assert.deepEqual([requests.length, texts.length], [2, 6]);
-    assert.doesNotMatch([JSON.stringify(requests), ...texts].join('\n'), PART_OF_A_KEY);
+    assert.deepEqual([sent.length, texts.length], [2, 6]);
+    assert.doesNotMatch([...sent.map(({ text }) => text), ...texts].join('\n'), PART_OF_A_KEY);
     const { reasons, record } = readJson(join(bench.home, 'answers', `${SEARCH}.769.spread.json`)) as { reasons: string; record: { file: string; sha256: string } };
     assert.deepEqual([reasons, sha256Of(join(bench.home, 'answers', record.file))], [EACH_STRUCK_OUT, record.sha256]);
+    const { tries } = readJson(join(bench.home, 'answers', record.file)) as { tries: { came: BodyRead }[] };
+    assert.deepEqual(tries.map(({ came }) => came), [keptOf(JSON.stringify(answer).replace(EVERY_KEY, EACH_STRUCK_OUT))]);
   }));
 
 /** What an ask left: its exit code, its files, all that they and its lines say, and the answer as its record holds it. */
 async function leftBy(bench: Bench, body: string): Promise<{ code: number; files: string[]; said: string; came: string }> {
-  const { code, err } = await ask(bench, argvOf(PISTONS), { ...scored(bench), send: answering(body).send });
+  const { code, err } = await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider(body).call });
   const files = filesUnder(bench);
   const texts = files.map((file) => readFileSync(join(bench.home, file), 'utf8'));
   const { answer } = readJson(join(bench.home, 'answers', 'records', `${SEARCH}.769.${STAMP}.json`)) as { answer: { came: string } };
@@ -542,6 +566,198 @@ for (const [name, bodyOf] of Object.entries(SPELLED_AND_REFUSED)) {
     }));
 }
 
+/** What an ask kept whose calls all gave this body: what was read of it in each try, and the record as its file holds it. What the ask left is then removed. */
+async function keptAfter(bench: Bench, body: string): Promise<{ read: BodyRead[]; record: string }> {
+  await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider({ body }).call });
+  const record = readFileSync(join(bench.home, 'answers', 'records', `${SEARCH}.769.${STAMP}.json`), 'utf8');
+  fs.rmSync(join(bench.home, 'answers'), { recursive: true });
+  return { read: (JSON.parse(record) as { tries: { came: BodyRead }[] }).tries.map(({ came }) => came), record };
+}
+
+/** Two made-up keys, one of them of digits, and the halves of each. */
+const HALVES = ['a-made-up-key', '-that-is-split'] as const;
+const DIGITS_IN_HALVES = ['1234', '5678'] as const;
+const WHOLE = HALVES.join('');
+const SPLIT_KEYS = { BENCHMARK_WRITER: WHOLE, OSPEX_COURIER_URL: DIGITS_IN_HALVES.join('') };
+
+const hasBoth = (text: string): boolean => [HALVES, DIGITS_IN_HALVES].some((halves) => halves.every((half) => text.includes(half)));
+
+const eventOf = (data: unknown): string => `data: ${JSON.stringify(data)}\n\n`;
+const inEvents = (dataOf: (half: string, place: number) => object): string => HALVES.map((half, place) => eventOf(dataOf(half, place))).join('');
+const deltaOf = (delta: unknown, index: unknown = 0) => ({ type: 'content_block_delta', index, delta });
+const startOf = (block: unknown, index: unknown = 0) => ({ type: 'content_block_start', index, content_block: block });
+const PIECES = [`In a caf\u00e9: ${HALVES[0]}`, `${HALVES[1]}, and a caf\u00e9`].map((text) => deltaOf({ type: 'text_delta', text }));
+const [FIRST = '', SECOND = ''] = PIECES.map((piece) => `event: ${piece.type}\n${eventOf(piece)}`);
+
+const blockOf = (text: string, type = ANOTHER_TYPE): BodyRead => readAs({ blocks: [{ type, text }] });
+const TOGETHER = `In a caf\u00e9: ${WHOLE}, and a caf\u00e9`;
+
+/** Bodies with the halves of a key in one text of one block, and what is kept of each while that key is not known. */
+const IN_ONE_TEXT: Record<string, [body: string, read: BodyRead]> = {
+  'two pieces of a text': [FIRST + SECOND, blockOf(TOGETHER)],
+  'two pieces of what a tool is given': [inEvents((half) => deltaOf({ partial_json: half })), blockOf(WHOLE)],
+  'two pieces of a thought': [inEvents((half) => deltaOf({ thinking: half })), blockOf(WHOLE)],
+  'the start of a text and a piece of it': [eventOf(startOf({ type: 'text', text: HALVES[0] })) + SECOND, blockOf(`${WHOLE}, and a caf\u00e9`, 'text')],
+  'the start of a text with a second text in it, and a piece of it': [
+    eventOf(startOf({ type: 'text', text: HALVES[0], note: { text: '.' } })) + SECOND,
+    blockOf(`${WHOLE}, and a caf\u00e9`, 'text'),
+  ],
+  'two pieces with one of another block between them': [
+    FIRST + eventOf(deltaOf({ text: 'Made up.' }, 1)) + SECOND,
+    readAs({ blocks: [TOGETHER, 'Made up.'].map((text) => ({ type: ANOTHER_TYPE, text })) }),
+  ],
+  'two pieces with a field of the same name beside each': [PIECES.map((piece) => eventOf({ ...piece, note: { text: '.' } })).join(''), blockOf(TOGETHER)],
+  'two pieces with a field beside each that is named as the way to the text': [
+    PIECES.map((piece) => eventOf({ ...piece, note: { text: '.' }, 'delta text': '.' })).join(''),
+    blockOf(TOGETHER),
+  ],
+  'a mark of the byte order first': [`\uFEFF${FIRST}${SECOND}`, blockOf(TOGETHER)],
+};
+
+/** Bodies with the halves of a key where a part of it is not read, and what is kept of each. */
+const IN_PART: Record<string, [body: string, read: BodyRead]> = {
+  'two pieces of a kind of later': [inEvents((words) => deltaOf({ type: 'words_delta', words })), blockOf('')],
+  'a block that starts twice': [inEvents((text) => startOf({ type: 'text', text })), blockOf(HALVES[1], 'text')],
+  'a field that is named twice': [FIRST.replace('"text":', `"text":"${HALVES[1]}","text":`), blockOf(`In a caf\u00e9: ${HALVES[0]}`)],
+  'a count of tokens in two events': [
+    eventOf({ type: 'message_start', message: { id: 'msg_made_up', model: 'made-up', usage: { input_tokens: Number(DIGITS_IN_HALVES[0]) } } }) +
+      eventOf({ type: 'message_delta', delta: { stop_reason: null }, usage: { input_tokens: Number(DIGITS_IN_HALVES[1]) } }),
+    readAs({}),
+  ],
+};
+
+const LATER = 'an_event_of_later';
+
+/** Bodies with the halves of a key of which nothing is read, and the types that are passed over in each. */
+const NOT_READ: Record<string, [body: string, ...passedOver: BodyRead['passedOver']]> = {
+  'two events of a type of later': [inEvents((words) => ({ type: LATER, said: [{ words }] })), { type: LATER, count: 2 }],
+  'two events with a text at the top, and one of its name beside it': [inEvents((text) => ({ type: LATER, index: 0, text, note: { text: '.' } })), { type: LATER, count: 2 }],
+  'two events with a list, at another place in each': [
+    inEvents((words, place) => ({ type: LATER, index: 0, note: { words: '.' }, said: [...Array.from({ length: place }, () => ({ words: '.' })), { words }] })),
+    { type: LATER, count: 2 },
+  ],
+  'the types of two events': [inEvents((type) => ({ type })), { type: ANOTHER_TYPE, count: 2 }],
+  'two numbers': [DIGITS_IN_HALVES.map((digits) => eventOf({ type: LATER, count: Number(digits) })).join(''), { type: LATER, count: 2 }],
+  'one JSON list of the events': [JSON.stringify(PIECES), { type: ANOTHER_TYPE, count: 1 }],
+  'a field that is named twice in JSON that is no stream': [`{"text":"${HALVES[1]}","text":"${HALVES[0]}"}`, { type: ANOTHER_TYPE, count: 1 }],
+  'no blank line between the events': [`${FIRST.trimEnd()}\n${SECOND.trimEnd()}`, { type: ANOTHER_TYPE, count: 1 }],
+  'a space before the data': [(FIRST + SECOND).replaceAll('data:', ' data:')],
+  'JSON by lines': [PIECES.map((piece) => `${JSON.stringify(piece)}\n`).join('')],
+  'the comments of a stream': [HALVES.map((half) => `: ${half}\n\n`).join('')],
+  'lines of another name beside the data': [HALVES.map((half) => `id: ${half}\n${eventOf({ type: 'ping' })}`).join(''), { type: 'ping', count: 2 }],
+  'the names of two events': [HALVES.map((half) => `event: ${half}\n${eventOf({ type: 'ping' })}`).join(''), { type: 'ping', count: 2 }],
+  'a page': [HALVES.map((half) => `<p>${half}</p>`).join('')],
+};
+
+const struckOut = (read: BodyRead): BodyRead => ({ ...read, blocks: read.blocks.map(({ type, text }) => ({ type, text: text.replace(WHOLE, STRUCK_OUT) })) });
+
+const notRead = Object.entries(NOT_READ).map(([name, [body, ...passedOver]]) => [name, [body, readAs({ passedOver, bytes: Buffer.byteLength(body) })]] as const);
+for (const [name, [body, read]] of [...Object.entries(IN_ONE_TEXT), ...Object.entries(IN_PART), ...notRead]) {
+  test(`never a provider's key written to a file: the record of a body that gives one in halves does not have both: ${name}`, () =>
+    Bench.use(async (bench) => {
+      assert.deepEqual((await keptAfter(bench, body)).read, [read, read]);
+      bench.environment = SPLIT_KEYS;
+      const kept = await keptAfter(bench, body);
+      assert.deepEqual(kept.read, [struckOut(read), struckOut(read)]);
+      assert.deepEqual([hasBoth(body), hasBoth(kept.record)], [true, false]);
+    }));
+}
+
+test('the control: a finished turn gives the same record to the last byte, whatever ends its lines, with no key set and with one that it says', () =>
+  Bench.use(async (bench) => {
+    const answer = JSON.stringify(PISTONS_ANSWER).replace(SPREAD_PICK.reasons, `Made up: ${WHOLE}.`);
+    for (const [environment, kept] of [[{}, answer], [SPLIT_KEYS, answer.replace(WHOLE, STRUCK_OUT)]] as const) {
+      bench.environment = environment;
+      const records = new Set<string>();
+      for (const lineEnd of Object.values(LINE_ENDS)) {
+        const { read, record } = await keptAfter(bench, streamOf(answer).replaceAll('\n', lineEnd));
+        assert.deepEqual(read, [keptOf(kept)]);
+        records.add(record);
+      }
+      assert.equal(records.size, 1);
+    }
+  }));
+
+test('the type of an event that is passed over, and of a block, is kept only where it is plain letters, digits and underscores, 64 at most', () =>
+  Bench.use(async (bench) => {
+    const long = 'a'.repeat(64);
+    const others = [`${long}a`, 'two\nlines', 'Capitals', 'a-dash', 'a space', '', 1, null, [LATER], { toString: LATER }];
+    const events = [LATER, long, ...others].map((type) => eventOf({ type, said: 'Not kept.' })).join('');
+    const passedOver = [LATER, long].map((type) => ({ type, count: 1 }));
+    const { read, record } = await keptAfter(bench, events + eventOf(startOf({ type: 'two\nlines', text: 'Made up.' })));
+    const kept = { ...blockOf('Made up.'), passedOver: [...passedOver, { type: ANOTHER_TYPE, count: others.length }] };
+    assert.deepEqual([read, record.includes('Not kept.')], [[kept, kept], false]);
+  }));
+
+/** Values that are no index, no block, no piece of one and no type. */
+const ODD = [{ toString: 1 }, [0], '0', null, 1.5];
+const NESTED = `${'['.repeat(5_000)}${']'.repeat(5_000)}`;
+
+test('an ask has its record, with every block that was read, whatever the shape of an event before them and after', () =>
+  Bench.use(async (bench) => {
+    const good = JSON.stringify(PISTONS_ANSWER);
+    const events = [
+      ...ODD.flatMap((odd) => [deltaOf({ text: '.' }, odd), startOf({ type: 'text' }, odd), deltaOf(odd), startOf(odd), { type: odd }, odd]).map(eventOf),
+      ...['message_delta', LATER].map((type) => `data: {"type":"${type}","delta":{"stop_reason":null},"usage":{"nested":${NESTED}}}\n\n`),
+    ];
+    for (const event of events) {
+      const { read } = await keptAfter(bench, event + streamOf(good) + event);
+      for (const { blocks, stop } of read) assert.deepEqual({ blocks, stop }, { blocks: keptOf(good).blocks, stop: 'end_turn' }, event.slice(0, 100));
+      assert.ok(read.length > 0);
+    }
+  }));
+
+/** What the file of one record holds of tries that gave these bodies, each try as its JSON. */
+function triesKept(bench: Bench, bodies: readonly string[]): string[] {
+  const [entrant] = MODELS;
+  assert.ok(entrant);
+  const prompt = { file: 'full-v1.txt', version: 'v1', isDraft: false, sha256: 'made up', text: 'Made up.' };
+  const made: Ask = { entrant, game: PISTONS, league: 'nba', start: CAPTURED_AT_MS, block: BLOCK, asked: [], prompt, input: '{}', at: CAPTURED_AT_MS, trial: false };
+  const { output_config: output, ...rest } = requestOf(made);
+  const request = { ...rest, output_config: { ...output, format: { ...output.format, schema: {} } } };
+  const tries = bodies.map((body) => {
+    const came = { status: 200, id: 'req_made_up', body, broken: null };
+    return { at: made.at, seconds: 1, request, came, turn: readTurn(came), checked: null, cost: null, price: null };
+  });
+  mkdirSync(join(bench.home, 'answers', 'records'), { recursive: true });
+  const { record } = keepAsk(bench.home, made, { tries, notAgain: null, stoppedBefore: [] });
+  return (readJson(record) as { tries: object[] }).tries.map((each) => JSON.stringify(each));
+}
+
+/** What a change of one byte puts in at a place. The empty one takes out the byte that is there. */
+const PUT_IN = ['', '\r', '\n', ' ', '"', '\\', '{', '}'];
+
+/** Those that a text of JSON can have in it as they are. Put between the halves they leave both, and the text does not say the key. */
+const PUT_BETWEEN = [' ', '{', '}'];
+
+for (const [name, lineEnd] of Object.entries(LINE_ENDS)) {
+  const body = Buffer.from(`${FIRST}${SECOND}`.replaceAll('\n', lineEnd));
+  const places = Array.from({ length: body.length + 1 }, (_, at) => at);
+
+  test(`never a provider's key written to a file: a stream with its halves that is cut off, at every byte: lines that end in ${name}`, () =>
+    Bench.use(async (bench) => {
+      bench.environment = SPLIT_KEYS;
+      await bench.within(async () => {
+        const kept = triesKept(bench, places.map((length) => body.toString('utf8', 0, length)));
+        assert.deepEqual([kept.length, places.filter((length) => hasBoth(kept[length] ?? ''))], [places.length, []]);
+        assert.deepEqual((JSON.parse(kept.at(-1) ?? '') as { came: BodyRead }).came, struckOut(blockOf(TOGETHER)));
+      });
+    }));
+
+  test(`never a provider's key written to a file: a stream with its halves, under every change of one byte: lines that end in ${name}`, () =>
+    Bench.use(async (bench) => {
+      const changes = places.flatMap((at) => PUT_IN.map((put) => ({ put, at })));
+      const bodies = changes.map(({ put, at }) => Buffer.concat([body.subarray(0, at), Buffer.from(put), body.subarray(put === '' ? at + 1 : at)]).toString('utf8'));
+      const between = [body.indexOf(HALVES[0]) + HALVES[0].length, body.indexOf(HALVES[1])];
+      bench.environment = SPLIT_KEYS;
+      await bench.within(async () => {
+        const kept = triesKept(bench, bodies);
+        assert.equal(kept.length, changes.length);
+        assert.deepEqual(changes.filter((_, index) => hasBoth(kept[index] ?? '')), between.flatMap((at) => PUT_BETWEEN.map((put) => ({ put, at }))));
+      });
+    }));
+}
+
 /** A made-up key of digits alone, and for each field of a pick that takes a number the numbers that hold it, alone or inside a longer one. */
 const DIGITS = '12345678';
 const NUMBERS_WITH_IT: Record<string, number[]> = {
@@ -579,6 +795,28 @@ test("never a provider's key written to a file: one of digits alone that an answ
     }
   }));
 
+/** Ways in which the provider's own count of a turn can hold a made-up key, and what is kept of that count. */
+const COUNTED: Record<string, { key: string; written: string; used: unknown }> = {
+  'the name of a field': { key: 'a-made-up-key', written: '"server_tool_use":{"a-made-up-key":1}', used: { ...USED, server_tool_use: STRUCK_OUT } },
+  'the name of a field, under escapes': { key: 'a-made-up-key', written: `"server_tool_use":{"${escaped('a-made-up-key')}":1}`, used: { ...USED, server_tool_use: STRUCK_OUT } },
+  'a number': { key: DIGITS, written: `"server_tool_use":{"web_search_requests":${DIGITS}}`, used: { ...USED, server_tool_use: { web_search_requests: STRUCK_OUT } } },
+};
+for (const [name, { key, written, used }] of Object.entries(COUNTED)) {
+  test(`never a provider's key written to a file: one that the provider's own count of a turn says back: ${name}`, () =>
+    Bench.use(async (bench) => {
+      bench.environment = { BENCHMARK_WRITER: key };
+      const counted = JSON.stringify({ server_tool_use: AT_END.server_tool_use }).slice(1, -1);
+      const body = streamOf(JSON.stringify(PISTONS_ANSWER)).replace(counted, () => written);
+      assert.ok(body.includes(written));
+      const { call } = provider({ body });
+      assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), call })).code, 0);
+      const { tries } = readJson(join(bench.home, 'answers', 'records', `${SEARCH}.769.${STAMP}.json`)) as { tries: { used: unknown }[] };
+      assert.deepEqual(tries.map((each) => each.used), [used]);
+      const said = filesUnder(bench).map((file) => readFileSync(join(bench.home, file), 'utf8')).join('\n');
+      assert.ok(!plainly(said).includes(key));
+    }));
+}
+
 test('the control: with a key of digits alone set, the numbers of an answer that does not say it are kept as numbers, and each file has the bytes that it has without one', () =>
   Bench.use(async (bench) => {
     const textsWith = async (environment: Record<string, string>): Promise<string[]> => {
@@ -611,6 +849,9 @@ test('an answer with eight layers of escapes and no key is kept as it came, and 
     assert.deepEqual([code, files.length, came], [0, 3, STRUCK_OUT]);
   }));
 
+const HOLDS_A_SECRET =
+  'There was no other try: What would be sent holds a secret of this program, or more layers of escapes than are read for one.';
+
 test("never a provider's key printed or written to a file: a fault that says one back has it struck out before it is cut, wherever the cut falls", () =>
   Bench.use(async (bench) => {
     bench.environment = KEYS;
@@ -624,8 +865,8 @@ test("never a provider's key printed or written to a file: a fault that says one
       Object.assign(answer.picks.spread, { [`${before}${key}`]: 1 });
       const fault = whole(before, '[REDACTED]').slice(0, limit);
       const { err, out } = await askAnswered(bench, PISTONS, answer);
-      assert.deepEqual(err, [`The answer is not used: ${fault}.`]);
-      const text = readFileSync(join(bench.home, out[0] ?? ''), 'utf8');
+      assert.deepEqual(err, [`The answer of try 1 is not used: ${fault}.`, HOLDS_A_SECRET]);
+      const text = readFileSync(join(bench.home, (out[0] ?? '').slice('record: '.length)), 'utf8');
       assert.deepEqual((JSON.parse(text) as { check: { faults: string[] } }).check.faults, [fault]);
       assert.doesNotMatch(text, PART_OF_A_KEY);
     }
@@ -636,17 +877,18 @@ test('the control: with each key set, an answer with escapes and backslashes tha
     bench.environment = KEYS;
     const reasons = `caf\\u00e9 \\\\ \\" \\/ ${escaped('a-made-up')} \\\\u0061 a-made-up-ke`;
     const body = JSON.stringify(PISTONS_ANSWER).replace('Made up for a test.', reasons);
-    assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), send: answering(body).send })).code, 0);
+    assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider(body).call })).code, 0);
     const { answer } = readJson(join(bench.home, 'answers', 'records', `${SEARCH}.769.${STAMP}.json`)) as { answer: { came: string } };
     const { record } = readJson(join(bench.home, 'answers', `${SEARCH}.769.spread.json`)) as { record: { file: string; sha256: string } };
     assert.deepEqual([answer.came, record.sha256], [body, sha256Of(join(bench.home, 'answers', record.file))]);
   }));
 
-test('a folder that cannot be made ends the ask with an error, and nothing is kept', { timeout: 20_000 }, () =>
+test('never a call when what comes of it cannot be kept: a folder that cannot be made ends the ask before it', () =>
   Bench.use(async (bench) => {
     mkdirSync(join(bench.home, 'answers'));
     writeFileSync(join(bench.home, 'answers', 'records'), 'a file in the place of the folder');
-    await assert.rejects(askAnswered(bench, PISTONS, PISTONS_ANSWER), { code: 'EEXIST' });
+    const end = await ask(bench, argvOf(PISTONS), scored(bench));
+    assert.deepEqual(end, { code: 1, out: [], err: [`No file can be made in the folder ${join('answers', 'records')} (EEXIST).`] });
     assert.deepEqual(filesUnder(bench), ['answers/records']);
   }));
 
@@ -686,17 +928,20 @@ async function stoppedAt(number: number, run: () => Promise<unknown>): Promise<b
   return count >= number;
 }
 
-test('a file is written whole or not at all: stopped at each step of its writing, an ask leaves whole files that the next one does not change, and no kept answer without its record', () =>
+test('a file is written whole or not at all: stopped at each step of its writing, an ask leaves whole files that the next one does not change, and no kept answer without its record; and one that was paid for and has no record is told of by the next', () =>
   Bench.use(async (bench) => {
-    const { send } = answering(JSON.stringify(PISTONS_ANSWER));
-    const over = { ...scored(bench), send };
-    const next = { ...over, send: answering(JSON.stringify(PISTONS_ANSWER, null, 1)).send };
+    const { call, sent } = provider(JSON.stringify(PISTONS_ANSWER));
+    const over = { ...scored(bench), call };
+    const next = { ...over, call: provider(JSON.stringify(PISTONS_ANSWER, null, 1)).call };
     const textsOf = (files: string[]): string[] => files.map((file) => readFileSync(join(bench.home, file), 'utf8'));
     let steps = 0;
     let withRecordAlone = 0;
+    let paidWithNoRecord = 0;
     for (let number = 1; ; number += 1) {
       fs.rmSync(join(bench.home, 'answers'), { recursive: true, force: true });
+      const before = sent.length;
       if (!(await stoppedAt(number, () => ask(bench, argvOf(PISTONS), over)))) break;
+      const wasPaid = sent.length > before;
       steps = number;
       const files = filesUnder(bench).filter((path) => path.endsWith('.json'));
       const kept = files.filter((path) => !path.includes('/records/'));
@@ -710,16 +955,20 @@ test('a file is written whole or not at all: stopped at each step of its writing
       const texts = textsOf(files);
       assert.equal((await ask(bench, argvOf(PISTONS), next)).code, kept.length === 0 ? 0 : 1, String(number));
       assert.deepEqual(textsOf(files), texts, String(number));
+      if (!wasPaid || records.length > 0) continue;
+      paidWithNoRecord += 1;
+      const [told = ''] = filesUnder(bench).filter((path) => path.endsWith('.json') && path.includes('/records/'));
+      assert.deepEqual(readJson(join(bench.home, told))['stoppedBefore'], [{ at: '2026-12-27T18:32:47.000Z', cost: 'not known' }], String(number));
     }
     assert.ok(steps >= 18, String(steps));
-    assert.ok(withRecordAlone > 0);
+    assert.ok(withRecordAlone > 0 && paidWithNoRecord > 0);
   }));
 
 test("under the agents' home an ask opens the folder that it keeps in and nothing else, and no other than its owner can read there", () =>
   Bench.use(async (bench) => {
     for (const extra of [[], ['--trial']]) {
       const folder = extra.length === 0 ? 'answers' : 'trials';
-      const over = { ...scored(bench), send: answering(JSON.stringify(PISTONS_ANSWER)).send };
+      const over = { ...scored(bench), call: provider(JSON.stringify(PISTONS_ANSWER)).call };
       const used = await pathsUsed(bench.home, () => ask(bench, argvOf(PISTONS, SEARCH, ...extra), over));
       assert.deepEqual(used.filter((path) => path !== folder && !path.startsWith(`${folder}/`)), []);
       if (process.platform === 'win32') continue;
@@ -731,13 +980,12 @@ test("under the agents' home an ask opens the folder that it keeps in and nothin
 
 test('an ask that is no show needs the home folder, a trial too: without one no model is called', () =>
   Bench.use(async (bench) => {
-    const { send, requests } = answering('{}');
     bench.environment = { OSPEX_AGENTS_HOME: undefined };
     for (const extra of [[], ['--trial']]) {
-      const end = await ask(bench, argvOf(PISTONS, SEARCH, ...extra), { send });
+      const end = await ask(bench, argvOf(PISTONS, SEARCH, ...extra));
       assert.deepEqual(end, { code: 1, out: [], err: ['OSPEX_AGENTS_HOME must be the full path of a folder that is already there.'] });
     }
-    assert.deepEqual([requests, bench.requests], [[], []]);
+    assert.deepEqual(bench.requests, []);
   }));
 
 /** Every object of a JSON schema, by its path. */
@@ -749,7 +997,19 @@ function objectsIn(schema: unknown, path = 'answer'): [string, Record<string, un
   return [[path, schema as Record<string, unknown>], ...Object.entries(properties ?? {}).flatMap(([key, child]) => objectsIn(child, `${path}.${key}`))];
 }
 
-test('the form goes out with the request as a JSON schema: the same fields, all of them required, and no other', () =>
+/** The words of a JSON schema that the provider takes, of those that it could be sent. It refuses each limit of a number or of a list. */
+const TAKEN_WORDS = ['additionalProperties', 'anyOf', 'enum', 'items', 'maxLength', 'properties', 'required', 'type'];
+
+/** Every word that a JSON schema uses, at any depth. The names of the fields are none. */
+function wordsOf(schema: unknown): Set<string> {
+  if (schema === null || typeof schema !== 'object') return new Set();
+  if (Array.isArray(schema)) return new Set(schema.flatMap((each) => [...wordsOf(each)]));
+  return new Set(
+    Object.entries(schema).flatMap(([word, value]) => [word, ...(word === 'properties' ? Object.values(value as object) : [value]).flatMap((each) => [...wordsOf(each)])]),
+  );
+}
+
+test('the form goes out with the request as a JSON schema that the provider takes: the same fields, all of them required, and no other', () =>
   Bench.use(async (bench) => {
     const pick = Object.keys(SPREAD_PICK);
     const teams = ['home', 'away'];
@@ -758,9 +1018,11 @@ test('the form goes out with the request as a JSON schema: the same fields, all 
       [PISTONS, { answer: ['facts', 'picks'], 'answer.facts': ['players'], 'answer.facts.players[]': player, 'answer.picks': ['spread', 'total'], 'answer.picks.spread': pick, 'answer.picks.total': pick }],
       [CANADIENS, { answer: ['facts', 'picks'], 'answer.facts': ['players', 'goalies'], 'answer.facts.players[]': player, 'answer.facts.goalies': teams, 'answer.picks': ['moneyline', 'total'], 'answer.picks.moneyline': pick, 'answer.picks.total': pick }],
     ] as const) {
-      const { send, requests } = answering('{}');
-      await ask(bench, argvOf(game), { send });
-      const objects = objectsIn(requests[0]?.schema);
+      const { call, sent } = provider('{}');
+      await ask(bench, argvOf(game), { call });
+      const schema = sent[0]?.body.output_config.format.schema;
+      assert.deepEqual([...wordsOf(schema)].filter((word) => !TAKEN_WORDS.includes(word)), []);
+      const objects = objectsIn(schema);
       assert.deepEqual(Object.fromEntries(objects.map(([path, { required }]) => [path, required])), expected);
       for (const [path, { additionalProperties }] of objects) assert.equal(additionalProperties, false, path);
     }

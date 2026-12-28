@@ -1,9 +1,14 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runAsk, type AskWorld } from '../askMain.js';
+import type { FileLock } from '../kernelGuard.js';
 import { PROVIDER_KEY_VARS } from '../config.js';
+import type { ModelRequest } from '../ask.js';
+import { PROVIDER, type Call, type Came } from '../modelCall.js';
+import { readPrices } from '../modelCost.js';
 import { MODELS } from '../modelEntrants.js';
+import type { BodyRead } from '../modelTurn.js';
 import { CAPTURED_AT_MS, type Bench } from './picksBench.js';
 
 export const SEARCH = 'claude-opus-5-6-search';
@@ -37,20 +42,176 @@ export interface AskEnd {
   err: string[];
 }
 
-/** One ask in this process, on a bench's board. It calls no model unless `over` gives a stand-in for one. */
-export function ask(bench: Bench, argv: string[], over: Partial<AskWorld> = {}): Promise<AskEnd> {
+export const PISTONS = '769';
+export const CANADIENS = '778';
+export const STAMP = '20261227T183247000Z';
+export const BLOCK = { number: '99793890', hash: '0x8683df3c2494251b5fb80adc5ef64e8f156a114e29f6cfb903355baf2772fc95', time: '1798396367' };
+
+export const SPREAD_PICK = {
+  side: 'away',
+  valuation: 2,
+  trend: 1,
+  consensus: 3,
+  news: 5,
+  softness: 1,
+  driver: 'news',
+  expects: 'A made-up starter is ruled out and the number falls.',
+  close: 1.5,
+  wins: 0.52,
+  beatsClose: 0.61,
+  wouldPass: false,
+  reasons: 'Made up for a test.',
+};
+export const TOTAL_PICK = { ...SPREAD_PICK, side: 'under', driver: 'trend', close: 218, wins: 0.5, beatsClose: 0.5, wouldPass: true };
+export const PLAYER = { team: 'home', name: 'Made-up Player', plays: false, note: 'Made up for a test.' };
+export const FACTS = { players: [PLAYER] };
+export const PISTONS_ANSWER = { facts: FACTS, picks: { spread: SPREAD_PICK, total: TOTAL_PICK } };
+export const CANADIENS_ANSWER = {
+  facts: { ...FACTS, goalies: { home: 'Made-up Goalie', away: null } },
+  picks: { moneyline: { ...SPREAD_PICK, side: 'home', close: 106 }, total: { ...TOTAL_PICK, close: 5.5 } },
+};
+
+export const argvOf = (game: string, entrant = SEARCH, ...extra: string[]): string[] => ['--game', game, '--entrant', entrant, ...extra];
+
+export const readJson = (path: string): Record<string, unknown> => JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+
+/** Every file under a bench's home folder but the picks' own and the locks of the asks, by its path with plain slashes. */
+export const filesUnder = (bench: Bench): string[] =>
+  readdirSync(bench.home, { recursive: true })
+    .map((path) => String(path).replaceAll('\\', '/'))
+    .filter((path) => !path.startsWith('picks') && !path.includes('/locks/') && statSync(join(bench.home, path)).isFile())
+    .sort();
+
+/** What the provider says at the start of a made-up turn, at its end, and so in all. */
+const AT_START = { input_tokens: 1000, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, service_tier: 'standard', inference_geo: 'global' };
+export const AT_END = { input_tokens: 1234, output_tokens: 567, output_tokens_details: { thinking_tokens: 400 }, server_tool_use: { web_search_requests: 1 } };
+export const USED = { ...AT_START, ...AT_END };
+
+/** What such a turn cost in dollars: 1,234 tokens in at 4 a million, 567 out at 20 a million, and one search at 10 a thousand. */
+export const COST = 0.026276;
+
+/** The one search of a made-up turn, as a record keeps it. */
+export const SEARCHED = { query: 'a made-up query', found: [{ url: 'https://example.com/a', title: 'A made-up page' }], failed: null };
+
+/** What a record says in the place of a type that is no plain word. */
+export const ANOTHER_TYPE = 'another type';
+
+/** The events of a made-up stream that are not read. */
+export const PASSED_OVER = [
+  { type: 'ping', count: 1 },
+  { type: 'content_block_stop', count: 5 },
+  { type: 'an_event_of_later', count: 1 },
+];
+
+/** The stream of a turn, with one search before its last text. `stop` is how the turn ends. */
+export function streamOf(text: string, stop = 'end_turn'): string {
+  const half = Math.floor(text.length / 2);
+  const events = [
+    { type: 'message_start', message: { id: 'msg_made_up', type: 'message', role: 'assistant', model: 'claude-opus-5-6', content: [], usage: AT_START } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } },
+    { type: 'ping' },
+    { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'bWFkZSB1cA==' } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'A made-up text before a search.' } },
+    { type: 'content_block_stop', index: 1 },
+    { type: 'content_block_start', index: 2, content_block: { type: 'server_tool_use', id: 'srvtoolu_made_up', name: 'web_search', input: {} } },
+    { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"query":"a made-up query"}' } },
+    { type: 'content_block_stop', index: 2 },
+    { type: 'content_block_start', index: 3, content_block: { type: 'web_search_tool_result', tool_use_id: 'srvtoolu_made_up', content: [{ type: 'web_search_result', url: 'https://example.com/a', title: 'A made-up page', encrypted_content: 'bWFkZSB1cA==' }] } },
+    { type: 'content_block_stop', index: 3 },
+    { type: 'an_event_of_later' },
+    { type: 'content_block_start', index: 4, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 4, delta: { type: 'text_delta', text: text.slice(0, half) } },
+    { type: 'content_block_delta', index: 4, delta: { type: 'text_delta', text: text.slice(half) } },
+    { type: 'content_block_stop', index: 4 },
+    { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: AT_END },
+    { type: 'message_stop' },
+  ];
+  return events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
+}
+
+/** What a record keeps of a body that was read and gave nothing, but for what `over` says that it gave. */
+export const readAs = (over: Partial<BodyRead>): BodyRead => ({ blocks: [], stop: null, error: null, passedOver: [], bytes: null, ...over });
+
+/** What a record keeps of that stream. */
+export const keptOf = (text: string, over: Partial<BodyRead> = {}): BodyRead =>
+  readAs({
+    blocks: [
+      { type: 'thinking', text: '' },
+      { type: 'text', text: 'A made-up text before a search.' },
+      { type: 'server_tool_use', text: '{"query":"a made-up query"}' },
+      { type: 'web_search_tool_result', text: '' },
+      { type: 'text', text },
+    ],
+    stop: 'end_turn',
+    passedOver: PASSED_OVER,
+    ...over,
+  });
+
+/** What a stand-in for the provider got with one call. */
+export interface Sent {
+  text: string;
+  body: ModelRequest;
+  key: string;
+}
+
+/**
+ * A stand-in for the provider. It gives its answers in turn, and the last one again to each call after it: the text of
+ * a finished turn, or what else comes back of a call.
+ */
+export function provider(...answers: (string | Partial<Came>)[]): { call: Call; sent: Sent[] } {
+  const sent: Sent[] = [];
+  return {
+    sent,
+    call: async (text, key) => {
+      const answer = answers[Math.min(sent.length, answers.length - 1)] ?? '';
+      sent.push({ text, body: JSON.parse(text) as ModelRequest, key });
+      const came = typeof answer === 'string' ? { body: streamOf(answer) } : answer;
+      return { status: 200, id: 'req_made_up', body: '', broken: null, ...came };
+    },
+  };
+}
+
+/** Each way in which the lines of a stream can end. */
+export const LINE_ENDS = { LF: '\n', 'CR and LF': '\r\n', CR: '\r' };
+
+/** The files that an ask in this process holds now. */
+const HELD = new Set<string>();
+
+/**
+ * One ask in this process, on a bench's board, with a made-up key. A call fails the case unless `over` gives a
+ * stand-in. Its end drops the locks that it took, as the end of a process does.
+ */
+export async function ask(bench: Bench, argv: string[], over: Partial<AskWorld> = {}): Promise<AskEnd> {
   const out: string[] = [];
   const err: string[] = [];
+  const mine: string[] = [];
+  const lock = (path: string): FileLock => {
+    if (HELD.has(path)) return 'busy';
+    HELD.add(path);
+    mine.push(path);
+    return { release: () => HELD.delete(path) };
+  };
   const world: AskWorld = {
     out: (line) => out.push(line),
     err: (line) => err.push(line),
     clock: () => CAPTURED_AT_MS,
     models: MODELS,
     prompts: PROMPTS,
-    send: null,
+    prices: readPrices(),
+    call: () => Promise.reject(new Error('a model was called')),
+    lock,
     ...over,
   };
-  return bench.within(async () => ({ code: await runAsk(argv, world), out, err }));
+  const { environment } = bench;
+  bench.environment = { [PROVIDER.keyName]: KEYS[PROVIDER.keyName], ...environment };
+  try {
+    return await bench.within(async () => ({ code: await runAsk(argv, world), out, err }));
+  } finally {
+    bench.environment = environment;
+    for (const path of mine) HELD.delete(path);
+  }
 }
 
 /** The models' entrants as they would be with a prompt that is no draft, and a folder that holds it. */

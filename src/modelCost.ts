@@ -1,0 +1,64 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod/v4';
+import type { Turn } from './modelTurn.js';
+
+const PRICES_FILE = fileURLToPath(new URL('../prices/models.json', import.meta.url));
+const MILLIONTHS = 1_000_000;
+const SEARCHES_PRICED = 1_000;
+
+const priceForm = z.strictObject({
+  inputPerMillion: z.number().positive(),
+  outputPerMillion: z.number().positive(),
+  perThousandSearches: z.number().positive(),
+  page: z.url(),
+  read: z.iso.date(),
+});
+const pricesForm = z.record(z.string(), priceForm);
+
+/** The published price of a model in dollars: a million tokens in and out, a thousand searches, the page that says so and the day it was read. */
+export type Price = z.infer<typeof priceForm>;
+
+/** The published prices by the id of their model. */
+export type Prices = Readonly<Record<string, Price>>;
+
+/** The file's prices. Throws for a file of another form. */
+export const readPrices = (): Prices => pricesForm.parse(JSON.parse(readFileSync(PRICES_FILE, 'utf8')));
+
+/** A count that has a price of its own, which the file does not have. */
+const NONE = z.literal(0).nullish();
+
+/**
+ * A provider's count of a turn that costs the published price. One that has any of these at another price, or a count
+ * missing, does not fit. A field that is not named here is passed over.
+ */
+const countForm = z.object({
+  input_tokens: z.int().positive(),
+  output_tokens: z.int().positive(),
+  cache_creation_input_tokens: NONE,
+  cache_read_input_tokens: NONE,
+  server_tool_use: z.object({ web_search_requests: z.int().min(0), web_fetch_requests: NONE }).nullish(),
+  service_tier: z.literal('standard'),
+  inference_geo: z.literal('global'),
+  speed: z.literal('standard').nullish(),
+});
+
+/** What a turn cost at the published price of the model that gave it, in whole millionths of a dollar rounded up, or null when that is not known. */
+export function costOf({ model, usage, searches }: Turn, prices: Prices): number | null {
+  const price = priceOf(model, prices);
+  const count = countForm.safeParse(usage).data;
+  const searched = count?.server_tool_use?.web_search_requests ?? (searches.length === 0 ? 0 : null);
+  if (price === null || count === undefined || searched === null) return null;
+  const tokens = count.input_tokens * price.inputPerMillion + count.output_tokens * price.outputPerMillion;
+  return Math.ceil(tokens + (searched * price.perThousandSearches * MILLIONTHS) / SEARCHES_PRICED);
+}
+
+/** The published price of a model, or null when the file has none. */
+export const priceOf = (model: string | null, prices: Prices): Price | null => (model !== null && Object.hasOwn(prices, model) ? (prices[model] ?? null) : null);
+
+/** The costs of an ask's tries as one, or null when one of them is not known. */
+export const sumOf = (costs: readonly (number | null)[]): number | null =>
+  costs.reduce((sum, cost) => (sum === null || cost === null ? null : sum + cost), 0);
+
+/** Millionths of a dollar as dollars. */
+export const dollarsOf = (millionths: number): number => millionths / MILLIONTHS;

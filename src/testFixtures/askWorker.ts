@@ -1,0 +1,27 @@
+import { writeFileSync } from 'node:fs';
+import { runAsk } from '../askMain.js';
+import { printError, printLine } from '../console.js';
+import { kernelLock } from '../kernelGuard.js';
+import { readPrices } from '../modelCost.js';
+import { MODELS } from '../modelEntrants.js';
+import { PROMPTS } from './askBench.js';
+
+const HOUR_MS = 3_600_000;
+const [called = '', ...argv] = process.argv.slice(2);
+
+/** Says in a file that a model was called, and never answers. */
+function neverAnswers(): Promise<never> {
+  writeFileSync(called, '');
+  return new Promise(() => setInterval(() => undefined, HOUR_MS));
+}
+
+process.exitCode = await runAsk(argv, {
+  out: printLine,
+  err: printError,
+  clock: () => Number(process.env.PICKS_CLOCK_MS),
+  models: MODELS,
+  prompts: PROMPTS,
+  prices: readPrices(),
+  call: neverAnswers,
+  lock: kernelLock,
+});

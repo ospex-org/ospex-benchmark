@@ -1,4 +1,4 @@
-import { closeSync, openSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -8,7 +8,7 @@ import { BASELINE_RULES_LEAGUES, BASELINE_RULES_PARTICIPANTS, BaselineRulesError
 import { DEFAULT_OSPEX_API_URL, describeError, describeErrorWithStack, envValue, PROVIDER_KEY_VARS } from './config.js';
 import { printError, printLine } from './console.js';
 import { decideFromAnswers } from './keptAnswer.js';
-import { takeKernelGuard } from './kernelGuard.js';
+import { kernelLock, type FileLock } from './kernelGuard.js';
 import { MODEL_ENTRANTS } from './modelEntrants.js';
 import { PassFailures } from './passFailures.js';
 import { decisionOf, isNewEnding, newPick, readPick, withNoBet, type Ask, type Decision, type PickFile, type PickName } from './pickFile.js';
@@ -18,9 +18,6 @@ import { failureOf, hasChanged, jsonLine, plainLines, type PickReport } from './
 import { gameName, marketSchema, readGame, readOpenGame, readOpenGames, type GameRead } from './publicBoard.js';
 import { HANDED_ON, RUN_LIMIT_MS } from './takeRun.js';
 
-/** The lock of one pass, held until `release` or the end of the process; or why there is none. */
-export type PassLock = { release: () => void } | 'busy' | 'unsupported';
-
 /**
  * What a pass gets from outside: its two outputs, its lock on a file, how long one run of `take` may last, and
  * the time now in milliseconds.
@@ -28,7 +25,7 @@ export type PassLock = { release: () => void } | 'busy' | 'unsupported';
 export interface PicksWorld {
   out: (line: string) => void;
   err: (line: string) => void;
-  lock: (path: string) => PassLock;
+  lock: (path: string) => FileLock;
   runLimitMs: number;
   clock: () => number;
 }
@@ -39,7 +36,6 @@ const SETTING_NAMES = ['OSPEX_AGENTS_HOME', 'OSPEX_TAKE_MAIN', 'OSPEX_API_URL', 
 const NOTHING_RUN = 'Nothing was run.';
 const PICKS_FOLDER = 'picks';
 const LOCK_FILE = 'pass.lock';
-const OWNER_ONLY = 0o600;
 const DONE = 0;
 const NOT_DONE = 1;
 
@@ -80,7 +76,7 @@ interface Manner {
 /** One pass, for one game or for every open game. Its exit code is 0 when it ran to its end. */
 export async function runPicks(argv: readonly string[], given: PicksWorld): Promise<number> {
   let world = given;
-  let lock: PassLock | null = null;
+  let lock: FileLock | null = null;
   try {
     refuseProviderKeys();
     const args = readArguments(argv);
@@ -174,8 +170,8 @@ function readSettings(): Settings {
 
 const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() === true;
 
-function openLock(world: PicksWorld, picks: string): PassLock {
-  let lock: PassLock;
+function openLock(world: PicksWorld, picks: string): FileLock {
+  let lock: FileLock;
   try {
     lock = world.lock(join(picks, LOCK_FILE));
   } catch {
@@ -183,15 +179,6 @@ function openLock(world: PicksWorld, picks: string): PassLock {
   }
   if (typeof lock === 'string') throw new PassStopped(LOCK_REFUSED[lock]);
   return lock;
-}
-
-/** The kernel's lock on a file, which it makes when it is missing. */
-export function kernelLock(path: string): PassLock {
-  const fd = openSync(path, 'a', OWNER_ONLY);
-  const guard = takeKernelGuard(fd);
-  if (guard === 'held') return { release: () => closeSync(fd) };
-  closeSync(fd);
-  return guard;
 }
 
 const picksOf = (game: string, entrants: readonly string[]): PickName[] =>
