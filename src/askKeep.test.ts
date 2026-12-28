@@ -21,6 +21,7 @@ import {
   PISTONS,
   PISTONS_ANSWER,
   PLAIN,
+  PLAYER,
   PROMPTS,
   provider,
   readJson,
@@ -36,6 +37,9 @@ import {
 } from './testFixtures/askBench.js';
 import { pathsUsed } from './testFixtures/pathsUsed.js';
 import { Bench, CAPTURED_AT_MS } from './testFixtures/picksBench.js';
+
+const RATINGS = ['valuation', 'trend', 'consensus', 'news', 'softness'];
+const NOTHING_MOVES = { valuation: 1, trend: 1, consensus: 1, news: 1, softness: 1, driver: 'none' };
 
 const askAnswered = (bench: Bench, game: string, answer: unknown, over: Partial<AskWorld> = {}): Promise<AskEnd> =>
   ask(bench, argvOf(game), { ...scored(bench), call: provider(JSON.stringify(answer)).call, ...over });
@@ -139,10 +143,35 @@ test('what picks makes of it: both kept answers are placed, at the side that was
     assert.deepEqual(bench.pick(`${SEARCH}.769.spread`).asked[0]?.board.block, BLOCK);
   }));
 
+test('a pick with no driver is kept and placed as one that has a driver: the same side, line, block and record, and the same calls of picks', () =>
+  Bench.use(async (bench) => {
+    const { spread, total } = PISTONS_ANSWER.picks;
+    const still = { facts: { players: [] }, picks: { spread: { ...spread, ...NOTHING_MOVES }, total: { ...total, ...NOTHING_MOVES } } };
+    const drivers: unknown[] = [];
+    const left: unknown[] = [];
+    for (const answer of [PISTONS_ANSWER, still]) {
+      fs.rmSync(bench.home, { recursive: true });
+      mkdirSync(bench.picks, { recursive: true });
+      const before = bench.calls().length;
+      assert.equal((await askAnswered(bench, PISTONS, answer)).code, 0);
+      const kept = ['spread', 'total'].map((market) => readJson(join(bench.home, 'answers', `${SEARCH}.769.${market}.json`)));
+      const record = `records/${SEARCH}.769.${STAMP}.json`;
+      for (const one of kept) assert.deepEqual(one['record'], { file: record, sha256: sha256Of(join(bench.home, 'answers', record)) });
+      assert.equal(await bench.pass(argvOf(PISTONS)).then(({ code }) => code), 0);
+      drivers.push(kept.map(({ driver }) => driver));
+      left.push([kept.map(({ side, lineTicks, block }) => ({ side, lineTicks, block })), bench.calls().slice(before).map(({ argv }) => argv)]);
+    }
+    assert.deepEqual(drivers, [['news', 'trend'], ['none', 'none']]);
+    assert.deepEqual(left[1], left[0]);
+  }));
+
 type Change = (answer: { facts: Record<string, unknown>; picks: Record<string, Record<string, unknown>> }) => void;
 const words = (count: number): string => Array.from({ length: count }, () => 'word').join(' ');
 const inSpread = (fields: Record<string, unknown>): Change => ({ picks }) => Object.assign(picks['spread'] ?? {}, fields);
-const names = (count: number): string[] => Array.from({ length: count }, (_, index) => `Made-up ${index}`);
+const withPlayers = (...players: Record<string, unknown>[]): Change => ({ facts }) =>
+  (facts['players'] = players.map((player) => ({ ...PLAYER, ...player })));
+const withFacts = (fields: Record<string, unknown>): Change => ({ facts }) => Object.assign(facts, fields);
+const DRIVER_FAULT = /^picks\.spread\.driver: it is "none" exactly when every rating is 1$/;
 
 /** Changes to a good answer to an NBA game that leave it good, each at an edge of the form. */
 const STILL_GOOD: Record<string, Change> = {
@@ -154,7 +183,11 @@ const STILL_GOOD: Record<string, Change> = {
     Object.assign(picks['spread'] ?? {}, { close: 0 });
     Object.assign(picks['total'] ?? {}, { close: 0.5 });
   },
-  'eight names out for each team': ({ facts }) => (facts['out'] = { home: names(8), away: names(8) }),
+  'no player': withPlayers(),
+  'six players of one team, a note of one word and one of 15': withPlayers({ note: 'Out.' }, { note: ` ${words(15)}\n` }, {}, {}, {}, {}),
+  'a player of each team, one who plays and one who does not': withPlayers({ team: 'home', plays: true }, { team: 'away', plays: false }),
+  'no driver, with every rating at 1': inSpread(NOTHING_MOVES),
+  ...Object.fromEntries(RATINGS.map((driver) => [`${driver} for a driver, and it alone above 1`, inSpread({ ...NOTHING_MOVES, [driver]: 2, driver })])),
 };
 
 for (const [name, change] of Object.entries(STILL_GOOD)) {
@@ -199,12 +232,26 @@ const BROKEN: Record<string, { change: Change; faults: RegExp[] }> = {
     faults: [/^picks: .*moneyline/],
   },
   'a market that is not answered': { change: ({ picks }) => delete picks['total'], faults: [/^picks\.total: /] },
-  'nine names, and an empty one': {
-    change: ({ facts }) => (facts['out'] = { home: names(9), away: [' '] }),
-    faults: [/^facts\.out\.home: /, /^facts\.out\.away\.0: a name is not empty$/],
+  ...Object.fromEntries(RATINGS.map((rating) => [`no driver, with ${rating} alone above 1`, { change: inSpread({ ...NOTHING_MOVES, [rating]: 2 }), faults: [DRIVER_FAULT] }])),
+  ...Object.fromEntries(RATINGS.map((driver) => [`${driver} for a driver, with every rating at 1`, { change: inSpread({ ...NOTHING_MOVES, driver }), faults: [DRIVER_FAULT] }])),
+  'a driver that does not fit, beside every other fault': {
+    change: (answer) => {
+      withPlayers({ name: '' })(answer);
+      inSpread({ ...NOTHING_MOVES, news: 5, side: 'over', close: -2.25, stake: 100 })(answer);
+    },
+    faults: [/^facts\.players\.0\.name: /, /^picks\.spread\.side: /, /^picks\.spread\.close: /, /^picks\.spread: .*stake/, DRIVER_FAULT],
   },
-  'one team with no list': { change: ({ facts }) => (facts['out'] = { home: [] }), faults: [/^facts\.out\.away: /] },
-  'a goalie in basketball': { change: ({ facts }) => (facts['goalies'] = { home: null, away: null }), faults: [/^facts: .*goalies/] },
+  'a pick of null': { change: ({ picks }) => Object.assign(picks, { spread: null }), faults: [/^picks\.spread: /] },
+  'seven players': { change: withPlayers({}, {}, {}, {}, {}, {}, {}), faults: [/^facts\.players: /] },
+  'players with no name': { change: withPlayers({ name: '' }, { name: ' ' }), faults: [/^facts\.players\.0\.name: a name is not empty$/, /^facts\.players\.1\.name: /] },
+  'players of neither side': { change: withPlayers({ team: 'Detroit Pistons' }, { team: 'over' }), faults: [/^facts\.players\.0\.team: /, /^facts\.players\.1\.team: /] },
+  'notes of no word': { change: withPlayers({ note: '' }, { note: ' \n' }), faults: [/^facts\.players\.0\.note: 1 to 15 words$/, /^facts\.players\.1\.note: /] },
+  'a note of 16 words': { change: withPlayers({ note: words(16) }), faults: [/^facts\.players\.0\.note: 1 to 15 words$/] },
+  'a player who may play': { change: withPlayers({ plays: 'doubtful' }), faults: [/^facts\.players\.0\.plays: /] },
+  'a field more of a player': { change: withPlayers({ minutes: 30 }), faults: [/^facts\.players\.0: .*minutes/] },
+  'no list of players': { change: withFacts({ players: undefined }), faults: [/^facts\.players: /] },
+  'who is out, beside the players': { change: withFacts({ out: { home: [], away: [] } }), faults: [/^facts: .*out/] },
+  'a goalie in basketball': { change: withFacts({ goalies: { home: null, away: null } }), faults: [/^facts: .*goalies/] },
   'no facts': { change: (answer) => Object.assign(answer, { facts: undefined }), faults: [/^facts: /] },
   'a field beside the two': { change: (answer) => Object.assign(answer, { note: 'x' }), faults: [/note/] },
 };
@@ -246,6 +293,7 @@ const TWICE: Record<string, [string, string]> = {
   'a side': ['{"side":"away"', '{"side":"home","side":"away"'],
   'a side, once with an escape in its name': ['{"side":"away"', '{"s\\u0069de":"home","side":"away"'],
   'the facts': ['{"facts":', `{"facts":${JSON.stringify(FACTS)},"facts":`],
+  'the team of a player': ['{"team":"home"', '{"team":"away","team":"home"'],
 };
 for (const [name, [once, twice]] of Object.entries(TWICE)) {
   test(`never a kept answer from an answer that says a thing twice: ${name}`, () =>
@@ -291,6 +339,12 @@ for (const { goalies, faults } of GOALIES) {
   test(`in the NHL an answer names a goalie or null for each team: ${JSON.stringify(goalies)} is not one`, () =>
     Bench.use((bench) => refused(bench, CANADIENS, JSON.stringify({ ...CANADIENS_ANSWER, facts: { ...FACTS, goalies } }), faults)));
 }
+
+test('in the NHL the facts have no field beside the players and the goalies', () =>
+  Bench.use((bench) => {
+    const facts = { ...CANADIENS_ANSWER.facts, out: { home: [], away: [] } };
+    return refused(bench, CANADIENS, JSON.stringify({ ...CANADIENS_ANSWER, facts }), [/^facts: .*out/]);
+  }));
 
 test('the close of a moneyline is an American price: a whole number of 100 or more, or of -100 or less', () =>
   Bench.use(async (bench) => {
@@ -449,7 +503,6 @@ const NUMBERS_WITH_IT: Record<string, number[]> = {
   wins: [0.12345678, 0.9123456781],
   beatsClose: [0.12345678, 0.9123456781],
 };
-const RATINGS = ['valuation', 'trend', 'consensus', 'news', 'softness'];
 
 test("never a provider's key written to a file: one of digits alone that an answer says back as a number, in each field that takes one", () =>
   Bench.use(async (bench) => {
@@ -671,7 +724,8 @@ test('an ask that is no show needs the home folder, a trial too: without one no 
 /** Every object of a JSON schema, by its path. */
 function objectsIn(schema: unknown, path = 'answer'): [string, Record<string, unknown>][] {
   if (schema === null || typeof schema !== 'object') return [];
-  const { type, properties } = schema as { type?: unknown; properties?: Record<string, unknown> };
+  const { type, properties, items } = schema as { type?: unknown; properties?: Record<string, unknown>; items?: unknown };
+  if (type === 'array') return objectsIn(items, `${path}[]`);
   if (type !== 'object') return [];
   return [[path, schema as Record<string, unknown>], ...Object.entries(properties ?? {}).flatMap(([key, child]) => objectsIn(child, `${path}.${key}`))];
 }
@@ -692,9 +746,10 @@ test('the form goes out with the request as a JSON schema that the provider take
   Bench.use(async (bench) => {
     const pick = Object.keys(SPREAD_PICK);
     const teams = ['home', 'away'];
+    const player = Object.keys(PLAYER);
     for (const [game, expected] of [
-      [PISTONS, { answer: ['facts', 'picks'], 'answer.facts': ['out'], 'answer.facts.out': teams, 'answer.picks': ['spread', 'total'], 'answer.picks.spread': pick, 'answer.picks.total': pick }],
-      [CANADIENS, { answer: ['facts', 'picks'], 'answer.facts': ['out', 'goalies'], 'answer.facts.out': teams, 'answer.facts.goalies': teams, 'answer.picks': ['moneyline', 'total'], 'answer.picks.moneyline': pick, 'answer.picks.total': pick }],
+      [PISTONS, { answer: ['facts', 'picks'], 'answer.facts': ['players'], 'answer.facts.players[]': player, 'answer.picks': ['spread', 'total'], 'answer.picks.spread': pick, 'answer.picks.total': pick }],
+      [CANADIENS, { answer: ['facts', 'picks'], 'answer.facts': ['players', 'goalies'], 'answer.facts.players[]': player, 'answer.facts.goalies': teams, 'answer.picks': ['moneyline', 'total'], 'answer.picks.moneyline': pick, 'answer.picks.total': pick }],
     ] as const) {
       const { call, sent } = provider('{}');
       await ask(bench, argvOf(game), { call });
