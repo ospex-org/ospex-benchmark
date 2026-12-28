@@ -4,19 +4,17 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { runAsk, type AskWorld } from './askMain.js';
+import type { AskWorld } from './askMain.js';
 import { PROVIDER_KEY_VARS } from './config.js';
-import { MODELS, type ModelEntrant } from './modelEntrants.js';
+import { MODELS } from './modelEntrants.js';
 import { readPrompt } from './promptFile.js';
 import type { BoardGame } from './publicBoard.js';
+import { ask, EACH_STRUCK_OUT, escaped, EVERY_KEY, KEYS, PART_OF_A_KEY, PLAIN, PROMPTS, scored, SEARCH, STRUCK_OUT, type AskEnd } from './testFixtures/askBench.js';
 import { pathsUsed } from './testFixtures/pathsUsed.js';
-import { Bench, CAPTURED_AT_MS, capturedBoard, changed, ended, gameOf, page, type League, type Listing } from './testFixtures/picksBench.js';
+import { Bench, capturedBoard, changed, ended, gameOf, page, type League, type Listing } from './testFixtures/picksBench.js';
 import { namesIt, reachedFrom } from './testFixtures/sourceReader.js';
 
-const SEARCH = 'claude-opus-5-6-search';
-const PLAIN = 'claude-opus-5-6-plain';
 const SOURCE = dirname(fileURLToPath(import.meta.url));
-const PROMPTS = join(SOURCE, '..', 'prompts');
 
 const BLAZERS_AT_PISTONS = '769';
 const STARS_AT_CANADIENS = '778';
@@ -55,39 +53,11 @@ const CANADIENS_MARKETS = {
   },
 };
 
-interface AskEnd {
-  code: number;
-  out: string[];
-  err: string[];
-}
-
-function ask(bench: Bench, argv: string[], over: Partial<AskWorld> = {}): Promise<AskEnd> {
-  const out: string[] = [];
-  const err: string[] = [];
-  const world: AskWorld = {
-    out: (line) => out.push(line),
-    err: (line) => err.push(line),
-    clock: () => CAPTURED_AT_MS,
-    models: MODELS,
-    prompts: PROMPTS,
-    ...over,
-  };
-  return bench.within(async () => ({ code: await runAsk(argv, world), out, err }));
-}
-
 const show = (bench: Bench, game: string, entrant = SEARCH, over: Partial<AskWorld> = {}): Promise<AskEnd> =>
   ask(bench, ['--game', game, '--entrant', entrant, '--show'], over);
 
 const inputOf = ({ out }: AskEnd): Record<string, unknown> => JSON.parse(out[1] ?? '') as Record<string, unknown>;
 const marketsIn = (end: AskEnd): string[] => Object.keys(inputOf(end).markets as object);
-
-/** The models' entrants as they would be with a prompt that is no draft, and a folder that holds it. */
-function scored(bench: Bench): { models: ModelEntrant[]; prompts: string } {
-  const prompts = join(bench.root, 'prompts');
-  mkdirSync(prompts, { recursive: true });
-  writeFileSync(join(prompts, 'full-v1.txt'), 'A made-up prompt.\n');
-  return { prompts, models: MODELS.map((model) => ({ ...model, prompt: 'full-v1.txt' })) };
-}
 
 function keepAnswer(bench: Bench, name: string, text = '{}'): void {
   mkdirSync(join(bench.home, 'answers'), { recursive: true });
@@ -426,12 +396,6 @@ test('the command itself, with no setting but the board: it prints the prompt an
     assert.deepEqual(JSON.parse(rest.join('\n')), { ...PISTONS_INPUT, start: '2100-01-01T00:00:00Z' });
   }));
 
-const KEY_MARK = 'a-made-up-key';
-const KEYS = Object.fromEntries(PROVIDER_KEY_VARS.map((name) => [name, `${KEY_MARK}-${name}`]));
-const EVERY_KEY = Object.values(KEYS).join(' ');
-const EACH_STRUCK_OUT = PROVIDER_KEY_VARS.map(() => '[REDACTED]').join(' ');
-const PART_OF_A_KEY = new RegExp([KEY_MARK, ...PROVIDER_KEY_VARS].join('|'));
-
 const runOf = (bench: Bench, ...flags: string[]): ReturnType<typeof ended> =>
   ended(bench.askCommand(['--game', BLAZERS_AT_PISTONS, '--entrant', PLAIN, ...flags]));
 
@@ -465,6 +429,16 @@ test("never a provider's key printed: with each one set, a board that says them 
     const unread = await runOf(bench, '--show');
     assert.deepEqual(unread, { code: 1, out: '', err: `The board was not read: nba: an answer was not shown (${EACH_STRUCK_OUT}).\n` });
     assert.doesNotMatch(shown.out + unread.err, PART_OF_A_KEY);
+  }));
+
+test("never a provider's key printed: a board that says them back under escapes has the whole text struck out, on both streams", () =>
+  Bench.use(async (bench) => {
+    bench.environment = KEYS;
+    openWithHome(bench, escaped(EVERY_KEY));
+    const shown = await runOf(bench, '--show');
+    assert.deepEqual([shown.code, shown.err, shown.out.split('\n').slice(1)], [0, '', [STRUCK_OUT, '']]);
+    bench.board = { ...capturedBoard(), nba: [{ status: 200, body: { shown: false, why: escaped('a-made-up-key').slice(0, 6) + EVERY_KEY.slice(1) } }] };
+    assert.deepEqual(await runOf(bench, '--show'), { code: 1, out: '', err: `${STRUCK_OUT}\n` });
   }));
 
 test('never a provider called, nor take: by the source, ask reaches no module of a provider, and none that starts take or names its files', () => {

@@ -1,7 +1,8 @@
-import { closeSync, fsyncSync, openSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 const OWNER_ONLY = 0o600;
+const OWNER_ONLY_FOLDER = 0o700;
 
 /**
  * Flushes a directory's entries to the disk, so that a file just put there stays there. Windows cannot
@@ -23,13 +24,41 @@ export function syncDir(dir: string): void {
  */
 export function replaceFile(path: string, text: string): void {
   const beside = `${path}.new`;
-  const fd = openSync(beside, 'w', OWNER_ONLY);
+  writeFlushed(beside, text);
+  renameSync(beside, path);
+  syncDir(dirname(path));
+}
+
+/**
+ * Makes a new file whole or not at all, and its folder when there is none: a file beside it, flushed, that then gets
+ * its name. One that a stopped process left beside it is taken away first: it can be a second name of a kept file.
+ *
+ * @returns false when there is a file already, which stays as it is.
+ */
+export function createFile(path: string, text: string): boolean {
+  const folder = dirname(path);
+  mkdirSync(folder, { recursive: true, mode: OWNER_ONLY_FOLDER });
+  const beside = `${path}.${process.pid}.new`;
+  rmSync(beside, { force: true });
+  writeFlushed(beside, text);
+  try {
+    linkSync(beside, path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw error;
+  } finally {
+    unlinkSync(beside);
+  }
+  syncDir(folder);
+  return true;
+}
+
+function writeFlushed(path: string, text: string): void {
+  const fd = openSync(path, 'w', OWNER_ONLY);
   try {
     writeFileSync(fd, text);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
   }
-  renameSync(beside, path);
-  syncDir(dirname(path));
 }
