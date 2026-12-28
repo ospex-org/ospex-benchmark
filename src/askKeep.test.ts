@@ -657,7 +657,7 @@ function triesKept(bench: Bench, bodies: readonly string[]): string[] {
   const request = { ...rest, output_config: { ...output, format: { ...output.format, schema: {} } } };
   const tries = bodies.map((body) => {
     const came = { status: 200, id: 'req_made_up', body, broken: null };
-    return { at: made.at, seconds: 1, request, came, turn: readTurn(came), checked: null };
+    return { at: made.at, seconds: 1, request, came, turn: readTurn(came), checked: null, cost: null, price: null };
   });
   mkdirSync(join(bench.home, 'answers', 'records'), { recursive: true });
   const { record } = keepAsk(bench.home, made, { tries, notAgain: null, stoppedBefore: [] });
