@@ -52,7 +52,7 @@ holds an answer to those. With a schema the provider gives no citations.
   JSON escapes, up to eight layers of them, or that has more layers than that, is kept as `[REDACTED]` and nothing else.
   This holds for every value that is written, a number included, and for the name of each field, and for a body that
   gives one in pieces. An event that was cut off is always kept as `[REDACTED]`, since it could hold the rest of one.
-  A key in another coding, or split over two fields, is not found;
+  A key in another coding, one split over two fields, and a part of a key that stands alone are not found;
 - `answers/`: for each market of an answer with no fault, the kept answer that [`picks`](PICKS.md) places, with the
   pick's other fields and the name and SHA-256 of its record;
 - `trials/`: the same for a draft and for `--trial`, each ask with files of its own. `picks` never reads it.
