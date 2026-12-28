@@ -1662,8 +1662,8 @@ MUTANTS = [
      '',
      ['src/askKeep.test.ts']),
     ('M304-a-seventh-player-passes', 'src/modelAnswer.ts',
-     'z.array(playerForm).max(MOST_PLAYERS)',
-     'z.array(playerForm)',
+     'z.array(z.unknown()).max(MOST_PLAYERS, { abort: true })',
+     'z.array(z.unknown())',
      ['src/askKeep.test.ts']),
     ('M305-a-player-with-no-name-passes', 'src/modelAnswer.ts',
      'name: nameForm, plays',
@@ -1793,6 +1793,10 @@ MUTANTS = [
     ('M345-letters-beyond-ascii-are-refused', 'src/modelAnswer.ts',
      '\\p{Zp}]/u',
      '\\p{Zp}\\u0080-\\uffff]/u',
+     ['src/askKeep.test.ts']),
+    ('M346-each-entry-of-a-list-that-is-too-long-is-a-fault', 'src/modelAnswer.ts',
+     'z.array(z.unknown()).max(MOST_PLAYERS, { abort: true }).pipe(z.array(playerForm))',
+     'z.array(playerForm).max(MOST_PLAYERS)',
      ['src/askKeep.test.ts']),
 ]
 

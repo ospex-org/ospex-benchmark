@@ -49,11 +49,13 @@ const CLOSE_FORMS = {
 };
 
 const playerForm = z.strictObject({ team: z.enum(TEAMS), name: nameForm, plays: z.boolean(), note: wordsForm(NOTE_WORDS, NOTE_LENGTH) });
+/** The players of a game. A list that is too long is one fault, however many of its entries have one of their own. */
+const playersForm = z.array(z.unknown()).max(MOST_PLAYERS, { abort: true }).pipe(z.array(playerForm));
 
 function factsForm(league: string) {
   const goalie = nameForm.nullable();
   return z.strictObject({
-    players: z.array(playerForm).max(MOST_PLAYERS),
+    players: playersForm,
     ...(league === HOCKEY ? { goalies: z.strictObject({ home: goalie, away: goalie }) } : {}),
   });
 }
@@ -98,8 +100,8 @@ export type ModelPick = z.infer<ReturnType<typeof pickForm>>;
 export type Checked = { faults: []; picks: Record<string, ModelPick> } | { faults: string[]; picks: null };
 
 /**
- * The same form as a JSON schema. It cannot say how many words a text may have or which characters, what an American
- * price is, nor when a pick has no driver.
+ * The same form as a JSON schema. It does not say how many players an answer names, how many words a text may have or
+ * which characters, what an American price is, nor when a pick has no driver.
  */
 export const answerSchema = (league: string, markets: readonly MarketKey[]) => z.toJSONSchema(answerForm(league, markets));
 

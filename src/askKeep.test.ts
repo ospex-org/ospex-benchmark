@@ -192,6 +192,7 @@ const faultInEachText = (fault: (most: number) => string): RegExp[] =>
     ([path, most]) => new RegExp(`^${path.replaceAll('.', '\\.')}: ${fault(most)}$`),
   );
 const UNSEEN_FAULT = 'it holds a character that cannot be seen';
+const TOO_MANY_PLAYERS = /^facts\.players: .{1,100}$/;
 /** Characters that cannot be seen: marks that turn the reading direction, a joiner, a soft hyphen, a tab, a null, and three line breaks. */
 const UNSEEN = ['\u200f', '\u202e', '\u2066', '\u200d', '\u00ad', '\t', '\u0000', '\u0085', '\u2028', '\u2029'];
 
@@ -278,7 +279,20 @@ const BROKEN: Record<string, { change: Change; faults: RegExp[] }> = {
     faults: [/^facts\.players\.0\.name: /, /^picks\.spread\.side: /, /^picks\.spread\.close: /, /^picks\.spread: .*stake/, DRIVER_FAULT],
   },
   'a pick of null': { change: ({ picks }) => Object.assign(picks, { spread: null }), faults: [/^picks\.spread: /] },
-  'seven players': { change: withPlayers({}, {}, {}, {}, {}, {}, {}), faults: [/^facts\.players: /] },
+  'seven players': { change: withPlayers({}, {}, {}, {}, {}, {}, {}), faults: [TOO_MANY_PLAYERS] },
+  'seven players, each with a fault of its own': { change: withPlayers(...Array.from({ length: 7 }, () => ({ name: '' }))), faults: [TOO_MANY_PLAYERS] },
+  '15,000 entries that are no player': { change: withFacts({ players: Array.from({ length: 15_000 }, () => ({})) }), faults: [TOO_MANY_PLAYERS] },
+  'far too many players, and a fault of a pick beside them': {
+    change: (answer) => {
+      withFacts({ players: Array.from({ length: 100 }, () => null) })(answer);
+      inSpread({ wins: 52 })(answer);
+    },
+    faults: [TOO_MANY_PLAYERS, /^picks\.spread\.wins: /],
+  },
+  'six players, each with a fault of its own': {
+    change: withPlayers(...Array.from({ length: 6 }, () => ({ name: '' }))),
+    faults: Array.from({ length: 6 }, (_, at) => new RegExp(`^facts\\.players\\.${at}\\.name: a name is not empty$`)),
+  },
   'players with no name': { change: withPlayers({ name: '' }, { name: ' ' }), faults: [/^facts\.players\.0\.name: a name is not empty$/, /^facts\.players\.1\.name: /] },
   'players of neither side': { change: withPlayers({ team: 'Detroit Pistons' }, { team: 'over' }), faults: [/^facts\.players\.0\.team: /, /^facts\.players\.1\.team: /] },
   'notes of no word': { change: withPlayers({ note: '' }, { note: '  ' }), faults: [/^facts\.players\.0\.note: 1 to 15 words$/, /^facts\.players\.1\.note: /] },
