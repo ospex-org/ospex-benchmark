@@ -33,7 +33,8 @@ A game that has started is not asked. Whatever is left out is said with its reas
   SHA-256, the input as it was sent, the answer as it came, each fault that the check found, and the cost, not known yet.
   A key of the program that an answer says back is struck out where it is written plainly. A text that holds one under
   JSON escapes, up to eight layers of them, or that has more layers than that, is kept as `[REDACTED]` and nothing else.
-  A key in another coding, or split over two fields, is not found;
+  This holds for every value that is written, a number included. A key in another coding, or split over two fields, is
+  not found;
 - `answers/`: for each market of an answer with no fault, the kept answer that [`picks`](PICKS.md) places, with the
   pick's other fields and the name and SHA-256 of its record;
 - `trials/`: the same for a draft and for `--trial`, each ask with files of its own. `picks` never reads it.

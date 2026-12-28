@@ -89,7 +89,8 @@ function presentSecretValues(): string[] {
   return values;
 }
 
-const REDACTED = '[REDACTED]';
+/** What stands in the place of a secret. */
+export const REDACTED = '[REDACTED]';
 
 /**
  * Replace any occurrence of a configured credential value with [REDACTED].
