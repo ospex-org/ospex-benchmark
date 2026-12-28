@@ -18,6 +18,7 @@ const SOURCE = dirname(fileURLToPath(import.meta.url));
 
 const BLAZERS_AT_PISTONS = '769';
 const STARS_AT_CANADIENS = '778';
+const START_OF_2100 = '4102444800';
 const CAPTURED: [League, string][] = (['nba', 'nhl'] as const).flatMap((league) =>
   (capturedBoard()[league][0]?.body as { value: Listing }).value.games.map(({ gameId }): [League, string] => [league, gameId]),
 );
@@ -385,7 +386,7 @@ test('its arguments: anything but one game and one entrant that it knows is refu
 test('the command itself, with no setting but the board: it prints the prompt and the input, and exits with 0', () =>
   Bench.use(async (bench) => {
     changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game) => {
-      game.start = '4102444800';
+      game.start = START_OF_2100;
     });
     bench.environment = { OSPEX_AGENTS_HOME: undefined, OSPEX_TAKE_MAIN: undefined };
     const { code, out, err } = await ended(bench.askCommand(['--game', BLAZERS_AT_PISTONS, '--entrant', PLAIN, '--show']));
@@ -395,7 +396,48 @@ test('the command itself, with no setting but the board: it prints the prompt an
     assert.deepEqual(JSON.parse(rest.join('\n')), { ...PISTONS_INPUT, start: '2100-01-01T00:00:00Z' });
   }));
 
-test('never a provider, take, a key or an account: by the source, ask brings in nothing that calls or names one', () => {
+const KEY_MARK = 'a-made-up-key';
+const KEYS = Object.fromEntries(PROVIDER_KEY_VARS.map((name) => [name, `${KEY_MARK}-${name}`]));
+const EVERY_KEY = Object.values(KEYS).join(' ');
+const EACH_STRUCK_OUT = PROVIDER_KEY_VARS.map(() => '[REDACTED]').join(' ');
+const PART_OF_A_KEY = new RegExp([KEY_MARK, ...PROVIDER_KEY_VARS].join('|'));
+
+const runOf = (bench: Bench, ...flags: string[]): ReturnType<typeof ended> =>
+  ended(bench.askCommand(['--game', BLAZERS_AT_PISTONS, '--entrant', PLAIN, ...flags]));
+
+const openWithHome = (bench: Bench, home: string): void =>
+  changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game) => {
+    game.start = START_OF_2100;
+    game.identity = { shown: true, value: { home, away: PISTONS_INPUT.away } };
+  });
+
+test("never a provider's key printed or sent: with each one set, the command prints what it prints without them, and what would be sent holds no part of one", () =>
+  Bench.use(async (bench) => {
+    openWithHome(bench, PISTONS_INPUT.home);
+    const [shown, notShown] = [await runOf(bench, '--show'), await runOf(bench)];
+    assert.deepEqual([shown.code, notShown.code], [0, 1], shown.err);
+    bench.environment = KEYS;
+    assert.deepEqual([await runOf(bench, '--show'), await runOf(bench)], [shown, notShown]);
+    const beforeScrubbing = await show(bench, BLAZERS_AT_PISTONS, PLAIN);
+    assert.equal(`${beforeScrubbing.out.join('\n')}\n`, shown.out);
+    const prompts = MODELS.map(({ prompt }) => readPrompt(PROMPTS, prompt).text);
+    assert.doesNotMatch([...prompts, ...Object.values(shown), ...Object.values(notShown)].join('\n'), PART_OF_A_KEY);
+  }));
+
+test("never a provider's key printed: with each one set, a board that says them back has each struck out, on both streams", () =>
+  Bench.use(async (bench) => {
+    bench.environment = KEYS;
+    openWithHome(bench, EVERY_KEY);
+    const shown = await runOf(bench, '--show');
+    assert.deepEqual([shown.code, shown.err], [0, '']);
+    assert.equal((JSON.parse(shown.out.slice(shown.out.indexOf('\n'))) as { home: string }).home, EACH_STRUCK_OUT);
+    bench.board = { ...capturedBoard(), nba: [{ status: 200, body: { shown: false, why: EVERY_KEY } }] };
+    const unread = await runOf(bench, '--show');
+    assert.deepEqual(unread, { code: 1, out: '', err: `The board was not read: nba: an answer was not shown (${EACH_STRUCK_OUT}).\n` });
+    assert.doesNotMatch(shown.out + unread.err, PART_OF_A_KEY);
+  }));
+
+test('never a provider called, nor take: by the source, ask reaches no module of a provider, and none that starts take or names its files', () => {
   const reached = reachedFrom('askMain.ts', (file) => readFileSync(join(SOURCE, file), 'utf8'));
   const naming = (name: string): string[] => [...reached].filter(([, read]) => namesIt(read, name)).map(([file]) => file);
   assert.deepEqual([...reached.keys()].filter((file) => /^providers\/|^take|^pick(?!Name)|^kernelGuard/.test(file)), []);

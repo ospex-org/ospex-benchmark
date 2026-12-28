@@ -1629,6 +1629,10 @@ MUTANTS = [
      '  rmSync(beside, { force: true });\n',
      '',
      ['src/askKeep.test.ts']),
+    ('M271-ask-prints-without-the-scrubbing', 'src/askMain.ts',
+     'out: printLine, err: printError,',
+     'out: console.log, err: console.error,',
+     ['src/ask.test.ts']),
 ]
 
 
