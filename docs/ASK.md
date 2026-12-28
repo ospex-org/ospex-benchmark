@@ -53,8 +53,8 @@ holds an answer to those. With a schema the provider gives no citations.
   try that broke off or put nothing out, and a count with a cache, a fetched page, another region, tier or speed in it.
   A key of the program that an answer says back is struck out where it is written plainly. A text that holds one under
   JSON escapes, up to eight layers of them, or that has more layers than that, is kept as `[REDACTED]` and nothing else,
-  as is a body that gives one in pieces, and each event that was cut off. This holds for every value and for the name
-  of each field, a number included. A key in another coding, or split over two fields, is not found;
+  as is a body that gives one in pieces, and each event that was cut off. This holds for every value, numbers too, and
+  every field's name. A key in another coding, one split over two fields, and a part that stands alone are not found;
 - `answers/`: for each market of an answer with no fault, the kept answer that [`picks`](PICKS.md) places, with the
   pick's other fields and the name and SHA-256 of its record;
 - `trials/`: the same for a draft and for `--trial`, each ask with files of its own. `picks` never reads it.
