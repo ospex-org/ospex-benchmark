@@ -3,26 +3,19 @@ import {
   sideMarketOf,
   TOTAL_NOT_OFFERED,
   type BaselineRulesInput,
-  type BaselineRulesParticipantId,
   type SideMarket,
 } from './baselineRules.js';
-import { offerOf, type BoardGame, type BoardLine, type SideName } from './publicBoard.js';
-import type { MarketKey } from './types.js';
-
-/** What the rules make of one entrant in one game: a bet and the line it was decided from, or why there is none. */
-export type BaselineDecision = { entrant: BaselineRulesParticipantId; market: MarketKey; rules: string } & (
-  | { kind: 'bet'; side: SideName; lineTicks: number; line: BoardLine }
-  | { kind: 'no bet'; reason: string }
-);
+import type { Decision } from './pickFile.js';
+import { offerOf, type BoardBlock, type BoardGame, type BoardLine } from './publicBoard.js';
 
 const NO_PICK = 'the rules gave no pick';
 
 /**
- * Asks the rules once for one game as the board gave it: six decisions, in the rules' own order.
+ * Asks the rules once for one game as the board gave it at a block: six decisions, in the rules' own order.
  *
  * @throws {BaselineRulesError} for a league or a line that the rules refuse.
  */
-export function decideBaselines(game: BoardGame): BaselineDecision[] {
+export function decideBaselines(game: BoardGame, block: BoardBlock): Decision[] {
   const sideMarket = sideMarketOf(game.league);
   const side = offerOf(game, sideMarket);
   const total = offerOf(game, 'total');
@@ -35,7 +28,7 @@ export function decideBaselines(game: BoardGame): BaselineDecision[] {
     const absent = answer.kind === 'absent';
     const market = absent ? (answer.reason === TOTAL_NOT_OFFERED ? 'total' : sideMarket) : answer.market;
     const offer = market === 'total' ? total : side;
-    const asked = { entrant: answer.participantId, market, rules: answer.policyVersion };
+    const asked = { entrant: answer.participantId, market, rules: answer.policyVersion, block };
     if (!offer.offered) return { ...asked, kind: 'no bet', reason: offer.reason };
     if (absent) return { ...asked, kind: 'no bet', reason: NO_PICK };
     return { ...asked, kind: 'bet', side: answer.side, lineTicks: answer.lineTicks, line: offer.line };

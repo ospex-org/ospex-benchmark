@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { replaceFile } from './durableFile.js';
-import { blockSchema, boardLineSchema, marketSchema, sideSchema, type BoardBlock } from './publicBoard.js';
+import { blockSchema, boardLineSchema, marketSchema, sideSchema, type BoardBlock, type BoardLine, type SideName } from './publicBoard.js';
 import { parsedJson, takeEndingSchema, type TakeEnding } from './takeRun.js';
 import type { MarketKey } from './types.js';
 
@@ -36,7 +36,8 @@ const pickFileSchema = z
     ),
     noBet: z.array(z.object({ reason: z.string(), rules: z.string(), block: blockSchema, firstSeen: z.string() })),
   })
-  .refine(({ status, asked }) => status === 'free' || asked.length > 0, 'a pick that is not free has been asked');
+  .refine(({ status, asked }) => status === 'free' || asked.length > 0, 'a pick that is not free has been asked')
+  .refine((file) => file.decision === decisionOf(file), "a decision's name is made of the entrant, the game and the market");
 
 /**
  * What one pick's file holds. `free`: the next pass decides it from the board. `fixed`: an order may exist,
@@ -54,6 +55,15 @@ export interface PickName {
   market: MarketKey;
 }
 
+/**
+ * What was decided for one entrant on one market of a game, by the rules or by a model: a bet and the board's line
+ * for it, or why there is none. `rules` names what decided it, and `block` is the board's block that it was decided from.
+ */
+export type Decision = { entrant: string; market: MarketKey; rules: string; block: BoardBlock } & (
+  | { kind: 'bet'; side: SideName; lineTicks: number; line: BoardLine }
+  | { kind: 'no bet'; reason: string }
+);
+
 /** The one name that a pick ever has with `take`. */
 export const decisionOf = ({ entrant, game, market }: PickName): string => `${entrant}.${game}.${market}`;
 
@@ -65,16 +75,25 @@ export function newPick(pick: PickName): PickFile {
 }
 
 /** A pick's file, or null when there is none. `unreadable` is any other case: it never means that nothing is known. */
-export function readPick(folder: string, pick: PickName): PickFile | null | 'unreadable' {
+export const readPick = (folder: string, pick: PickName): PickFile | null | 'unreadable' => readNamed(folder, pick, pickFileSchema);
+
+/**
+ * What a folder's file for a pick holds, by its schema, or null when there is no such file. `unreadable` is any
+ * other case, a file that says that it is another pick's included.
+ */
+export function readNamed<T extends PickName>(
+  folder: string,
+  pick: PickName,
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+): T | null | 'unreadable' {
   let text: string;
   try {
     text = readFileSync(pickPath(folder, pick), 'utf8');
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unreadable';
   }
-  const read = pickFileSchema.safeParse(parsedJson(text));
-  const name = decisionOf(pick);
-  return read.success && read.data.decision === name && decisionOf(read.data) === name ? read.data : 'unreadable';
+  const read = schema.safeParse(parsedJson(text));
+  return read.success && decisionOf(read.data) === decisionOf(pick) ? read.data : 'unreadable';
 }
 
 export function savePick(folder: string, file: PickFile): void {

@@ -164,8 +164,9 @@ yarn -s picks --game <id> [--entrant <entrant>]
 
 Reads the public board once for one game, asks the rules of the six baseline entrants, and places each answer
 through by-hand's `take`: 0.01 USDC a bet, from an account of each entrant's own. These are real bets. It
-has no timer, and runs on Linux only. Its settings and folders, what each state of a pick means, what it
-never does and what bounds a fault: [`docs/PICKS.md`](docs/PICKS.md).
+has no timer, and runs on Linux only. For a model's entrant, named with `--entrant`, it places the picks of that
+entrant's kept answers. Its settings and folders, what each state of a pick means, what it never does and what
+bounds a fault: [`docs/PICKS.md`](docs/PICKS.md).
 
 ## Scoring (reference-closing CLV)
 

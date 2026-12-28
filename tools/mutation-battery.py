@@ -1350,6 +1350,85 @@ MUTANTS = [
      ('    const derived = scoreableByParticipant.get(participantId) ?? 0;\n'
       '    if (false) {',),
      ['src/scoredProjection.test.ts']),
+
+    # --- keptAnswer.ts and picksMain.ts: a model's pick from a kept answer ---
+    ('M209-no-answer-takes-a-default-side', 'src/keptAnswer.ts',
+     '    if (answer === null) return noBet(NO_ANSWER);',
+     '    const open = offerOf(game, market);\n'
+     '    if (answer === null && open.offered) {\n'
+     "      return { ...named, block, kind: 'bet', side: SIDES_OF_MARKET[market][0], lineTicks: open.line.lineTicks, line: open.line };\n"
+     '    }\n'
+     '    if (answer === null) return noBet(NO_ANSWER);',
+     ['src/picksFromAnswers.test.ts']),
+    ('M210-no-answer-takes-the-rules', 'src/picksMain.ts',
+     '    if (model !== undefined) return decideFromAnswers(home, model, game, block);',
+     '    if (model !== undefined) {\n'
+     '      const kept = decideFromAnswers(home, model, game, block);\n'
+     '      const ruled = decideBaselines(game, block).map((decision) => ({ ...decision, entrant: model }));\n'
+     "      return kept.map((own) => (own.kind === 'bet' ? own : (ruled.find(({ market }) => market === own.market) ?? own)));\n"
+     '    }',
+     ['src/picksFromAnswers.test.ts']),
+    ('M211-any-line-is-bet', 'src/keptAnswer.ts',
+     '    if (lineTicks !== answer.lineTicks) return',
+     '    if (false) return',
+     ['src/picksFromAnswers.test.ts']),
+    ('M212-any-side-fits', 'src/keptAnswer.ts',
+     'side === null || isSideOf(market, side)',
+     'true',
+     ['src/picksFromAnswers.test.ts']),
+    ('M213-any-market-is-the-leagues', 'src/keptAnswer.ts',
+     "[sideMarketOf(game.league), 'total']",
+     "['moneyline', 'spread', 'total']",
+     ['src/picksFromAnswers.test.ts']),
+    ('M214-plain-run-places-the-models', 'src/picksMain.ts',
+     '    return decideBaselines(game, block).filter(({ entrant }) => entrants.includes(entrant));',
+     '    return [\n'
+     '      ...decideBaselines(game, block).filter(({ entrant }) => entrants.includes(entrant)),\n'
+     '      ...MODEL_ENTRANTS.flatMap((entrant) => decideFromAnswers(home, entrant, game, block)),\n'
+     '    ];',
+     ['src/picksFromAnswers.test.ts']),
+    ('M215-plain-run-reads-an-answer', 'src/picksMain.ts',
+     '    return decideBaselines(game, block).filter(({ entrant }) => entrants.includes(entrant));',
+     '    for (const entrant of entrants) decideFromAnswers(home, entrant, game, block);\n'
+     '    return decideBaselines(game, block).filter(({ entrant }) => entrants.includes(entrant));',
+     ['src/picksFromAnswers.test.ts']),
+    ('M216-trials-are-read', 'src/keptAnswer.ts',
+     '    const answer = readNamed(answersFolder(home), { entrant, game: game.gameId, market }, keptAnswerSchema);',
+     '    const pick = { entrant, game: game.gameId, market };\n'
+     '    const answer =\n'
+     "      readNamed(answersFolder(home), pick, keptAnswerSchema) ?? readNamed(join(home, 'trials'), pick, keptAnswerSchema);",
+     ['src/picksFromAnswers.test.ts']),
+    ('M217-an-answer-is-written', 'src/keptAnswer.ts',
+     ("import { readNamed, type Decision } from './pickFile.js';",
+      '    const offer = offerOf(game, market);'),
+     ("import { replaceFile } from './durableFile.js';\nimport { pickPath, readNamed, type Decision } from './pickFile.js';",
+      '    replaceFile(pickPath(answersFolder(home), { entrant, game: game.gameId, market }), JSON.stringify(answer));\n'
+      '    const offer = offerOf(game, market);'),
+     ['src/picksFromAnswers.test.ts']),
+    ('M218-a-providers-key-is-handed-on', 'src/takeRun.ts',
+     "const HANDED_ON = ['POLYGON_RPC_URL', 'OSPEX_COURIER_URL'] as const;",
+     "const HANDED_ON = ['POLYGON_RPC_URL', 'OSPEX_COURIER_URL', 'ANTHROPIC_API_KEY'] as const;",
+     ['src/picksFromAnswers.test.ts']),
+    ('M219-a-providers-call-is-brought-in', 'src/picksMain.ts',
+     "import { RUN_LIMIT_MS } from './takeRun.js';",
+     "import './providers/http.js';\nimport { RUN_LIMIT_MS } from './takeRun.js';",
+     ['src/picksFromAnswers.test.ts']),
+    ('M220-a-fixed-pick-is-decided-anew', 'src/picksMain.ts',
+     "    if (file === 'unreadable' || file.status === 'fixed') settled.add(decisionOf(pick));",
+     "    if (file === 'unreadable') settled.add(decisionOf(pick));",
+     ['src/picksFromAnswers.test.ts']),
+    ('M221-a-final-pick-is-run-again', 'src/picksMain.ts',
+     "  if (file?.status === 'final') return",
+     '  if (false) return',
+     ['src/picksFromAnswers.test.ts']),
+    ('M222-any-version-is-read', 'src/keptAnswer.ts',
+     'version: z.literal(KEPT_ANSWER_VERSION)',
+     'version: z.string()',
+     ['src/picksFromAnswers.test.ts']),
+    ('M223-a-file-may-name-another-pick', 'src/pickFile.ts',
+     'read.success && decisionOf(read.data) === decisionOf(pick)',
+     'read.success',
+     ['src/picksFromAnswers.test.ts']),
 ]
 
 
