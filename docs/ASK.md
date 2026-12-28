@@ -35,10 +35,12 @@ first request goes out again unchanged. Without a good answer there is no pick.
 **The answer** (`answer-v1`) is the last text of a finished turn: one JSON object with nothing beside these fields. The
 same form goes out as a JSON schema, without the limits of numbers and lists, which the provider does not take. The check
 holds an answer to those. With a schema the provider gives no citations.
-- `facts`: `out`, up to 8 names a team, and in the NHL `goalies`, one name or null a team;
+- `facts`: `players`, up to 6 for the game, each with its `team` (`home` or `away`), its `name`, `plays` (whether the
+  model expects the player to play) and a `note` of up to 15 words; and in the NHL `goalies`, one name or null a team;
 - `picks`: one entry for each market that was asked. `side`. `valuation`, `trend`, `consensus`, `news` and `softness`,
-  each from 1 to 5, and `driver`, the one of them that drives the pick. `expects`, up to 40 words. `close`, the outside
-  number at the start, for the side. `wins` and `beatsClose`, chances from 0 to 1. `wouldPass`. `reasons`, up to 80 words.
+  each from 1 to 5, and `driver`, the one of them that drives the pick, or `none` exactly when all five are 1.
+  `expects`, up to 40 words. `close`, the outside number at the start, for the side. `wins` and `beatsClose`, chances
+  from 0 to 1. `wouldPass`. `reasons`, up to 80 words.
 
 **What is kept**, under `OSPEX_AGENTS_HOME`, where no record and no answer is ever written over:
 - `answers/records/`: one record for each ask, whatever was answered: the entrant's row, the prompt's name, version and

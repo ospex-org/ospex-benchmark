@@ -62,7 +62,8 @@ export const SPREAD_PICK = {
   reasons: 'Made up for a test.',
 };
 export const TOTAL_PICK = { ...SPREAD_PICK, side: 'under', driver: 'trend', close: 218, wins: 0.5, beatsClose: 0.5, wouldPass: true };
-export const FACTS = { out: { home: ['Made-up Player'], away: [] } };
+export const PLAYER = { team: 'home', name: 'Made-up Player', plays: false, note: 'Made up for a test.' };
+export const FACTS = { players: [PLAYER] };
 export const PISTONS_ANSWER = { facts: FACTS, picks: { spread: SPREAD_PICK, total: TOTAL_PICK } };
 export const CANADIENS_ANSWER = {
   facts: { ...FACTS, goalies: { home: 'Made-up Goalie', away: null } },
