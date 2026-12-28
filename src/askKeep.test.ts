@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { AskWorld } from './askMain.js';
+import type { Came } from './modelCall.js';
 import { readPrices } from './modelCost.js';
 import {
   argvOf,
@@ -495,6 +496,60 @@ for (const [name, bodyOf] of Object.entries(SPELLED_AND_REFUSED)) {
       const { code, files, said, came } = await leftBy(bench, bodyOf(JSON.stringify(PISTONS_ANSWER)));
       assert.deepEqual([code, files.length, came], [1, 1, STRUCK_OUT]);
       assert.doesNotMatch(plainly(said), PART_OF_A_KEY);
+    }));
+}
+
+/** Each body that the record of an ask holds, after calls that all gave this. What the ask left is then removed. */
+async function bodiesKept(bench: Bench, came: Partial<Came>): Promise<string[]> {
+  await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider(came).call });
+  const { tries } = readJson(join(bench.home, 'answers', 'records', `${SEARCH}.769.${STAMP}.json`)) as { tries: { came: string }[] };
+  fs.rmSync(join(bench.home, 'answers'), { recursive: true });
+  return tries.map((each) => each.came);
+}
+
+const SPLIT_KEY = { BENCHMARK_WRITER: 'a-made-up-key-that-is-split' };
+const HALVES = ['Made up: a-made-up-key', '-that-is-split.'] as const;
+const eventOf = (data: object): string => `event: made_up\ndata: ${JSON.stringify(data)}\n\n`;
+const pieceOf = (text: string): string => eventOf({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } });
+
+test("never a provider's key written to a file: one that is split over two events of a call that broke off, wherever in the second one it broke", () =>
+  Bench.use(async (bench) => {
+    const [before, last] = [pieceOf(HALVES[0]), pieceOf(HALVES[1])];
+    const data = last.indexOf('data:') + 'data:'.length;
+    const whole = last.trimEnd().length;
+    for (let length = 1; length <= last.length; length += 1) {
+      const body = `${before}${last.slice(0, length)}`;
+      const cutOff = length >= data && length < whole;
+      for (const [environment, kept] of [
+        [SPLIT_KEY, cutOff ? `${before}[REDACTED]` : length < data ? body : '[REDACTED]'],
+        [{}, cutOff ? `${before}[REDACTED]` : body],
+      ] as const) {
+        bench.environment = environment;
+        assert.deepEqual(await bodiesKept(bench, { body, broken: 'aborted' }), [kept, kept], `${length} of ${last.length}`);
+      }
+    }
+  }));
+
+/** Two events of a stream that hold the halves of a key, each time in pieces of another kind. */
+const IN_PIECES: Record<string, string[]> = {
+  'two pieces of a text': HALVES.map(pieceOf),
+  'the start of a text and a piece of it': [eventOf({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: HALVES[0] } }), pieceOf(HALVES[1])],
+  'two pieces with one of another block between them': [
+    pieceOf(HALVES[0]),
+    eventOf({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Made up.' } }),
+    pieceOf(HALVES[1]),
+  ],
+  'two pieces of a kind of later': HALVES.map((words) => eventOf({ type: 'content_block_delta', index: 0, delta: { type: 'words_delta', words } })),
+  'two events of a type of later': HALVES.map((words) => eventOf({ type: 'an_event_of_later', said: [{ words }] })),
+};
+for (const [name, events] of Object.entries(IN_PIECES)) {
+  test(`never a provider's key written to a file: one that a stream gives in pieces, and without it the body is kept as it came: ${name}`, () =>
+    Bench.use(async (bench) => {
+      const body = events.join('');
+      for (const [environment, kept] of [[SPLIT_KEY, '[REDACTED]'], [{}, body]] as const) {
+        bench.environment = environment;
+        assert.deepEqual(await bodiesKept(bench, { body }), [kept, kept]);
+      }
     }));
 }
 

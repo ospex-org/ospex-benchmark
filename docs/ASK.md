@@ -52,9 +52,9 @@ holds an answer to those. With a schema the provider gives no citations.
   has it, with its page and the day it was read. It says "not known", and never 0, for a model with no price there, a
   try that broke off or put nothing out, and a count with a cache, a fetched page, another region, tier or speed in it.
   A key of the program that an answer says back is struck out where it is written plainly. A text that holds one under
-  JSON escapes, up to eight layers of them, or that has more layers than that, is kept as `[REDACTED]` and nothing else.
-  This holds for every value that is written, a number included, and for the name of each field. A key in another
-  coding, or split over two fields, is not found;
+  JSON escapes, up to eight layers of them, or that has more layers than that, is kept as `[REDACTED]` and nothing else,
+  as is a body that gives one in pieces, and each event that was cut off. This holds for every value and for the name
+  of each field, a number included. A key in another coding, or split over two fields, is not found;
 - `answers/`: for each market of an answer with no fault, the kept answer that [`picks`](PICKS.md) places, with the
   pick's other fields and the name and SHA-256 of its record;
 - `trials/`: the same for a draft and for `--trial`, each ask with files of its own. `picks` never reads it.
