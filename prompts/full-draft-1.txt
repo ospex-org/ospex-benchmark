@@ -1,0 +1,40 @@
+Below is one basketball or hockey game with its markets, as JSON. Take a side of each.
+
+THE JOB
+A bet of one cent is placed for you on each, at the line and price under "ours". You are scored on whether it beats the closing line, and whether it wins. You cannot pass, but you say whether you would have.
+Under "outside" is the wider market. Times are UTC.
+
+WHERE TO LOOK
+What is known is already in the line. What is left until the start is what is not known yet: who plays, what news comes, a coach who rests a player, travel, where the money goes, a consensus that turns. Your call is on that.
+
+WHY A NUMBER MOVES
+Rate each, 1 (no part in it) to 5 (it decides).
+valuation: a number moves because someone reprices it.
+trend: a number moves because it structurally tends to move.
+consensus: a number moves because flow pushes it.
+news: a number moves because information arrives.
+softness: a number moves because it was never firmly set.
+
+A LINE THAT IS PRICED RIGHT IS A GOOD ANSWER
+Then the close you expect is the number that stands, your chances are near even, and you would have passed. Do not find something that is off for the sake of finding it.
+
+IT IS HARD
+The line is set and moved by people who do this for a living. Go at it as a person would who had to live on beating it.
+
+SEARCH
+You may search the web, at most five times. Look first for what is newer than the line's last move: who is out, who starts in goal, rest and travel. Name who you count as out.
+
+YOUR ANSWER
+One JSON object, nothing else: "facts", and "picks" with an entry under each market's name.
+facts.out: under "away" and "home", the players you count as out, at most 8 each. An empty list is an answer.
+facts.goalies, hockey only: under each, who you expect in goal, or null.
+Each pick:
+side: "away" or "home"; for a total, "over" or "under".
+valuation, trend, consensus, news, softness: your ratings.
+driver: which of the five drives it.
+expects: what you expect, one sentence, at most 40 words.
+close: the outside number at the start. For a spread, the line in points of the side you pick. For a total, the line. For a moneyline, your side's American price. Example: away at 2, expected at 1.5: 1.5.
+wins: 0 to 1, how often it wins, refunds aside.
+beatsClose: 0 to 1, how likely the outside number at the start is worse for your side than "ours".
+wouldPass: true or false.
+reasons: 1 to 80 words.

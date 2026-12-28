@@ -15,7 +15,7 @@ export type SideName = z.infer<typeof sideSchema>;
 
 const MAX_PAGES = 30;
 const WHY_LIMIT = 300;
-const MS_PER_SECOND = 1000;
+export const MS_PER_SECOND = 1000;
 const ANOTHER_FORM = 'a page failed (its answer has another form)';
 
 /** A block as the board names it: its number and its time in seconds as decimal strings, and its hash. */
@@ -28,6 +28,9 @@ const sideLevelsSchema = z.object({ levels: shown(z.array(levelSchema)), complet
 const gameSchema = z.object({
   gameId: z.string(),
   league: z.string(),
+  start: z.unknown(),
+  identity: z.unknown(),
+  reference: z.unknown(),
   markets: shown(
     z.object({
       markets: z.array(
@@ -44,8 +47,11 @@ const gameSchema = z.object({
   ),
 });
 
-/** What an entry says of when its game is played. The start is in seconds, as a decimal string. */
-const plannedSchema = gameSchema.pick({ gameId: true, league: true }).extend({ start: z.string().regex(/^[0-9]+$/) });
+/** A game's start in seconds, as a decimal string. */
+export const startSchema = z.string().regex(/^[0-9]+$/);
+
+/** What an entry says of when its game is played. */
+const plannedSchema = gameSchema.pick({ gameId: true, league: true }).extend({ start: startSchema });
 const openGameSchema = gameSchema.merge(plannedSchema);
 const namedEntrySchema = gameSchema.pick({ gameId: true });
 
@@ -66,6 +72,7 @@ export const boardLineSchema = z.object({
 });
 
 export type BoardBlock = z.infer<typeof blockSchema>;
+/** A game's entry. Its start, teams and outside numbers are as the board gave them, and their form is not checked. */
 export type BoardGame = z.infer<typeof gameSchema>;
 export type BoardLine = z.infer<typeof boardLineSchema>;
 type Listing = Extract<z.infer<typeof answerSchema>, { shown: true }>['value'];
@@ -186,7 +193,8 @@ export function offerOf(game: BoardGame, market: z.infer<typeof marketSchema>): 
   return { offered: true, line };
 }
 
-function shown<T extends z.ZodTypeAny>(value: T) {
+/** The form of a part that the board shows, or says why it does not. */
+export function shown<T extends z.ZodTypeAny>(value: T) {
   return z.discriminatedUnion('shown', [
     z.object({ shown: z.literal(true), value }),
     z.object({ shown: z.literal(false), why: z.string() }),

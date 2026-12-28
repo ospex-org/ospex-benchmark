@@ -1,0 +1,16 @@
+import { statSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
+import { envValue } from './config.js';
+
+export const HOME_NOT_THERE = 'OSPEX_AGENTS_HOME must be the full path of a folder that is already there.';
+
+export const isFolder = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+
+/** The folder that `OSPEX_AGENTS_HOME` names, or null when it names none that is there by its full path. */
+export function agentsHome(): string | null {
+  const home = envValue('OSPEX_AGENTS_HOME');
+  return home !== undefined && isAbsolute(home) && isFolder(home) ? home : null;
+}
+
+/** The folder of the kept answers. The file of each is named as its pick's own file is. */
+export const answersFolder = (home: string): string => join(home, 'answers');

@@ -1,7 +1,7 @@
-import { join } from 'node:path';
 import { z } from 'zod';
-import { sideMarketOf } from './baselineRules.js';
+import { answersFolder } from './agentsHome.js';
 import { readNamed, type Decision } from './pickFile.js';
+import { marketsOf } from './pickName.js';
 import { blockSchema, marketSchema, offerOf, sideSchema, SIDES_OF_MARKET, type BoardBlock, type BoardGame, type SideName } from './publicBoard.js';
 import type { MarketKey } from './types.js';
 
@@ -31,9 +31,6 @@ const keptAnswerSchema = z
  */
 export type KeptAnswer = z.infer<typeof keptAnswerSchema>;
 
-/** The folder of the kept answers. The file of each is named as its pick's own file is. */
-export const answersFolder = (home: string): string => join(home, 'answers');
-
 /**
  * One decision for each of the game's two markets, by one entrant's kept answers alone. A bet takes the answer's
  * side, and only while the board offers the line that the model was shown. Its block is the one that the model
@@ -42,8 +39,7 @@ export const answersFolder = (home: string): string => join(home, 'answers');
  * @throws {BaselineRulesError} for a league whose side market is not known.
  */
 export function decideFromAnswers(home: string, entrant: string, game: BoardGame, block: BoardBlock): Decision[] {
-  const markets: MarketKey[] = [sideMarketOf(game.league), 'total'];
-  return markets.map((market) => {
+  return marketsOf(game.league).map((market) => {
     const named = { entrant, market, rules: KEPT_ANSWER_VERSION };
     const noBet = (reason: string): Decision => ({ ...named, block, kind: 'no bet', reason });
     const answer = readNamed(answersFolder(home), { entrant, game: game.gameId, market }, keptAnswerSchema);

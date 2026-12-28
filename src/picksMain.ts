@@ -2,6 +2,7 @@ import { closeSync, openSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { agentsHome, HOME_NOT_THERE, isFolder } from './agentsHome.js';
 import { decideBaselines } from './baselinePicks.js';
 import { BASELINE_RULES_LEAGUES, BASELINE_RULES_PARTICIPANTS, BaselineRulesError } from './baselineRules.js';
 import { DEFAULT_OSPEX_API_URL, describeError, describeErrorWithStack, envValue, PROVIDER_KEY_VARS } from './config.js';
@@ -11,6 +12,7 @@ import { takeKernelGuard } from './kernelGuard.js';
 import { MODEL_ENTRANTS } from './modelEntrants.js';
 import { PassFailures } from './passFailures.js';
 import { decisionOf, isNewEnding, newPick, readPick, withNoBet, type Ask, type Decision, type PickFile, type PickName } from './pickFile.js';
+import { GAME_ID } from './pickName.js';
 import { now, placePick, saves, standingBeside, type Placement } from './pickPlacement.js';
 import { failureOf, hasChanged, jsonLine, plainLines, type PickReport } from './picksReport.js';
 import { gameName, marketSchema, readGame, readOpenGame, readOpenGames, type GameRead } from './publicBoard.js';
@@ -43,7 +45,6 @@ const NOT_DONE = 1;
 
 const NAMED_ENTRANTS: readonly string[] = [...BASELINE_RULES_PARTICIPANTS, ...MODEL_ENTRANTS];
 
-const GAME_ID = /^[1-9][0-9]*$/;
 /** The form of a decision's name that `take` reads. */
 const DECISION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
@@ -158,10 +159,8 @@ function readFlags(argv: readonly string[]): { game: string; entrant: string | u
 }
 
 function readSettings(): Settings {
-  const home = envValue('OSPEX_AGENTS_HOME');
-  if (home === undefined || !isAbsolute(home) || !isFolder(home)) {
-    throw new PassStopped(`OSPEX_AGENTS_HOME must be the full path of a folder that is already there. ${NOTHING_RUN}`);
-  }
+  const home = agentsHome();
+  if (home === null) throw new PassStopped(`${HOME_NOT_THERE} ${NOTHING_RUN}`);
   const main = envValue('OSPEX_TAKE_MAIN');
   if (main === undefined || !isAbsolute(main) || !isFile(main)) {
     throw new PassStopped(`OSPEX_TAKE_MAIN must be the full path of by-hand's built main.js. ${NOTHING_RUN}`);
@@ -173,7 +172,6 @@ function readSettings(): Settings {
   return { home, picks, main };
 }
 
-const isFolder = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
 const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() === true;
 
 function openLock(world: PicksWorld, picks: string): PassLock {

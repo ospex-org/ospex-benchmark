@@ -169,6 +169,9 @@ places the picks of the six for every game that has not started, and `operations
 every 10 minutes where it is installed. It runs on Linux only. Its settings and folders, what each state of a pick
 means, what it never does and what bounds a fault: [`docs/PICKS.md`](docs/PICKS.md).
 
+`yarn -s ask --game <id> --entrant <entrant> --show` prints what a model is sent for a game. It calls no model
+yet: [`docs/ASK.md`](docs/ASK.md).
+
 ## Scoring (reference-closing CLV)
 
 ```bash

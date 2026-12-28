@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { z } from 'zod';
 import { replaceFile } from './durableFile.js';
+import { decisionOf, pickPath, type PickName } from './pickName.js';
 import { blockSchema, boardLineSchema, marketSchema, sideSchema, type BoardBlock, type BoardLine, type SideName } from './publicBoard.js';
 import { parsedJson, takeEndingSchema, type TakeEnding } from './takeRun.js';
 import type { MarketKey } from './types.js';
+
+export { decisionOf, pickPath, type PickName } from './pickName.js';
 
 const FILE_VERSION = 'pick-file-v1';
 const INDENT = 2;
@@ -48,13 +50,6 @@ export type PickStatus = PickFile['status'];
 /** What is asked of `take` for a pick, and what that was decided from. */
 export type Ask = z.infer<typeof askSchema>;
 
-/** One pick: one entrant in one game on one market. */
-export interface PickName {
-  entrant: string;
-  game: string;
-  market: MarketKey;
-}
-
 /**
  * What was decided for one entrant on one market of a game, by the rules or by a model: a bet and the board's line
  * for it, or why there is none. `rules` names what decided it, and `block` is the board's block that it was decided from.
@@ -63,11 +58,6 @@ export type Decision = { entrant: string; market: MarketKey; rules: string; bloc
   | { kind: 'bet'; side: SideName; lineTicks: number; line: BoardLine }
   | { kind: 'no bet'; reason: string }
 );
-
-/** The one name that a pick ever has with `take`. */
-export const decisionOf = ({ entrant, game, market }: PickName): string => `${entrant}.${game}.${market}`;
-
-export const pickPath = (folder: string, pick: PickName): string => join(folder, `${decisionOf(pick)}.json`);
 
 /** A pick of which nothing is known yet. */
 export function newPick(pick: PickName): PickFile {

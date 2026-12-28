@@ -1,0 +1,2 @@
+# A prompt is sent as its bytes stand here, so no checkout changes them.
+prompts/* -text
