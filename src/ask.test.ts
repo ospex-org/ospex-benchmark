@@ -10,15 +10,13 @@ import { MODELS, type ModelEntrant } from './modelEntrants.js';
 import { readPrompt } from './promptFile.js';
 import type { BoardGame } from './publicBoard.js';
 import { pathsUsed } from './testFixtures/pathsUsed.js';
-import { Bench, capturedBoard, changed, ended, gameOf, page, type League, type Listing } from './testFixtures/picksBench.js';
+import { Bench, CAPTURED_AT_MS, capturedBoard, changed, ended, gameOf, page, type League, type Listing } from './testFixtures/picksBench.js';
 import { namesIt, reachedFrom } from './testFixtures/sourceReader.js';
 
 const SEARCH = 'claude-opus-5-6-search';
 const PLAIN = 'claude-opus-5-6-plain';
 const SOURCE = dirname(fileURLToPath(import.meta.url));
 const PROMPTS = join(SOURCE, '..', 'prompts');
-/** The time of the captured board, before the start of every game on it. */
-const NOW = 1_798_396_367_000;
 
 const BLAZERS_AT_PISTONS = '769';
 const STARS_AT_CANADIENS = '778';
@@ -68,7 +66,7 @@ function ask(bench: Bench, argv: string[], over: Partial<AskWorld> = {}): Promis
   const world: AskWorld = {
     out: (line) => out.push(line),
     err: (line) => err.push(line),
-    clock: () => NOW,
+    clock: () => CAPTURED_AT_MS,
     models: MODELS,
     prompts: PROMPTS,
     ...over,

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { shown, SIDES_OF_MARKET, type BoardBlock, type BoardGame, type BoardLine } from './publicBoard.js';
+import { MS_PER_SECOND, shown, SIDES_OF_MARKET, startSchema, type BoardBlock, type BoardGame, type BoardLine } from './publicBoard.js';
 import type { MarketKey } from './types.js';
 
 /** The form of what a model is shown of a game. */
@@ -9,7 +9,6 @@ export const GAME_INPUT_VERSION = 'game-input-v1';
 export const NOT_GIVEN = 'none';
 
 const TICKS_PER_POINT = 10;
-const MS_PER_SECOND = 1000;
 const INDENT = 2;
 
 const numberOrNone = z.number().nullable();
@@ -18,7 +17,7 @@ const changed = { changedAt: z.string().datetime({ offset: true }) };
 
 /** What is read here of a game's entry on the board, beside our own lines. */
 const entrySchema = z.object({
-  start: z.string().regex(/^[0-9]+$/),
+  start: startSchema,
   identity: shown(z.object({ home: z.string().min(1), away: z.string().min(1) })),
   reference: shown(
     z.object({

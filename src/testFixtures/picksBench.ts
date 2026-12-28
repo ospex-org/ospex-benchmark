@@ -10,10 +10,13 @@ import { runPicks, type PassLock } from '../picksMain.js';
 import type { PickFile } from '../pickFile.js';
 import type { BoardBlock, BoardGame } from '../publicBoard.js';
 
+/** A game's entry as the board lists it, with its start in seconds. */
+export type ListedGame = BoardGame;
+
 /** The parts of a listing of the public board that the cases read or change. */
 export interface Listing {
   block: BoardBlock;
-  games: BoardGame[];
+  games: ListedGame[];
   stopped?: string;
   next?: string;
 }
@@ -138,8 +141,17 @@ export const capturedBoard = (): Record<League, PageAnswer[]> => ({
   nhl: [page(captured('nhl'))],
 });
 
+/** The time of the capture's first block, in milliseconds: before the start of every game in it. */
+export const CAPTURED_AT_MS = Number(captured('nba').block.time) * 1000;
+
+/** Made-up addresses for the two settings that a pass hands on to `take`. */
+export const ENDPOINTS = {
+  POLYGON_RPC_URL: 'https://node.invalid/v2/a-made-up-node-key',
+  OSPEX_COURIER_URL: 'https://courier.invalid/a-made-up-courier-path',
+};
+
 /** One game of a listing, which must be there. */
-export function gameOf(listing: Listing, id: string): BoardGame {
+export function gameOf(listing: Listing, id: string): ListedGame {
   const game = listing.games.find(({ gameId }) => gameId === id);
   if (game === undefined) throw new Error(`game ${id} is not in the capture`);
   return game;
@@ -183,6 +195,8 @@ export class Bench {
   readonly requests: string[] = [];
   /** More of the environment for the passes of this bench. */
   environment: Record<string, string | undefined> = {};
+  /** The time for a pass in this process, in milliseconds. */
+  clock = (): number => CAPTURED_AT_MS;
   private url = '';
   private readonly server = createServer((request, response) => {
     const query = new URL(request.url ?? '', 'http://127.0.0.1').searchParams;
@@ -264,6 +278,7 @@ export class Bench {
         err: (line) => err.push(line),
         lock: over.lock ?? fileLock,
         runLimitMs: over.runLimitMs ?? LONG_LIMIT_MS,
+        clock: () => this.clock(),
       }),
     );
     return { code, out: out.map((line) => JSON.parse(line) as Record<string, unknown>), err };
@@ -304,7 +319,7 @@ export class Bench {
   private start(script: string, argv: string[]): ChildProcess {
     return spawn(process.execPath, ['--import', 'tsx', script, ...argv], {
       cwd: REPO,
-      env: { ...process.env, ...this.settings() },
+      env: { ...process.env, PICKS_CLOCK_MS: String(this.clock()), ...this.settings() },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   }

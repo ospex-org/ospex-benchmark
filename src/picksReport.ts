@@ -4,12 +4,13 @@ import { accountLabel, parsedJson, shortfallOf, STAKE, takeStateFolder, type Tak
 import type { MarketKey } from './types.js';
 
 /**
- * What a pass did with one pick. `standing` is the entrant's pick on the game's other side market, which stops
+ * What a pass did with one pick. `isNew` says that its status, the ending of its run or its reason for no bet is
+ * another than the last one kept. `standing` is the entrant's pick on the game's other side market, which stops
  * this one. A `file` of null is one that cannot be read or, beside a pick that is standing, one that is not there.
  */
 export type PickReport = { pick: PickName } & (
-  | { done: 'ran take'; file: PickFile; ending: TakeEnding }
-  | { done: 'no bet'; reason: string }
+  | { done: 'ran take'; isNew: boolean; file: PickFile; ending: TakeEnding }
+  | { done: 'no bet'; reason: string; isNew: boolean }
   | { done: 'final already'; file: PickFile }
   | { done: 'for a person'; file: PickFile | null; standing?: PickName }
 );
@@ -58,6 +59,15 @@ export function plainLines(report: PickReport, home: string, picks: string): str
     lines.push(`${name}: the account ${accountLabel(report.pick.entrant)} (${shortfall.account ?? 'address not known'}) is short of ${what}.`);
   }
   return lines;
+}
+
+/** Whether the pass gave the pick another status, ending or reason for no bet than it had. */
+export const hasChanged = (report: PickReport): boolean => 'isNew' in report && report.isNew;
+
+/** Why the pass could not place the pick, or null. A market with no bet or no quote is no failure. */
+export function failureOf(report: PickReport): string | null {
+  if (report.done === 'ran take') return report.ending.problem ?? report.ending.refusal;
+  return report.done === 'for a person' ? reasonOf(report) : null;
 }
 
 function reasonOf(report: PickReport): string | null {

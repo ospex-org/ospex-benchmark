@@ -9,8 +9,7 @@ The command makes one pass for one game. It reads the public board once, asks th
 each answer by running the `take` command of by-hand once. Each entrant bets from its own account. The
 stake is 0.01 USDC.
 
-These are real bets with real money. The command has no timer: it runs when it is started, for the one game
-that it is given.
+These are real bets with real money.
 
 | Entrant | What it takes |
 | --- | --- |
@@ -19,6 +18,19 @@ that it is given.
 | `baseline-over`, `baseline-under` | that side of the total |
 
 In the NHL the first four bet on the moneyline. In the NBA they bet on the spread.
+
+## Every open game
+
+`yarn -s picks --every-open-game` makes one pass over the games that the board lists for the next 48 hours and that
+have not started: both leagues, soonest start first. It decides and places each game's picks as the pass for one game
+does, from a read of the board at that game's turn. A pick or a game that fails is one line with its reason, and holds
+up no other. So is a part of a listing that cannot be read: the pass goes on with the games that it has, and does not
+say that it saw every game. It asks nothing of a game that has started. A pick that is still fixed at its game's
+start stays fixed until a later `yarn -s picks --game <id>`.
+
+[`picks.service`](../operations/picks.service) runs that pass once, and [`picks.timer`](../operations/picks.timer)
+starts it every 10 minutes. Nothing here installs the two files, which name the settings and hold no value. To stop
+the picks, stop the timer and, if a pass is running, the service too.
 
 ## Settings
 
@@ -43,7 +55,7 @@ In `OSPEX_AGENTS_HOME`, for an entrant whose label is `ospex-<entrant>`:
 | `agents-keystores/` | the accounts' keystores | a person |
 | `secrets/<label>.password` | the password of one keystore | a person |
 | `take-<label>/` | what `take` knows of that account's bets | `take` |
-| `picks/` | one file for each pick, and the lock | this command |
+| `picks/` | one file for each pick, the lock, and what failed in the last pass over every open game | this command |
 | `answers/` | the kept answers of the models' entrants | never this command |
 
 The command makes none of these folders. Without `picks/` it says so and runs nothing. Without an account's
@@ -83,7 +95,8 @@ and the reason is kept.
 
 `--entrant claude-opus-5-6-search` and `--entrant claude-opus-5-6-plain` place picks that a model decided. This
 command asks no model: it reads that entrant's kept answers, `answers/<entrant>.<game>.<market>.json`, for the
-league's side market and the total. A pass that names no model's entrant reads none of them.
+league's side market and the total. A pass that names no model's entrant reads none of them, so a pass over every
+open game places the picks of the six alone.
 
 A kept answer holds `version`, which is `kept-answer-v1`, `entrant`, `game`, `market`, `side`, `lineTicks` and
 `block`: the line in tenths of a point, 0 for a moneyline, and the board's block, both as the model was shown them.
@@ -139,6 +152,12 @@ The exit code is 0 when the pass ran to its end, whatever became of the bets. It
 settings are wrong, another pass is running, the board was not read, or a pick's file could not be written.
 "The board was not read" and "the game is not on the board" are two answers: the second one is given only
 after every page was read.
+
+A pass over every open game prints the same line of JSON, but only for a pick whose status changed, whose run of
+`take` ended otherwise than its last one, or whose reason for no bet is another than its last one. On stderr it
+prints one line for each other new failure. It does not pass on the words of `take`. When nothing changed it prints
+nothing. A setting's name stands in the place of its value. The exit code is 1 only when the pass could not run: the
+settings, the lock or the board.
 
 ## What it never does
 

@@ -117,6 +117,13 @@ export function withEnding(file: PickFile, before: PickStatus, ending: TakeEndin
   };
 }
 
+/** Whether a run ended otherwise than the pick's last one. After a run that was cut off, any ending is another. */
+export function isNewEnding(file: PickFile, ending: TakeEnding): boolean {
+  const ask = file.asked.at(-1);
+  const last = ask?.answered === true ? ask.endings.at(-1) : undefined;
+  return last === undefined || !sameEnding(last, ending);
+}
+
 /** The pick with a reason for no bet, or the same object when that reason is the last one already. */
 export function withNoBet(file: PickFile, reason: string, rules: string, block: BoardBlock, at: string): PickFile {
   if (file.noBet.at(-1)?.reason === reason) return file;

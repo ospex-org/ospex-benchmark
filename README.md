@@ -163,10 +163,11 @@ yarn -s picks --game <id> [--entrant <entrant>]
 ```
 
 Reads the public board once for one game, asks the rules of the six baseline entrants, and places each answer
-through by-hand's `take`: 0.01 USDC a bet, from an account of each entrant's own. These are real bets. It
-has no timer, and runs on Linux only. For a model's entrant, named with `--entrant`, it places the picks of that
-entrant's kept answers. Its settings and folders, what each state of a pick means, what it never does and what
-bounds a fault: [`docs/PICKS.md`](docs/PICKS.md).
+through by-hand's `take`: 0.01 USDC a bet, from an account of each entrant's own. These are real bets. For a
+model's entrant, named with `--entrant`, it places the picks of that entrant's kept answers. `--every-open-game`
+places the picks of the six for every game that has not started, and `operations/picks.timer` starts that pass
+every 10 minutes where it is installed. It runs on Linux only. Its settings and folders, what each state of a pick
+means, what it never does and what bounds a fault: [`docs/PICKS.md`](docs/PICKS.md).
 
 `yarn -s ask --game <id> --entrant <entrant> --show` prints what a model is sent for a game. It calls no model
 yet: [`docs/ASK.md`](docs/ASK.md).
