@@ -1411,6 +1411,14 @@ MUTANTS = [
      '  if (missing.length > 0) throw new PassStopped(',
      '  if (missing.length > 2) throw new PassStopped(',
      ['src/picksEveryGame.test.ts']),
+    ('M223-another-ending-under-the-same-status-is-not-said', 'src/picksMain.ts',
+     'placed.file.status !== before.status || isNewEnding(before, placed.ending);',
+     'placed.file.status !== before.status;',
+     ['src/picksEveryGame.test.ts']),
+    ('M224-a-run-that-was-cut-off-counts-as-ended', 'src/pickFile.ts',
+     'ask?.answered === true ? ask.endings.at(-1) : undefined;',
+     'ask?.endings.at(-1);',
+     ['src/picksEveryGame.test.ts']),
 ]
 
 

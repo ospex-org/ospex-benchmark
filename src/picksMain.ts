@@ -8,7 +8,7 @@ import { DEFAULT_OSPEX_API_URL, describeError, describeErrorWithStack, envValue 
 import { printError, printLine } from './console.js';
 import { takeKernelGuard } from './kernelGuard.js';
 import { PassFailures } from './passFailures.js';
-import { decisionOf, newPick, readPick, withNoBet, type Ask, type PickFile, type PickName } from './pickFile.js';
+import { decisionOf, isNewEnding, newPick, readPick, withNoBet, type Ask, type PickFile, type PickName } from './pickFile.js';
 import { now, placePick, saves, standingBeside, type Placement } from './pickPlacement.js';
 import { failureOf, hasChanged, jsonLine, plainLines, type PickReport } from './picksReport.js';
 import { gameName, marketSchema, readGame, readOpenGame, readOpenGames, type BoardBlock, type GameRead } from './publicBoard.js';
@@ -211,8 +211,8 @@ async function passOverOneGame(args: OneGame, settings: Settings, world: PicksWo
 /**
  * One pass for each game that the board lists and that has not started, soonest start first. The first read of
  * the board gives the games and their order, and each game is decided from a read of its own at its turn. It says
- * what is new: a pick's status or its reason for no bet, and a failure that the pass before did not have. A
- * failure ends the one pick or the one game that it is in.
+ * what is new: a pick's status, how its run ended or its reason for no bet, and a failure that the pass before
+ * did not have. A failure ends the one pick or the one game that it is in.
  */
 async function passOverEveryGame(settings: Settings, world: PicksWorld): Promise<void> {
   const missing = HANDED_ON.filter((name) => envValue(name) === undefined);
@@ -353,7 +353,9 @@ async function place(
     if (placed.standing !== null) return tell({ pick, done: 'for a person', file: known, standing: placed.standing });
     throw new PickStopped('its file could not be written, so take was not started');
   }
-  tell({ pick, done: 'ran take', before: known?.status ?? newPick(pick).status, file: placed.file, ending: placed.ending });
+  const before = known ?? newPick(pick);
+  const isNew = placed.file.status !== before.status || isNewEnding(before, placed.ending);
+  tell({ pick, done: 'ran take', isNew, file: placed.file, ending: placed.ending });
   if (!placed.saved) throw new PickStopped('its ending could not be written. Its file holds it as fixed');
 }
 

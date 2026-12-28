@@ -129,8 +129,9 @@ settings are wrong, another pass is running, the board was not read, or a pick's
 "The board was not read" and "the game is not on the board" are two answers: the second one is given only
 after every page was read.
 
-A pass over every open game prints the same line of JSON, but only for a pick whose status or reason changed, and on
-stderr one line for each other new failure. It does not pass on the words of `take`. When nothing changed it prints
+A pass over every open game prints the same line of JSON, but only for a pick whose status changed, whose run of
+`take` ended otherwise than its last one, or whose reason for no bet is another than its last one. On stderr it
+prints one line for each other new failure. It does not pass on the words of `take`. When nothing changed it prints
 nothing. A setting's name stands in the place of its value. The exit code is 1 only when the pass could not run: the
 settings, the lock or the board.
 

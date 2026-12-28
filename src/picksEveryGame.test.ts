@@ -450,16 +450,20 @@ test('market by market: with the spread quoted and the total not, four are place
     assert.deepEqual(asked(bench), betsOf(PISTONS));
   }));
 
-test('market by market: a market for which take finds no quote stays free, prints nothing, and is asked at the next pass', () =>
+test('market by market: a market for which take finds no quote stays free, is said once, and is asked at each next pass', () =>
   onBench(async (bench) => {
+    const totals = (status: string): string[][] => [['baseline-over.769.total', status], ['baseline-under.769.total', status]];
     bench.board = boardOf({ [PISTONS]: NOW + HOUR });
     bench.answers(FILLED, FILLED, FILLED, FILLED, NO_QUOTE);
     const first = await bench.pass(EVERY);
-    assert.deepEqual([first.out.length, first.err], [4, []]);
+    assert.deepEqual([first.out.length, first.err], [6, []]);
+    assert.deepEqual(first.out.slice(4).map(({ pick, status }) => [pick, status]), totals('free'));
+    bench.answers(NO_QUOTE);
+    assert.deepEqual(await bench.pass(EVERY), { code: 0, out: [], err: [] });
     bench.answers(FILLED);
-    const second = await bench.pass(EVERY);
-    assert.deepEqual(second.out.map(({ pick, status }) => [pick, status]), [['baseline-over.769.total', 'final'], ['baseline-under.769.total', 'final']]);
-    assert.deepEqual(asked(bench), [...betsOf(PISTONS), ...betsOf(PISTONS).slice(4)]);
+    const third = await bench.pass(EVERY);
+    assert.deepEqual(third.out.map(({ pick, status }) => [pick, status]), totals('final'));
+    assert.deepEqual(asked(bench), [...betsOf(PISTONS), ...betsOf(PISTONS).slice(4), ...betsOf(PISTONS).slice(4)]);
   }));
 
 const BUSY = 'Another pass is running under this OSPEX_AGENTS_HOME. Nothing was run.';
@@ -581,7 +585,52 @@ test('nothing to do, nothing printed: nor does a pass on a board with no open ga
     assert.deepEqual(readdirSync(bench.picks).filter((name) => !name.startsWith('pass.lock')), []);
   }));
 
-test('nothing new, nothing printed: a failure that lasts is said once, and again when it comes back', () =>
+test('a pass that was cut off: the pick that it left fixed is said, though take then ends as it did before', () =>
+  onBench(async (bench) => {
+    bench.board = boardOf({ [PISTONS]: NOW + HOUR });
+    bench.answers(NO_QUOTE);
+    assert.equal((await bench.pass(EVERY)).out.length, 6);
+    bench.answers({ ...NO_QUOTE, holds: true });
+    const killed = bench.passInItsOwnProcess(EVERY);
+    const end = ended(killed);
+    await until('the seventh run', () => bench.calls().length === 7);
+    killed.kill('SIGKILL');
+    bench.release();
+    await end;
+    unlinkSync(join(bench.picks, 'pass.lock.held'));
+
+    bench.answers(NO_QUOTE);
+    const { out } = await bench.pass(EVERY);
+    assert.deepEqual(out.map(({ pick, status }) => [pick, status]), [['baseline-home.769.spread', 'fixed']]);
+    assert.deepEqual(await bench.pass(EVERY), { code: 0, out: [], err: [] });
+  }));
+
+const NOT_KNOWN: StandInAnswer = { result: { state: 'not known' } };
+const NOT_FILLED: StandInAnswer = { result: { state: 'not filled' } };
+
+for (const [name, first, firstSaid] of [
+  ['not known', NOT_KNOWN, { done: 'ran take', reason: null, status: 'fixed', state: 'not known' }],
+  ['an answer that cannot be used', NOT_JSON, { done: 'ran take', reason: 'its line cannot be read', status: 'fixed', state: undefined }],
+] as const) {
+  test(`nothing new, nothing printed: a fixed pick that goes from ${name} to not filled is said once more, and not again`, () =>
+    onBench(async (bench) => {
+      const saidAfter = async (answer: StandInAnswer): Promise<unknown[]> => {
+        bench.answers(answer);
+        const { code, out, err } = await bench.pass(EVERY);
+        assert.deepEqual([code, err], [0, []]);
+        return out.map(({ done, reason, status, result }) => ({ done, reason, status, state: (result as { state: string } | null)?.state }));
+      };
+      bench.board = boardOf({ [PISTONS]: NOW + HOUR });
+      const notFilled = { done: 'ran take', reason: null, status: 'fixed', state: 'not filled' };
+      assert.deepEqual(await saidAfter(first), Array(6).fill(firstSaid));
+      assert.deepEqual(await saidAfter(first), []);
+      assert.deepEqual(await saidAfter(NOT_FILLED), Array(6).fill(notFilled));
+      assert.deepEqual(await saidAfter(NOT_FILLED), []);
+      assert.equal(bench.calls().length, 24);
+    }));
+}
+
+test('nothing new, nothing printed: a failure that lasts is said once, and so are its end and its return', () =>
   onBench(async (bench) => {
     const whole = boardOf(THREE_GAMES);
     const spoilt = boardOf(THREE_GAMES, changing(KINGS, (game) => (game.start = 'soon')));
@@ -594,6 +643,7 @@ test('nothing new, nothing printed: a failure that lasts is said once, and again
     };
     assert.deepEqual(await saidBy(spoilt, NO_KEYSTORE), [12, 1]);
     assert.deepEqual(await saidBy(spoilt, NO_KEYSTORE), [0, 0]);
+    assert.deepEqual(await saidBy(whole, NO_QUOTE), [18, 0]);
     assert.deepEqual(await saidBy(whole, NO_QUOTE), [0, 0]);
     assert.deepEqual(await saidBy(spoilt, NO_KEYSTORE), [12, 1]);
     assert.deepEqual(await saidBy(spoilt, FILLED), [12, 0]);
