@@ -9,7 +9,7 @@ import { PROVIDER_KEY_VARS } from './config.js';
 import { MODELS } from './modelEntrants.js';
 import { readPrompt } from './promptFile.js';
 import type { BoardGame } from './publicBoard.js';
-import { ask, EACH_STRUCK_OUT, EVERY_KEY, KEYS, PART_OF_A_KEY, PLAIN, PROMPTS, scored, SEARCH, type AskEnd } from './testFixtures/askBench.js';
+import { ask, EACH_STRUCK_OUT, escaped, EVERY_KEY, KEYS, PART_OF_A_KEY, PLAIN, PROMPTS, scored, SEARCH, STRUCK_OUT, type AskEnd } from './testFixtures/askBench.js';
 import { pathsUsed } from './testFixtures/pathsUsed.js';
 import { Bench, capturedBoard, changed, ended, gameOf, page, type League, type Listing } from './testFixtures/picksBench.js';
 import { namesIt, reachedFrom } from './testFixtures/sourceReader.js';
@@ -429,6 +429,16 @@ test("never a provider's key printed: with each one set, a board that says them 
     const unread = await runOf(bench, '--show');
     assert.deepEqual(unread, { code: 1, out: '', err: `The board was not read: nba: an answer was not shown (${EACH_STRUCK_OUT}).\n` });
     assert.doesNotMatch(shown.out + unread.err, PART_OF_A_KEY);
+  }));
+
+test("never a provider's key printed: a board that says them back under escapes has the whole text struck out, on both streams", () =>
+  Bench.use(async (bench) => {
+    bench.environment = KEYS;
+    openWithHome(bench, escaped(EVERY_KEY));
+    const shown = await runOf(bench, '--show');
+    assert.deepEqual([shown.code, shown.err, shown.out.split('\n').slice(1)], [0, '', [STRUCK_OUT, '']]);
+    bench.board = { ...capturedBoard(), nba: [{ status: 200, body: { shown: false, why: escaped('a-made-up-key').slice(0, 6) + EVERY_KEY.slice(1) } }] };
+    assert.deepEqual(await runOf(bench, '--show'), { code: 1, out: '', err: `${STRUCK_OUT}\n` });
   }));
 
 test('never a provider called, nor take: by the source, ask reaches no module of a provider, and none that starts take or names its files', () => {

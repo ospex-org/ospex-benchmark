@@ -79,8 +79,10 @@ function answerText({ entrant, game, block }: Ask, { market, line }: AskedMarket
   return textOf({ ...read, ...said, record });
 }
 
-/** The text of a file, with any secret of this process struck out. */
-const textOf = (value: object): string => redactSecretsInJson(`${JSON.stringify(value, null, INDENT)}\n`);
+/** The text of a file, with any secret of this process struck out of each text in it. */
+const textOf = (value: object): string => `${JSON.stringify(value, withoutSecrets, INDENT)}\n`;
+
+const withoutSecrets = (_: string, value: unknown): unknown => (typeof value === 'string' ? redactSecretsInJson(value) : value);
 
 /** A time as a part of a file's name, in UTC to the millisecond. */
 const stampOf = (at: number): string => new Date(at).toISOString().replace(/[-:.]/g, '');

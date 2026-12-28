@@ -14,9 +14,15 @@ const KEY_MARK = 'a-made-up-key';
 /** A made-up value for each variable that holds a provider's key. */
 export const KEYS = Object.fromEntries(PROVIDER_KEY_VARS.map((name) => [name, `${KEY_MARK}-${name}`]));
 
+/** What stands in the place of a secret, and of a whole text that holds one under escapes. */
+export const STRUCK_OUT = '[REDACTED]';
+
 /** A text that says each of those values, and the same text when each is struck out. */
 export const EVERY_KEY = Object.values(KEYS).join(' ');
-export const EACH_STRUCK_OUT = PROVIDER_KEY_VARS.map(() => '[REDACTED]').join(' ');
+export const EACH_STRUCK_OUT = PROVIDER_KEY_VARS.map(() => STRUCK_OUT).join(' ');
+
+/** Each character of a text as a JSON escape. */
+export const escaped = (text: string): string => [...text].map((letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
 
 /** What a text that holds a part of one of those values matches. */
 export const PART_OF_A_KEY = new RegExp([KEY_MARK, ...PROVIDER_KEY_VARS].join('|'));

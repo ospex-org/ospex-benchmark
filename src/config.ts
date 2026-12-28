@@ -104,27 +104,33 @@ export function redactSecrets(text: string): string {
   return result;
 }
 
+/** The most layers of JSON escapes that are undone in one text. */
+const MOST_LAYERS = 8;
+
+const JSON_ESCAPE = /\\(?:u([0-9a-f]{4})|(.))/gis;
+const SHORT_ESCAPES: Readonly<Record<string, string>> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
+
 /**
- * The same for a JSON text, and for a text that quotes one: a credential value is also replaced where its characters
- * are written as JSON escapes, also when that text was itself put into a JSON string.
+ * The same for a text that can be JSON or quote it. A credential value that stands plainly is replaced in place. Then
+ * the text's escapes are undone, one layer after another: where a value shows under them, or where a layer is left
+ * after the most that are undone, the whole text is replaced. A value in another coding is not found.
  */
 export function redactSecretsInJson(text: string): string {
-  let result = text;
-  for (const secret of presentSecretValues()) {
-    result = result.replace(asJsonWrites(secret), REDACTED);
+  const plain = redactSecrets(text);
+  let layer = plain;
+  for (let undone = 0; ; undone += 1) {
+    const next = withoutEscapes(layer);
+    if (next === layer) return plain;
+    if (undone === MOST_LAYERS || redactSecrets(next) !== next) return REDACTED;
+    layer = next;
   }
-  return result;
 }
 
-/** A value as a JSON text can write it. It begins where no backslash stands before, so a long run of them is read once. */
-function asJsonWrites(value: string): RegExp {
-  const letters = value.split('').map((letter) => {
-    const code = letter.charCodeAt(0).toString(16).padStart(4, '0');
-    const eitherCase = code.replace(/[a-f]/g, (digit) => `[${digit}${digit.toUpperCase()}]`);
-    return `\\\\*(?:${letter.replace(/[\\^$.*+?()[\]{}|/]/, '\\$&')}|(?<=\\\\)u${eitherCase})`;
-  });
-  return new RegExp(`(?<!\\\\)${letters.join('')}`, 'g');
-}
+/** A text with one layer of JSON escapes undone. */
+const withoutEscapes = (text: string): string =>
+  text.replace(JSON_ESCAPE, (_, code: string | undefined, letter: string) =>
+    code === undefined ? (SHORT_ESCAPES[letter] ?? letter) : String.fromCharCode(parseInt(code, 16)),
+  );
 
 /**
  * Redaction ALWAYS precedes truncation: truncating first can split a

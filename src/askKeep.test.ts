@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { ModelRequest } from './ask.js';
 import type { AskWorld } from './askMain.js';
-import { ask, EACH_STRUCK_OUT, EVERY_KEY, KEYS, PART_OF_A_KEY, PLAIN, PROMPTS, scored, SEARCH, type AskEnd } from './testFixtures/askBench.js';
+import { ask, EACH_STRUCK_OUT, escaped, EVERY_KEY, KEYS, PART_OF_A_KEY, PLAIN, PROMPTS, scored, SEARCH, STRUCK_OUT, type AskEnd } from './testFixtures/askBench.js';
 import { pathsUsed } from './testFixtures/pathsUsed.js';
 import { Bench, CAPTURED_AT_MS } from './testFixtures/picksBench.js';
 
@@ -371,35 +371,77 @@ test("never a provider's key sent or written to a file: with each one set no req
     assert.deepEqual([reasons, sha256Of(join(bench.home, 'answers', record.file))], [EACH_STRUCK_OUT, record.sha256]);
   }));
 
-/** Each character of a text as a JSON escape. */
-const escaped = (text: string): string => [...text].map((letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
-const unescaped = (text: string): string => text.replace(/\\+u([0-9a-f]{4})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)));
+/** What an ask left: its exit code, its files, all that they and its lines say, and the answer as its record holds it. */
+async function leftBy(bench: Bench, body: string): Promise<{ code: number; files: string[]; said: string; came: string }> {
+  const { code, err } = await ask(bench, argvOf(PISTONS), { ...scored(bench), send: answering(body).send });
+  const files = filesUnder(bench);
+  const texts = files.map((file) => readFileSync(join(bench.home, file), 'utf8'));
+  const { answer } = readJson(join(bench.home, 'answers', 'records', `${SEARCH}.769.${STAMP}.json`)) as { answer: { came: string } };
+  return { code, files, said: [...texts, ...err].join('\n'), came: answer.came };
+}
 
-/** Ways in which an answer can write the keys, and whether the answer passes. */
-const WRITTEN: Record<string, { body: (good: string) => string; passes: boolean }> = {
-  'each letter as an escape': { body: (good) => good.replace(EVERY_KEY, escaped(EVERY_KEY)), passes: true },
-  'escapes with capitals': { body: (good) => good.replace(EVERY_KEY, escaped(EVERY_KEY).replace(/[a-f]/g, (digit) => digit.toUpperCase())), passes: true },
-  'one letter as an escape': { body: (good) => good.replaceAll('-made-', `-m${escaped('a')}de-`), passes: true },
-  'a JSON text in a text': { body: (good) => good.replace(EVERY_KEY, escaped(EVERY_KEY).replaceAll('\\', '\\\\')), passes: true },
-  'escapes, in an answer that is cut off': { body: (good) => good.replace(EVERY_KEY, escaped(EVERY_KEY)).slice(0, -1), passes: false },
-  'escapes, in the first of two sides': { body: (good) => good.replace('{"side":"away"', `{"side":"${escaped(EVERY_KEY)}","side":"away"`), passes: false },
+/** What a reader finds in an answer whose reasons are a JSON text: each layer read as JSON. */
+const saidIn = (body: string): string =>
+  (JSON.parse((JSON.parse(body) as typeof PISTONS_ANSWER).picks.spread.reasons) as { said: string }).said;
+
+/** A text with each layer of escapes in it undone. */
+function plainly(text: string): string {
+  const next = text.replace(/\\(?:u([0-9a-f]{4})|(.))/gis, (_, code: string | undefined, letter: string) => (code === undefined ? letter : String.fromCharCode(parseInt(code, 16))));
+  return next === text ? text : plainly(next);
+}
+
+/** Ways in which an answer can write the keys under JSON escapes. */
+const SPELLED: Record<string, (keys: string) => string> = {
+  'each letter as an escape': escaped,
+  'escapes with capitals': (keys) => escaped(keys).replace(/[a-f]/g, (digit) => digit.toUpperCase()),
+  'one letter as an escape': (keys) => keys.replaceAll('-made-', `-m${escaped('a')}de-`),
+  'each escape with its backslash doubled': (keys) => escaped(keys).replaceAll('\\', '\\\\'),
+  'each escape with its backslash as an escape': (keys) => escaped(keys).replaceAll('\\', '\\u005c'),
+  'each escape with its backslash and its letter as escapes': (keys) => escaped(keys).replaceAll('\\u', '\\u005c\\u0075'),
 };
-for (const [name, { body, passes }] of Object.entries(WRITTEN)) {
-  test(`never a provider's key written to a file: an answer that says each back is kept with each struck out: ${name}`, () =>
+for (const [name, spell] of Object.entries(SPELLED)) {
+  test(`never a provider's key written to a file: an answer that says each back under escapes is kept as struck out, and its picks are kept: ${name}`, () =>
     Bench.use(async (bench) => {
       bench.environment = KEYS;
       const answer = structuredClone(PISTONS_ANSWER);
-      answer.picks.spread.reasons = EVERY_KEY;
-      const { code, err } = await ask(bench, argvOf(PISTONS), { ...scored(bench), send: answering(body(JSON.stringify(answer))).send });
-      const files = filesUnder(bench);
-      assert.deepEqual([code, files.length], passes ? [0, 3] : [1, 1]);
-      const texts = files.map((file) => readFileSync(join(bench.home, file), 'utf8'));
-      assert.doesNotMatch(unescaped([...texts, ...err].join('\n')), PART_OF_A_KEY);
-      const { answer: kept } = JSON.parse(texts.find((text) => text.includes('ask-record')) ?? '') as { answer: { came: string } };
-      assert.ok(unescaped(kept.came).includes(EACH_STRUCK_OUT));
-      if (passes) assert.equal(unescaped((JSON.parse(kept.came) as typeof PISTONS_ANSWER).picks.spread.reasons), EACH_STRUCK_OUT);
+      answer.picks.spread.reasons = JSON.stringify({ said: EVERY_KEY });
+      const body = JSON.stringify(answer).replace(EVERY_KEY, () => spell(EVERY_KEY));
+      assert.equal(saidIn(body), EVERY_KEY);
+      const { code, files, said, came } = await leftBy(bench, body);
+      assert.deepEqual([code, files.length, came], [0, 3, STRUCK_OUT]);
+      assert.doesNotMatch(plainly(said), PART_OF_A_KEY);
     }));
 }
+
+/** Answers that say the keys back under escapes and do not pass. */
+const SPELLED_AND_REFUSED: Record<string, (good: string) => string> = {
+  'an answer that is cut off': (good) => good.replace('Made up for a test.', () => escaped(EVERY_KEY)).slice(0, -1),
+  'the first of two sides': (good) => good.replace('{"side":"away"', () => `{"side":"${escaped(EVERY_KEY)}","side":"away"`),
+  'the name of a field, in a text of its own': (good) => good.replace('{"side":"away"', () => `{"${escaped(EVERY_KEY).replaceAll('\\', '\\\\')}":1,"side":"away"`),
+};
+for (const [name, bodyOf] of Object.entries(SPELLED_AND_REFUSED)) {
+  test(`never a provider's key written to a file or in a fault: an answer that says each back under escapes and does not pass: ${name}`, () =>
+    Bench.use(async (bench) => {
+      bench.environment = KEYS;
+      const { code, files, said, came } = await leftBy(bench, bodyOf(JSON.stringify(PISTONS_ANSWER)));
+      assert.deepEqual([code, files.length, came], [1, 1, STRUCK_OUT]);
+      assert.doesNotMatch(plainly(said), PART_OF_A_KEY);
+    }));
+}
+
+test('an answer with eight layers of escapes and no key is kept as it came, and one with nine as struck out', () =>
+  Bench.use(async (bench) => {
+    bench.environment = KEYS;
+    const answer = structuredClone(PISTONS_ANSWER);
+    let layers = 1;
+    for (answer.picks.spread.reasons = '"'; layers < 8; layers += 1) answer.picks.spread.reasons = JSON.stringify(answer.picks.spread.reasons).slice(1, -1);
+    const eight = JSON.stringify(answer);
+    assert.equal((await leftBy(bench, eight)).came, eight);
+    fs.rmSync(join(bench.home, 'answers'), { recursive: true });
+    answer.picks.spread.reasons = JSON.stringify(answer.picks.spread.reasons).slice(1, -1);
+    const { code, files, came } = await leftBy(bench, JSON.stringify(answer));
+    assert.deepEqual([code, files.length, came], [0, 3, STRUCK_OUT]);
+  }));
 
 test("never a provider's key printed or written to a file: a fault that says one back has it struck out before it is cut, wherever the cut falls", () =>
   Bench.use(async (bench) => {
@@ -427,8 +469,9 @@ test('the control: with each key set, an answer with escapes and backslashes tha
     const reasons = `caf\\u00e9 \\\\ \\" \\/ ${escaped('a-made-up')} \\\\u0061 a-made-up-ke`;
     const body = JSON.stringify(PISTONS_ANSWER).replace('Made up for a test.', reasons);
     assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), send: answering(body).send })).code, 0);
-    const record = readJson(join(bench.home, 'answers', 'records', `${SEARCH}.769.${STAMP}.json`)) as { answer: { came: string } };
-    assert.equal(record.answer.came, body);
+    const { answer } = readJson(join(bench.home, 'answers', 'records', `${SEARCH}.769.${STAMP}.json`)) as { answer: { came: string } };
+    const { record } = readJson(join(bench.home, 'answers', `${SEARCH}.769.spread.json`)) as { record: { file: string; sha256: string } };
+    assert.deepEqual([answer.came, record.sha256], [body, sha256Of(join(bench.home, 'answers', record.file))]);
   }));
 
 test('a folder that cannot be made ends the ask with an error, and nothing is kept', { timeout: 20_000 }, () =>

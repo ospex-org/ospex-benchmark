@@ -6,7 +6,7 @@ import { agentsHome, answersFolder, HOME_NOT_THERE } from './agentsHome.js';
 import { requestOf, type Ask, type Send } from './ask.js';
 import { keepAsk } from './askKeep.js';
 import { BASELINE_RULES_LEAGUES } from './baselineRules.js';
-import { DEFAULT_OSPEX_API_URL, describeErrorWithStack, envValue } from './config.js';
+import { DEFAULT_OSPEX_API_URL, describeErrorWithStack, envValue, redactSecretsInJson } from './config.js';
 import { printError, printLine } from './console.js';
 import { gameInput, NotAsked, type AskedMarket } from './gameInput.js';
 import { checkAnswer } from './modelAnswer.js';
@@ -138,14 +138,17 @@ function marketsToAsk(game: BoardGame, entrant: string, answers: string | null, 
 
 const isThere = (path: string): boolean => statSync(path, { throwIfNoEntry: false }) !== undefined;
 
+const out = (line: string): void => printLine(redactSecretsInJson(line));
+const err = (line: string): void => printError(redactSecretsInJson(line));
+
 const entry = process.argv[1];
 if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
-  runAsk(process.argv.slice(2), { out: printLine, err: printError, clock: Date.now, models: MODELS, prompts: PROMPTS, send: null }).then(
+  runAsk(process.argv.slice(2), { out, err, clock: Date.now, models: MODELS, prompts: PROMPTS, send: null }).then(
     (code) => {
       process.exitCode = code;
     },
     (error: unknown) => {
-      printError(describeErrorWithStack(error));
+      err(describeErrorWithStack(error));
       process.exitCode = NOT_DONE;
     },
   );
