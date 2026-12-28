@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { answersFolder } from './agentsHome.js';
-import { sideMarketOf } from './baselineRules.js';
 import { readNamed, type Decision } from './pickFile.js';
+import { marketsOf } from './pickName.js';
 import { blockSchema, marketSchema, offerOf, sideSchema, SIDES_OF_MARKET, type BoardBlock, type BoardGame, type SideName } from './publicBoard.js';
 import type { MarketKey } from './types.js';
 
@@ -39,8 +39,7 @@ export type KeptAnswer = z.infer<typeof keptAnswerSchema>;
  * @throws {BaselineRulesError} for a league whose side market is not known.
  */
 export function decideFromAnswers(home: string, entrant: string, game: BoardGame, block: BoardBlock): Decision[] {
-  const markets: MarketKey[] = [sideMarketOf(game.league), 'total'];
-  return markets.map((market) => {
+  return marketsOf(game.league).map((market) => {
     const named = { entrant, market, rules: KEPT_ANSWER_VERSION };
     const noBet = (reason: string): Decision => ({ ...named, block, kind: 'no bet', reason });
     const answer = readNamed(answersFolder(home), { entrant, game: game.gameId, market }, keptAnswerSchema);

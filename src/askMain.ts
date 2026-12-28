@@ -2,15 +2,14 @@ import { statSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { agentsHome, answersFolder, HOME_NOT_THERE } from './agentsHome.js';
-import { BASELINE_RULES_LEAGUES, sideMarketOf } from './baselineRules.js';
+import { BASELINE_RULES_LEAGUES } from './baselineRules.js';
 import { DEFAULT_OSPEX_API_URL, describeErrorWithStack, envValue } from './config.js';
 import { printError, printLine } from './console.js';
 import { gameInput, NotAsked, type AskedMarket } from './gameInput.js';
 import { MODELS, type ModelEntrant } from './modelEntrants.js';
-import { GAME_ID, pickPath } from './pickName.js';
+import { GAME_ID, marketsOf, pickPath } from './pickName.js';
 import { readPrompt, type PromptFile } from './promptFile.js';
 import { offerOf, readGame, type BoardBlock, type BoardGame } from './publicBoard.js';
-import type { MarketKey } from './types.js';
 
 /** What an ask gets from outside: its two outputs, the time now in milliseconds, the models' entrants and the folder of the prompts. */
 export interface AskWorld {
@@ -104,8 +103,7 @@ async function readBoard(id: string): Promise<{ game: BoardGame; block: BoardBlo
 /** The league's two markets, without those that are not offered whole and those that have a kept answer in `answers`. */
 function marketsToAsk(game: BoardGame, entrant: string, answers: string | null, say: (line: string) => void): AskedMarket[] {
   const asked: AskedMarket[] = [];
-  const markets: MarketKey[] = [sideMarketOf(game.league), 'total'];
-  for (const market of markets) {
+  for (const market of marketsOf(game.league)) {
     const offer = offerOf(game, market);
     if (!offer.offered) say(`The ${market} is not asked: ${offer.reason}.`);
     else if (answers !== null && isThere(pickPath(answers, { entrant, game: game.gameId, market }))) say(`The ${market} is not asked: it has a kept answer.`);
