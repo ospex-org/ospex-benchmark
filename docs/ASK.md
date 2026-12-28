@@ -37,7 +37,8 @@ part. A game that has started is not asked. Whatever is left out is said with it
   from 0 to 1. `wouldPass`. `reasons`, up to 80 words.
 
 A name has at most 60 characters, a `note` 160, `expects` 400 and `reasons` 800. None of them holds a line break or
-another control or format character, such as a mark that turns the reading direction. Letters of any script pass.
+another control or format character, such as a mark that turns the reading direction. Letters of any script pass, and
+so does markup: whatever shows these texts shows them as plain text.
 
 **What is kept**, under `OSPEX_AGENTS_HOME`, where no file is ever written over:
 - `answers/records/`: one record for each ask, whatever was answered: the entrant's row, the prompt's name, version and

@@ -33,7 +33,7 @@ const RATINGS = ['valuation', 'trend', 'consensus', 'news', 'softness'] as const
 const NO_DRIVER = 'none';
 const TEAMS = SIDES_OF_MARKET.spread;
 
-/** A text of an answer, which a page can show as it is: it has a bounded length and stays on its line. */
+/** A text of an answer: its length is bounded and it stays on its line. It can hold markup, so a page shows it as plain text. */
 const textForm = (most: number) =>
   z.string().max(most, `at most ${most} characters`).refine((text) => !UNSEEN.test(text), 'it holds a character that cannot be seen');
 const nameForm = textForm(NAME_LENGTH).refine((name) => name.trim() !== '', 'a name is not empty');
