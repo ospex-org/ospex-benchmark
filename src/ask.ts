@@ -9,6 +9,8 @@ export interface Ask {
   entrant: ModelEntrant;
   game: string;
   league: string;
+  /** The start of the game, in milliseconds. */
+  start: number;
   block: BoardBlock;
   asked: readonly AskedMarket[];
   prompt: PromptFile;
@@ -19,22 +21,33 @@ export interface Ask {
   trial: boolean;
 }
 
-/** What a model is sent: the prompt, then the input, and the form of the answer as a JSON schema. */
-export interface ModelRequest {
-  model: string;
-  search: ModelEntrant['search'];
-  prompt: string;
-  input: string;
-  schema: ReturnType<typeof answerSchema>;
-}
+/** The provider's search tool, in the form that gives every query and every result in the answer's body. */
+const SEARCH_TOOL = { type: 'web_search_20250305', name: 'web_search' } as const;
 
-/** Sends a request to a model, and gives the body of its answer as it came. */
-export type Send = (request: ModelRequest) => Promise<string>;
+const textOf = (text: string) => ({ type: 'text', text }) as const;
 
-export const requestOf = ({ entrant, league, asked, prompt, input }: Ask): ModelRequest => ({
+/** The body of the first request: the prompt, then the input, and the form of the answer as a JSON schema. */
+export const requestOf = ({ entrant, league, asked, prompt, input }: Ask) => ({
   model: entrant.model,
-  search: entrant.search,
-  prompt: prompt.text,
-  input,
-  schema: answerSchema(league, asked.map(({ market }) => market)),
+  max_tokens: entrant.mostOutput,
+  stream: true,
+  ...(entrant.search.on ? { tools: [{ ...SEARCH_TOOL, max_uses: entrant.search.most }] } : {}),
+  output_config: {
+    effort: entrant.effort,
+    format: { type: 'json_schema', schema: answerSchema(league, asked.map(({ market }) => market)) },
+  },
+  messages: [{ role: 'user', content: [textOf(prompt.text), textOf(input)] }],
 });
+
+/** The body of a request, as it goes out in JSON. */
+export type ModelRequest = ReturnType<typeof requestOf>;
+
+/** The body of the request that follows an answer with faults: the first one, that answer and each fault, and no search. */
+export function correctionOf({ tools: _, ...first }: ModelRequest, answer: string, faults: readonly string[]): ModelRequest {
+  const words = [
+    'Your answer was not used. What is wrong with it:',
+    ...faults.map((fault) => `- ${fault}`),
+    'Send the whole answer again as one JSON object, with this put right and the rest as it was. You cannot search now.',
+  ].join('\n');
+  return { ...first, messages: [...first.messages, { role: 'assistant', content: [textOf(answer)] }, { role: 'user', content: [textOf(words)] }] };
+}

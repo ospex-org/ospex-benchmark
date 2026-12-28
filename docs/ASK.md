@@ -1,7 +1,8 @@
 # ask
 
-`yarn -s ask --game <id> --entrant <entrant> [--trial] --show` prints what the model of an entrant is sent for one
-game, whole: the prompt's file, version and SHA-256, then the input. It writes nothing. This version calls no model.
+`yarn -s ask --game <id> --entrant <entrant> [--trial]` asks the model of an entrant about one game, and keeps what it
+answers. With `--show` it prints instead what would be sent, writes nothing and calls no model: the prompt's file, version
+and SHA-256, the settings of the call, then the input.
 
 | Entrant | Prompt | Web search |
 | --- | --- | --- |
@@ -22,7 +23,18 @@ same read of the public board. It holds `league`, `home`, `away`, `start`, and:
 A market is asked when the board offers it whole and it has no kept answer yet; in a trial, whenever it is offered whole.
 A game that has started is not asked. Whatever is left out is said with its reason.
 
-**The answer** (`answer-v1`) is one JSON object with nothing beside these fields. The same form goes out as a JSON schema.
+**The call** goes to `https://api.anthropic.com/v1/messages` with the key in `ANTHROPIC_API_KEY`, at effort `medium` and
+with at most 32,000 tokens out. No call is made while another `ask` of the same entrant and game runs, when a folder
+cannot be written, or when the request would hold a key of the program. `ask` needs `/usr/bin/flock`, so it runs on
+Linux; `--show` runs anywhere. No limit of time ends a call, but one on which nothing at all came for ten minutes is dead.
+
+**One more try**, and never a third call. After an answer with a fault, the same request goes out again with that answer
+and each fault, and without search. After no finished answer (a refusal, a turn that was cut off, a call that failed), the
+first request goes out again unchanged. Without a good answer there is no pick.
+
+**The answer** (`answer-v1`) is the last text of a finished turn: one JSON object with nothing beside these fields. The
+same form goes out as a JSON schema, without the limits of numbers and lists, which the provider does not take. The check
+holds an answer to those. With a schema the provider gives no citations.
 - `facts`: `players`, up to 6 for the game, each with its `team` (`home` or `away`), its `name`, `plays` (whether the
   model expects the player to play) and a `note` of up to 15 words; and in the NHL `goalies`, one name or null a team;
 - `picks`: one entry for each market that was asked. `side`. `valuation`, `trend`, `consensus`, `news` and `softness`,
@@ -30,13 +42,18 @@ A game that has started is not asked. Whatever is left out is said with its reas
   `expects`, up to 40 words. `close`, the outside number at the start, for the side. `wins` and `beatsClose`, chances
   from 0 to 1. `wouldPass`. `reasons`, up to 80 words.
 
-**What is kept**, under `OSPEX_AGENTS_HOME`, where no file is ever written over:
+**What is kept**, under `OSPEX_AGENTS_HOME`, where no record and no answer is ever written over:
 - `answers/records/`: one record for each ask, whatever was answered: the entrant's row, the prompt's name, version and
-  SHA-256, the input as it was sent, the answer as it came, each fault that the check found, and the cost, not known yet.
+  SHA-256, the input, the last answer, each fault that the check found in it, and `tries`. A try holds the request without
+  its key, the provider's id for the call, the seconds, and the tokens and searches as the provider counts them. The cost
+  is not known yet. `stoppedBefore` names each earlier ask that was stopped with no record and may have been paid for.
+  Under `came` a try keeps what `ask` read of the body, written out again, and never the bytes as they came: each block
+  with its type and its whole text, how the turn ended, and an error of the provider. Of an event that it did not read it
+  keeps the type, and of a body of which it read nothing the length.
   A key of the program that an answer says back is struck out where it is written plainly. A text that holds one under
   JSON escapes, up to eight layers of them, or that has more layers than that, is kept as `[REDACTED]` and nothing else.
-  This holds for every value that is written, a number included. A key in another coding, or split over two fields, is
-  not found;
+  This holds for every value that is written, a number included, and for the name of each field. Not found are a key in
+  another coding, one split over two texts of the record, one split over two blocks, and a part of a key alone;
 - `answers/`: for each market of an answer with no fault, the kept answer that [`picks`](PICKS.md) places, with the
   pick's other fields and the name and SHA-256 of its record;
 - `trials/`: the same for a draft and for `--trial`, each ask with files of its own. `picks` never reads it.

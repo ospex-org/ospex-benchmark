@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import type { ModelRequest } from './ask.js';
+import type { Came } from './modelCall.js';
+import type { BodyRead } from './modelTurn.js';
+import {
+  ANOTHER_TYPE,
+  argvOf,
+  ask,
+  escaped,
+  EVERY_KEY,
+  filesUnder,
+  keptOf,
+  KEYS,
+  LINE_ENDS,
+  PASSED_OVER,
+  PISTONS,
+  PISTONS_ANSWER,
+  PLAIN,
+  provider,
+  readAs,
+  readJson,
+  scored,
+  SEARCH,
+  STAMP,
+  streamOf,
+  USED,
+} from './testFixtures/askBench.js';
+import { Bench, capturedBoard, changed, gameOf, page } from './testFixtures/picksBench.js';
+
+const START_MS = Date.parse('2026-12-28T00:00:00Z');
+const GOOD = JSON.stringify(PISTONS_ANSWER);
+const REFUSED = GOOD.replace('{"side":"away"', '{"side":"over"').replace('"news":5', '"news":6');
+
+type RecordRead = {
+  tries: { at: string; seconds: number; sent: { body: ModelRequest }; came: BodyRead; broken: string | null; used: unknown; noAnswer: string | null; faults: string[] | null }[];
+  notAgain: string | null;
+  answer: { came: string | null };
+  check: { passed: boolean; faults: string[] };
+  cost: unknown;
+};
+
+const recordOf = (bench: Bench, entrant = SEARCH): RecordRead =>
+  readJson(join(bench.home, 'answers', 'records', `${entrant}.769.${STAMP}.json`)) as RecordRead;
+
+const keptIn = (bench: Bench): string[] => filesUnder(bench).filter((path) => !path.includes('/records/'));
+
+const errorEvent = 'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n';
+
+const LAST_EVENT = 'event: message_stop\ndata: {"type":"message_stop"}\n\n';
+const CUT_OFF = streamOf(GOOD).slice(0, -200);
+
+const ONE_OF_ANOTHER_TYPE = { type: ANOTHER_TYPE, count: 1 };
+
+/** What comes of a call that gives no finished answer. Where it can, the body holds a whole good answer. */
+const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unknown; kept: BodyRead }> = {
+  ...Object.fromEntries(
+    ['max_tokens', 'pause_turn', 'refusal', 'model_context_window_exceeded', 'schema_enforcement_failed', 'stop_sequence', 'tool_use', 'a_reason_of_later'].map((stop) => [
+      `the turn ends with ${stop}`,
+      { came: { body: streamOf(GOOD, stop) }, why: `the turn was not finished: ${stop}`, used: { service_tier: 'standard', ...USED }, kept: keptOf(GOOD, { stop }) },
+    ]),
+  ),
+  'the stream has no end': {
+    came: { body: streamOf(GOOD).replace(LAST_EVENT, '') },
+    why: 'the answer stopped before the turn ended',
+    used: { service_tier: 'standard', ...USED },
+    kept: keptOf(GOOD),
+  },
+  'the call broke off': {
+    came: { body: CUT_OFF, broken: 'aborted' },
+    why: 'the call broke off: aborted',
+    kept: keptOf(GOOD, { stop: null, passedOver: [...PASSED_OVER, ONE_OF_ANOTHER_TYPE] }),
+  },
+  'there was no connection': {
+    came: { status: null, id: null, broken: 'connect ECONNREFUSED' },
+    why: 'the call broke off: connect ECONNREFUSED',
+    kept: readAs({ bytes: 0 }),
+  },
+  'the stream says an error': {
+    came: { body: streamOf(GOOD) + errorEvent },
+    why: 'the provider ended the turn with overloaded_error: Overloaded',
+    used: { service_tier: 'standard', ...USED },
+    kept: keptOf(GOOD, { error: { type: 'overloaded_error', message: 'Overloaded' } }),
+  },
+  'the provider refuses the call': {
+    came: { status: 429, body: '{"type":"error","error":{"type":"rate_limit_error","message":"Slow\\u001bdown"},"request_id":"req_made_up"}' },
+    why: 'the provider answered with HTTP 429, rate_limit_error: Slow down',
+    kept: readAs({ error: { type: 'rate_limit_error', message: 'Slow\u001bdown' } }),
+  },
+  'a page in the place of an answer': {
+    came: { status: 502, body: '<html>\u00e9</html>' },
+    why: 'the provider answered with HTTP 502',
+    kept: readAs({ bytes: 15 }),
+  },
+  'JSON of another form in the place of an answer': {
+    came: { body: '{"type":"made-up","text":"Made up."}' },
+    why: 'the answer stopped before the turn ended',
+    kept: readAs({ passedOver: [ONE_OF_ANOTHER_TYPE], bytes: 36 }),
+  },
+  'a good answer under a status that is not 200': {
+    came: { status: 500, body: streamOf(GOOD) },
+    why: 'the provider answered with HTTP 500',
+    used: { service_tier: 'standard', ...USED },
+    kept: keptOf(GOOD),
+  },
+  'the last text is blank': {
+    came: { body: streamOf(' \n ') },
+    why: 'the turn has no text',
+    used: { service_tier: 'standard', ...USED },
+    kept: keptOf(' \n '),
+  },
+  'an event has another form': {
+    came: { body: streamOf(GOOD).replace('"index":4,"delta":{"type":"text_delta"', '"index":"4","delta":{"type":"text_delta"') },
+    why: 'the answer stopped before the turn ended',
+    used: { service_tier: 'standard', ...USED },
+    kept: keptOf(GOOD.slice(Math.floor(GOOD.length / 2)), { passedOver: [...PASSED_OVER, { type: 'content_block_delta', count: 1 }] }),
+  },
+  'an event is null, and the last one has no data': {
+    came: { body: `data: null\n\n${streamOf(GOOD).replace(LAST_EVENT, 'event: message_stop\n\n')}` },
+    why: 'the answer stopped before the turn ended',
+    used: { service_tier: 'standard', ...USED },
+    kept: keptOf(GOOD, { passedOver: [ONE_OF_ANOTHER_TYPE, ...PASSED_OVER] }),
+  },
+  'the provider says an error in JSON, with no stream': {
+    came: { body: '{"type":"error","error":{"type":"api_error","message":"Made up"}}' },
+    why: 'the provider ended the turn with api_error: Made up',
+    kept: readAs({ error: { type: 'api_error', message: 'Made up' } }),
+  },
+  'the body is empty': { came: { body: '' }, why: 'the answer stopped before the turn ended', kept: readAs({ bytes: 0 }) },
+};
+
+for (const [name, { came, why, used = 'not known', kept: read }] of Object.entries(UNFINISHED)) {
+  test(`never a turn that is not finished taken for an answer: the first request goes out once more, unchanged, and both tries are kept: ${name}`, () =>
+    Bench.use(async (bench) => {
+      const over = scored(bench);
+      const twice = provider(came);
+      const none = await ask(bench, argvOf(PISTONS), { ...over, call: twice.call });
+      assert.deepEqual([none.code, none.err], [1, [1, 2].map((number) => `Try ${number} gave no answer: ${why}.`)]);
+      assert.deepEqual([twice.sent.length, keptIn(bench)], [2, []]);
+      const { tries, answer, check, cost, notAgain } = recordOf(bench);
+      const kept = { came: read, used, noAnswer: why, faults: null };
+      assert.deepEqual(tries.map((each) => ({ came: each.came, used: each.used, noAnswer: each.noAnswer, faults: each.faults })), [kept, kept]);
+      assert.deepEqual([answer.came, check, cost, notAgain], [null, { passed: false, faults: [] }, 'not known', null]);
+
+      const once = provider(came, GOOD);
+      const end = await ask(bench, argvOf(PISTONS), { ...over, call: once.call });
+      assert.deepEqual([end.code, end.err, keptIn(bench).length], [0, [`Try 1 gave no answer: ${why}.`], 2]);
+      assert.deepEqual([once.sent.length, once.sent[1]?.text], [2, once.sent[0]?.text]);
+    }));
+}
+
+for (const [name, lineEnd] of Object.entries(LINE_ENDS)) {
+  test(`a turn that the model finished is an answer though the connection broke after its end, no second call is made, and each block of it is kept: lines that end in ${name}`, () =>
+    Bench.use(async (bench) => {
+      const { call, sent } = provider({ body: streamOf(GOOD).replaceAll('\n', lineEnd), broken: 'aborted' });
+      const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call });
+      assert.deepEqual([end.code, end.err, sent.length, keptIn(bench).length], [0, [], 1, 2]);
+      assert.deepEqual(recordOf(bench).tries.map(({ came, broken }) => [came, broken]), [[keptOf(GOOD), 'aborted']]);
+    }));
+}
+
+const FAULT_LINES = [/^picks\.spread\.side: /, /^picks\.spread\.news: /];
+
+for (const entrant of [SEARCH, PLAIN]) {
+  test(`after an answer that the check refused one more call goes out, with that answer and each fault, and it cannot search: ${entrant}`, () =>
+    Bench.use(async (bench) => {
+      const { call, sent } = provider(REFUSED, GOOD);
+      const end = await ask(bench, argvOf(PISTONS, entrant), { ...scored(bench), call });
+      const { tries, answer, check } = recordOf(bench, entrant);
+      const faults = tries[0]?.faults ?? [];
+      assert.equal(faults.length, FAULT_LINES.length);
+      for (const [index, line] of FAULT_LINES.entries()) assert.match(faults[index] ?? '', line);
+      assert.deepEqual([end.code, end.err, sent.length], [0, faults.map((fault) => `The answer of try 1 is not used: ${fault}.`), 2]);
+      const [first, second] = sent.map(({ body }) => body);
+      assert.ok(first && second);
+      const { tools, ...rest } = first;
+      assert.deepEqual([tools !== undefined, 'tools' in second], [entrant === SEARCH, false]);
+      const words = [
+        'Your answer was not used. What is wrong with it:',
+        ...faults.map((fault) => `- ${fault}`),
+        'Send the whole answer again as one JSON object, with this put right and the rest as it was. You cannot search now.',
+      ].join('\n');
+      assert.deepEqual(second, {
+        ...rest,
+        messages: [...rest.messages, { role: 'assistant', content: [{ type: 'text', text: REFUSED }] }, { role: 'user', content: [{ type: 'text', text: words }] }],
+      });
+      assert.deepEqual(tries.map(({ sent: { body } }) => body), [first, second]);
+      assert.deepEqual([tries[1]?.faults, answer.came, check], [[], GOOD, { passed: true, faults: [] }]);
+      assert.equal(readJson(join(bench.home, 'answers', `${entrant}.769.spread.json`))['side'], 'away');
+    }));
+}
+
+/** Two tries that give no pick, by what each gave. A third answer, which is good, waits for a third call. */
+const NO_PICK: Record<string, { answers: (string | Partial<Came>)[]; last: string }> = {
+  'both answers are refused': { answers: [REFUSED, REFUSED], last: REFUSED },
+  'one is refused, then a turn is not finished': { answers: [REFUSED, { body: streamOf(GOOD, 'max_tokens') }], last: REFUSED },
+  'a turn is not finished, then one is refused': { answers: [{ body: streamOf(GOOD, 'refusal') }, REFUSED], last: REFUSED },
+};
+for (const [name, { answers, last }] of Object.entries(NO_PICK)) {
+  test(`never more than two calls for one ask, and never a pick that the model did not give: ${name}`, () =>
+    Bench.use(async (bench) => {
+      const { call, sent } = provider(...answers, GOOD);
+      const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call });
+      const { tries, answer, check } = recordOf(bench);
+      assert.deepEqual([end.code, sent.length, tries.length, keptIn(bench)], [1, 2, 2, []]);
+      assert.deepEqual([answer.came, check.passed, check.faults.length], [last, false, 2]);
+    }));
+}
+
+test('never a second call once the game has started: the first try is kept, and why there is no other', () =>
+  Bench.use(async (bench) => {
+    let now = START_MS - 1;
+    const { call, sent } = provider(REFUSED, GOOD);
+    const late: typeof call = (...args) => call(...args).finally(() => (now = START_MS));
+    const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), clock: () => now, call: late });
+    assert.deepEqual([end.code, sent.length, end.err.at(-1)], [1, 1, 'There was no other try: Game 769 has started.']);
+    const [file = ''] = filesUnder(bench);
+    const { tries, notAgain } = readJson(join(bench.home, file)) as RecordRead;
+    assert.deepEqual([filesUnder(bench).length, tries.length, tries[0]?.seconds, notAgain], [1, 1, 0.001, 'Game 769 has started.']);
+  }));
+
+test('never a call with an input that holds a key of this program, plainly or under escapes: nothing is sent, and nothing is kept', () =>
+  Bench.use(async (bench) => {
+    bench.environment = KEYS;
+    for (const home of [EVERY_KEY, ...Object.values(KEYS), escaped(EVERY_KEY)]) {
+      bench.board = capturedBoard();
+      bench.board.nba[0] = page(
+        changed('nba', (listing) => {
+          gameOf(listing, PISTONS).identity = { shown: true, value: { home, away: 'Portland Trail Blazers' } };
+        }),
+      );
+      const end = await ask(bench, argvOf(PISTONS), scored(bench));
+      assert.deepEqual(end, { code: 1, out: [], err: ['What would be sent holds a secret of this program, or more layers of escapes than are read for one.'] });
+    }
+    assert.deepEqual(filesUnder(bench), []);
+  }));
+
+test("the key goes to the call beside the request and never in it, and it is the one of the model's provider", () =>
+  Bench.use(async (bench) => {
+    bench.environment = KEYS;
+    const { call, sent } = provider({ body: '' });
+    await ask(bench, argvOf(PISTONS), { ...scored(bench), call });
+    assert.deepEqual(sent.map(({ key, text }) => [key, text.includes(key)]), Array(2).fill([KEYS['ANTHROPIC_API_KEY'], false]));
+  }));

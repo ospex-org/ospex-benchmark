@@ -18,5 +18,8 @@ export const answersFolder = (home: string): string => join(home, 'answers');
 /** The folder of what models answered in trials. No bet is made from it. */
 export const trialsFolder = (home: string): string => join(home, 'trials');
 
+/** The folder of all that an ask keeps, which is a trial or none. */
+export const askFolder = (home: string, trial: boolean): string => (trial ? trialsFolder(home) : answersFolder(home));
+
 /** The folder of the records of the asks whose answers are in a folder. */
 export const recordsFolder = (folder: string): string => join(folder, 'records');

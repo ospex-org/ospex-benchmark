@@ -1,25 +1,33 @@
 import { basename, dirname, join } from 'node:path';
-import { answersFolder, recordsFolder, trialsFolder } from './agentsHome.js';
+import { askFolder, recordsFolder } from './agentsHome.js';
 import type { Ask } from './ask.js';
+import type { Tried, Try } from './askTries.js';
 import { sha256Hex } from './canonical.js';
 import { REDACTED, redactSecretsInJson } from './config.js';
 import { createFile } from './durableFile.js';
 import { GAME_INPUT_VERSION, NOT_GIVEN, type AskedMarket } from './gameInput.js';
 import { KEPT_ANSWER_VERSION, type KeptAnswer } from './keptAnswerForm.js';
-import { ANSWER_VERSION, type Checked, type ModelPick } from './modelAnswer.js';
+import { ANSWER_VERSION, type ModelPick } from './modelAnswer.js';
+import { PROVIDER } from './modelCall.js';
 import { decisionOf, pickPath } from './pickName.js';
+import type { MarketKey } from './types.js';
 
 /** The form of an ask's record. */
 export const RECORD_VERSION = 'ask-record-v1';
 
-const COST_NOT_KNOWN = 'not known';
+const NOT_KNOWN = 'not known';
 const INDENT = 2;
 
 /** The files of one ask: its record, the kept answers beside it, and the markets that had one by then, which stays. */
 export interface KeptFiles {
   record: string;
-  answers: string[];
-  answeredBefore: string[];
+  answers: { market: MarketKey; side: string; file: string }[];
+  answeredBefore: MarketKey[];
+}
+
+/** What a record tells of an ask: its tries, and the time of each earlier ask that was stopped before its end. */
+export interface Told extends Tried {
+  stoppedBefore: readonly string[];
 }
 
 /** The record that a kept answer comes from, by its file's name and the SHA-256 of that file. */
@@ -29,36 +37,39 @@ interface RecordName {
 }
 
 /**
- * Keeps one ask: first its record whole, whatever was answered, then one kept answer for each market of an answer
- * that has no fault. No file is put over another. A trial's files are its own, under `trials/`.
+ * Keeps one ask: first its record whole with every try, whatever was answered, then one kept answer for each market of
+ * an answer that has no fault. No file is put over another. A trial's files are its own, under `trials/`.
  */
-export function keepAsk(home: string, ask: Ask, body: string, checked: Checked): KeptFiles {
-  const folder = ask.trial ? trialsFolder(home) : answersFolder(home);
-  const { path: record, at, name } = keepRecord(recordsFolder(folder), ask, body, checked);
+export function keepAsk(home: string, ask: Ask, told: Told): KeptFiles {
+  const folder = askFolder(home, ask.trial);
+  const { path: record, at, name } = keepRecord(recordsFolder(folder), ask, told);
   const kept: KeptFiles = { record, answers: [], answeredBefore: [] };
+  const picks = told.tries.at(-1)?.checked?.picks;
   for (const asked of ask.asked) {
     const { market } = asked;
-    const pick = checked.picks?.[market];
+    const pick = picks?.[market];
     if (pick === undefined) continue;
     const named = { entrant: ask.entrant.entrant, game: ask.game, market };
-    const path = ask.trial ? join(folder, `${decisionOf(named)}.${stampOf(at)}.json`) : pickPath(folder, named);
-    if (createFile(path, answerText(ask, asked, pick, name))) kept.answers.push(path);
+    const file = ask.trial ? join(folder, `${decisionOf(named)}.${stampOf(at)}.json`) : pickPath(folder, named);
+    if (createFile(file, answerText(ask, asked, pick, name))) kept.answers.push({ market, side: pick.side, file });
     else kept.answeredBefore.push(market);
   }
   return kept;
 }
 
 /** Keeps the record under the time of its ask, or under the next millisecond that no other record has. */
-function keepRecord(folder: string, ask: Ask, body: string, { faults }: Checked): { path: string; at: number; name: RecordName } {
+function keepRecord(folder: string, ask: Ask, told: Told): { path: string; at: number; name: RecordName } {
   for (let { at } = ask; ; at += 1) {
     const path = join(folder, `${ask.entrant.entrant}.${ask.game}.${stampOf(at)}.json`);
-    const text = recordText(ask, at, body, faults);
+    const text = recordText(ask, at, told);
     if (createFile(path, text)) return { path, at, name: { file: `${basename(folder)}/${basename(path)}`, sha256: sha256Hex(text) } };
   }
 }
 
-const recordText = ({ entrant, game, block, asked, prompt, input }: Ask, at: number, body: string, faults: string[]): string =>
-  textOf({
+function recordText({ entrant, game, block, asked, prompt, input }: Ask, at: number, { tries, notAgain, stoppedBefore }: Told): string {
+  const last = tries.filter(({ checked }) => checked !== null).at(-1);
+  const faults = last?.checked?.faults ?? [];
+  return textOf({
     version: RECORD_VERSION,
     at: new Date(at).toISOString(),
     entrant,
@@ -68,10 +79,33 @@ const recordText = ({ entrant, game, block, asked, prompt, input }: Ask, at: num
     prompt: { file: prompt.file, version: prompt.version, sha256: prompt.sha256 },
     given: { search: entrant.search, sheet: NOT_GIVEN, notebook: NOT_GIVEN },
     input: { version: GAME_INPUT_VERSION, sent: input },
-    answer: { version: ANSWER_VERSION, came: body },
-    check: { passed: faults.length === 0, faults },
-    cost: COST_NOT_KNOWN,
+    stoppedBefore: stoppedBefore.map((stopped) => ({ at: stopped, cost: NOT_KNOWN })),
+    tries: tries.map(tryRecord),
+    notAgain,
+    answer: { version: ANSWER_VERSION, came: last?.turn.answer ?? null },
+    check: { passed: last !== undefined && faults.length === 0, faults },
+    cost: NOT_KNOWN,
   });
+}
+
+/**
+ * One try as a record holds it: the request but for its key, what was read of the body, and the provider's own count. The
+ * body itself is not kept: a stream has a text in pieces, and a secret that is split over two of them shows in neither.
+ */
+const tryRecord = ({ at, seconds, request, came, turn, checked }: Try) => ({
+  at: new Date(at).toISOString(),
+  seconds,
+  sent: { to: `https://${PROVIDER.host}${PROVIDER.path}`, version: PROVIDER.version, body: request },
+  call: came.id,
+  status: came.status,
+  came: turn.read,
+  broken: came.broken,
+  turn: turn.id,
+  model: turn.model,
+  used: turn.usage ?? NOT_KNOWN,
+  noAnswer: turn.why,
+  faults: checked?.faults ?? null,
+});
 
 function answerText({ entrant, game, block }: Ask, { market, line }: AskedMarket, pick: ModelPick, record: RecordName): string {
   const { side, ...said } = pick;
@@ -82,13 +116,17 @@ function answerText({ entrant, game, block }: Ask, { market, line }: AskedMarket
 /** The text of a file, with any secret of this process struck out of each value in it. */
 const textOf = (value: object): string => `${JSON.stringify(value, withoutSecrets, INDENT)}\n`;
 
-/** A value as a file holds it. One that is no text goes by its spelling: where that holds a secret, the mark stands in its place. */
+/**
+ * A value as a file holds it. One that is no text goes by its spelling, and an object by the names of its fields: where
+ * that holds a secret, the mark stands in the place of the whole value.
+ */
 function withoutSecrets(_: string, value: unknown): unknown {
   if (typeof value === 'string') return redactSecretsInJson(value);
-  if (typeof value === 'object') return value;
-  const spelling = String(value);
-  return redactSecretsInJson(spelling) === spelling ? value : REDACTED;
+  const spelled = typeof value === 'object' ? Object.keys(value ?? {}) : [String(value)];
+  return spelled.every(isClean) ? value : REDACTED;
 }
+
+const isClean = (text: string): boolean => redactSecretsInJson(text) === text;
 
 /** A time as a part of a file's name, in UTC to the millisecond. */
 const stampOf = (at: number): string => new Date(at).toISOString().replace(/[-:.]/g, '');

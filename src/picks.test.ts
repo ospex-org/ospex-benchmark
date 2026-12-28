@@ -5,7 +5,7 @@ import { dirname, join, posix } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BASELINE_RULES_PARTICIPANTS } from './baselineRules.js';
-import { kernelLock, type PassLock } from './picksMain.js';
+import { kernelLock, type FileLock } from './kernelGuard.js';
 import { placePick, type Placed } from './pickPlacement.js';
 import { offerOf, type BoardGame, type SideName } from './publicBoard.js';
 import {
@@ -278,7 +278,7 @@ function setReadOnly(folder: string, readOnly: boolean): void {
   assert.equal(spawnSync('icacls', [folder, ...change]).status, 0);
 }
 
-const lockWithNoFile = (): PassLock => ({ release: () => undefined });
+const lockWithNoFile = (): FileLock => ({ release: () => undefined });
 
 test('on the disk before the run: when the pick cannot be written, take is not started', () =>
   Bench.use(async (bench) => {

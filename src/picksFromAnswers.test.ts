@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { BASELINE_RULES_PARTICIPANTS } from './baselineRules.js';
 import { PROVIDER_KEY_VARS } from './config.js';
-import type { PassLock } from './picksMain.js';
+import type { FileLock } from './kernelGuard.js';
 import { ARMS } from './providers/index.js';
 import type { BoardGame } from './publicBoard.js';
 import {
@@ -429,7 +429,7 @@ const KEY_MARK = 'a-made-up-key';
 const madeUpKeys = (names: string[]): Record<string, string> => Object.fromEntries(names.map((name) => [name, `${KEY_MARK}-${name}`]));
 const keyRefusal = (names: string[]): string =>
   `picks does not run with a provider's key in its environment. Run it from one without ${names.join(', ')}. Nothing was run.`;
-const notToBeLocked = (): PassLock => {
+const notToBeLocked = (): FileLock => {
   throw new Error('the lock was asked for');
 };
 
@@ -487,7 +487,7 @@ test("never with a provider's key: each key that a model of this repo is called 
 
 test("never a provider's key: with each one set once a pass has begun, none reaches take, an output or a file, and take is all that runs", () =>
   Bench.use(async (bench) => {
-    const lock = (path: string): PassLock => {
+    const lock = (path: string): FileLock => {
       Object.assign(process.env, madeUpKeys(PROVIDER_KEYS));
       return fileLock(path);
     };
