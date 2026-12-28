@@ -27,16 +27,16 @@ const START_MS = Date.parse('2026-12-28T00:00:00Z');
 const GOOD = JSON.stringify(PISTONS_ANSWER);
 const REFUSED = GOOD.replace('{"side":"away"', '{"side":"over"').replace('"news":5', '"news":6');
 
-interface RecordRead {
+type RecordRead = {
   tries: { at: string; seconds: number; sent: { body: ModelRequest }; came: string; broken: string | null; used: unknown; noAnswer: string | null; faults: string[] | null }[];
   notAgain: string | null;
   answer: { came: string | null };
   check: { passed: boolean; faults: string[] };
   cost: unknown;
-}
+};
 
 const recordOf = (bench: Bench, entrant = SEARCH): RecordRead =>
-  readJson(join(bench.home, 'answers', 'records', `${entrant}.769.${STAMP}.json`)) as unknown as RecordRead;
+  readJson(join(bench.home, 'answers', 'records', `${entrant}.769.${STAMP}.json`)) as RecordRead;
 
 const keptIn = (bench: Bench): string[] => filesUnder(bench).filter((path) => !path.includes('/records/'));
 
@@ -166,7 +166,7 @@ test('never a second call once the game has started: the first try is kept, and 
     const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), clock: () => now, call: late });
     assert.deepEqual([end.code, sent.length, end.err.at(-1)], [1, 1, 'There was no other try: Game 769 has started.']);
     const [file = ''] = filesUnder(bench);
-    const { tries, notAgain } = readJson(join(bench.home, file)) as unknown as RecordRead;
+    const { tries, notAgain } = readJson(join(bench.home, file)) as RecordRead;
     assert.deepEqual([filesUnder(bench).length, tries.length, tries[0]?.seconds, notAgain], [1, 1, 0.001, 'Game 769 has started.']);
   }));
 
