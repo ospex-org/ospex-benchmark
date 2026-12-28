@@ -7,6 +7,7 @@ import { PROVIDER_KEY_VARS } from '../config.js';
 import type { ModelRequest } from '../ask.js';
 import { PROVIDER, type Call, type Came } from '../modelCall.js';
 import { MODELS } from '../modelEntrants.js';
+import type { BodyRead } from '../modelTurn.js';
 import { CAPTURED_AT_MS, type Bench } from './picksBench.js';
 
 export const SEARCH = 'claude-opus-5-6-search';
@@ -83,6 +84,16 @@ export const filesUnder = (bench: Bench): string[] =>
 /** What the provider says that a made-up turn used. */
 export const USED = { input_tokens: 1234, output_tokens: 567, output_tokens_details: { thinking_tokens: 400 }, server_tool_use: { web_search_requests: 1 } };
 
+/** What a record says in the place of a type that is no plain word. */
+export const ANOTHER_TYPE = 'another type';
+
+/** The events of a made-up stream that are not read. */
+export const PASSED_OVER = [
+  { type: 'ping', count: 1 },
+  { type: 'content_block_stop', count: 5 },
+  { type: 'an_event_of_later', count: 1 },
+];
+
 /** The stream of a turn, with one search before its last text. `stop` is how the turn ends. */
 export function streamOf(text: string, stop = 'end_turn'): string {
   const half = Math.floor(text.length / 2);
@@ -110,6 +121,24 @@ export function streamOf(text: string, stop = 'end_turn'): string {
   ];
   return events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
 }
+
+/** What a record keeps of a body that was read and gave nothing, but for what `over` says that it gave. */
+export const readAs = (over: Partial<BodyRead>): BodyRead => ({ blocks: [], stop: null, error: null, passedOver: [], bytes: null, ...over });
+
+/** What a record keeps of that stream. */
+export const keptOf = (text: string, over: Partial<BodyRead> = {}): BodyRead =>
+  readAs({
+    blocks: [
+      { type: 'thinking', text: '' },
+      { type: 'text', text: 'A made-up text before a search.' },
+      { type: 'server_tool_use', text: '{"query":"a made-up query"}' },
+      { type: 'web_search_tool_result', text: '' },
+      { type: 'text', text },
+    ],
+    stop: 'end_turn',
+    passedOver: PASSED_OVER,
+    ...over,
+  });
 
 /** What a stand-in for the provider got with one call. */
 export interface Sent {

@@ -3,18 +3,23 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { ModelRequest } from './ask.js';
 import type { Came } from './modelCall.js';
+import type { BodyRead } from './modelTurn.js';
 import {
+  ANOTHER_TYPE,
   argvOf,
   ask,
   escaped,
   EVERY_KEY,
   filesUnder,
+  keptOf,
   KEYS,
   LINE_ENDS,
+  PASSED_OVER,
   PISTONS,
   PISTONS_ANSWER,
   PLAIN,
   provider,
+  readAs,
   readJson,
   scored,
   SEARCH,
@@ -29,7 +34,7 @@ const GOOD = JSON.stringify(PISTONS_ANSWER);
 const REFUSED = GOOD.replace('{"side":"away"', '{"side":"over"').replace('"news":5', '"news":6');
 
 type RecordRead = {
-  tries: { at: string; seconds: number; sent: { body: ModelRequest }; came: string; broken: string | null; used: unknown; noAnswer: string | null; faults: string[] | null }[];
+  tries: { at: string; seconds: number; sent: { body: ModelRequest }; came: BodyRead; broken: string | null; used: unknown; noAnswer: string | null; faults: string[] | null }[];
   notAgain: string | null;
   answer: { came: string | null };
   check: { passed: boolean; faults: string[] };
@@ -46,63 +51,86 @@ const errorEvent = 'event: error\ndata: {"type":"error","error":{"type":"overloa
 const LAST_EVENT = 'event: message_stop\ndata: {"type":"message_stop"}\n\n';
 const CUT_OFF = streamOf(GOOD).slice(0, -200);
 
-/**
- * What comes of a call that gives no finished answer. Where it can, the body holds a whole good answer. The record
- * has all of it, or what `kept` says.
- */
-const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unknown; kept?: string }> = {
+const ONE_OF_ANOTHER_TYPE = { type: ANOTHER_TYPE, count: 1 };
+
+/** What comes of a call that gives no finished answer. Where it can, the body holds a whole good answer. */
+const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unknown; kept: BodyRead }> = {
   ...Object.fromEntries(
     ['max_tokens', 'pause_turn', 'refusal', 'model_context_window_exceeded', 'schema_enforcement_failed', 'stop_sequence', 'tool_use', 'a_reason_of_later'].map((stop) => [
       `the turn ends with ${stop}`,
-      { came: { body: streamOf(GOOD, stop) }, why: `the turn was not finished: ${stop}`, used: { service_tier: 'standard', ...USED } },
+      { came: { body: streamOf(GOOD, stop) }, why: `the turn was not finished: ${stop}`, used: { service_tier: 'standard', ...USED }, kept: keptOf(GOOD, { stop }) },
     ]),
   ),
   'the stream has no end': {
     came: { body: streamOf(GOOD).replace(LAST_EVENT, '') },
     why: 'the answer stopped before the turn ended',
     used: { service_tier: 'standard', ...USED },
+    kept: keptOf(GOOD),
   },
   'the call broke off': {
     came: { body: CUT_OFF, broken: 'aborted' },
     why: 'the call broke off: aborted',
-    kept: `${CUT_OFF.slice(0, CUT_OFF.lastIndexOf('event: '))}[REDACTED]`,
+    kept: keptOf(GOOD, { stop: null, passedOver: [...PASSED_OVER, ONE_OF_ANOTHER_TYPE] }),
   },
-  'there was no connection': { came: { status: null, id: null, broken: 'connect ECONNREFUSED' }, why: 'the call broke off: connect ECONNREFUSED' },
+  'there was no connection': {
+    came: { status: null, id: null, broken: 'connect ECONNREFUSED' },
+    why: 'the call broke off: connect ECONNREFUSED',
+    kept: readAs({ bytes: 0 }),
+  },
   'the stream says an error': {
     came: { body: streamOf(GOOD) + errorEvent },
     why: 'the provider ended the turn with overloaded_error: Overloaded',
     used: { service_tier: 'standard', ...USED },
+    kept: keptOf(GOOD, { error: { type: 'overloaded_error', message: 'Overloaded' } }),
   },
   'the provider refuses the call': {
     came: { status: 429, body: '{"type":"error","error":{"type":"rate_limit_error","message":"Slow\\u001bdown"},"request_id":"req_made_up"}' },
     why: 'the provider answered with HTTP 429, rate_limit_error: Slow down',
+    kept: readAs({ error: { type: 'rate_limit_error', message: 'Slow\u001bdown' } }),
   },
-  'a page in the place of an answer': { came: { status: 502, body: '<html></html>' }, why: 'the provider answered with HTTP 502', kept: '[REDACTED]' },
+  'a page in the place of an answer': {
+    came: { status: 502, body: '<html>\u00e9</html>' },
+    why: 'the provider answered with HTTP 502',
+    kept: readAs({ bytes: 15 }),
+  },
+  'JSON of another form in the place of an answer': {
+    came: { body: '{"type":"made-up","text":"Made up."}' },
+    why: 'the answer stopped before the turn ended',
+    kept: readAs({ passedOver: [ONE_OF_ANOTHER_TYPE], bytes: 36 }),
+  },
   'a good answer under a status that is not 200': {
     came: { status: 500, body: streamOf(GOOD) },
     why: 'the provider answered with HTTP 500',
     used: { service_tier: 'standard', ...USED },
+    kept: keptOf(GOOD),
   },
-  'the last text is blank': { came: { body: streamOf(' \n ') }, why: 'the turn has no text', used: { service_tier: 'standard', ...USED } },
+  'the last text is blank': {
+    came: { body: streamOf(' \n ') },
+    why: 'the turn has no text',
+    used: { service_tier: 'standard', ...USED },
+    kept: keptOf(' \n '),
+  },
   'an event has another form': {
     came: { body: streamOf(GOOD).replace('"index":4,"delta":{"type":"text_delta"', '"index":"4","delta":{"type":"text_delta"') },
     why: 'the answer stopped before the turn ended',
     used: { service_tier: 'standard', ...USED },
+    kept: keptOf(GOOD.slice(Math.floor(GOOD.length / 2)), { passedOver: [...PASSED_OVER, { type: 'content_block_delta', count: 1 }] }),
   },
   'an event is null, and the last one has no data': {
     came: { body: `data: null\n\n${streamOf(GOOD).replace(LAST_EVENT, 'event: message_stop\n\n')}` },
     why: 'the answer stopped before the turn ended',
     used: { service_tier: 'standard', ...USED },
-    kept: `data: null\n\n${streamOf(GOOD).replace(LAST_EVENT, '[REDACTED]\n\n')}`,
+    kept: keptOf(GOOD, { passedOver: [ONE_OF_ANOTHER_TYPE, ...PASSED_OVER] }),
   },
   'the provider says an error in JSON, with no stream': {
     came: { body: '{"type":"error","error":{"type":"api_error","message":"Made up"}}' },
     why: 'the provider ended the turn with api_error: Made up',
+    kept: readAs({ error: { type: 'api_error', message: 'Made up' } }),
   },
-  'the body is empty': { came: { body: '' }, why: 'the answer stopped before the turn ended' },
+  'the body is empty': { came: { body: '' }, why: 'the answer stopped before the turn ended', kept: readAs({ bytes: 0 }) },
 };
 
-for (const [name, { came, why, used = 'not known', kept: body = came.body ?? '' }] of Object.entries(UNFINISHED)) {
+for (const [name, { came, why, used = 'not known', kept: read }] of Object.entries(UNFINISHED)) {
   test(`never a turn that is not finished taken for an answer: the first request goes out once more, unchanged, and both tries are kept: ${name}`, () =>
     Bench.use(async (bench) => {
       const over = scored(bench);
@@ -111,7 +139,7 @@ for (const [name, { came, why, used = 'not known', kept: body = came.body ?? '' 
       assert.deepEqual([none.code, none.err], [1, [1, 2].map((number) => `Try ${number} gave no answer: ${why}.`)]);
       assert.deepEqual([twice.sent.length, keptIn(bench)], [2, []]);
       const { tries, answer, check, cost, notAgain } = recordOf(bench);
-      const kept = { came: body, used, noAnswer: why, faults: null };
+      const kept = { came: read, used, noAnswer: why, faults: null };
       assert.deepEqual(tries.map((each) => ({ came: each.came, used: each.used, noAnswer: each.noAnswer, faults: each.faults })), [kept, kept]);
       assert.deepEqual([answer.came, check, cost, notAgain], [null, { passed: false, faults: [] }, 'not known', null]);
 
@@ -123,12 +151,12 @@ for (const [name, { came, why, used = 'not known', kept: body = came.body ?? '' 
 }
 
 for (const [name, lineEnd] of Object.entries(LINE_ENDS)) {
-  test(`a turn that the model finished is an answer though the connection broke after its end, no second call is made, and each event is kept: lines that end in ${name}`, () =>
+  test(`a turn that the model finished is an answer though the connection broke after its end, no second call is made, and each block of it is kept: lines that end in ${name}`, () =>
     Bench.use(async (bench) => {
       const { call, sent } = provider({ body: streamOf(GOOD).replaceAll('\n', lineEnd), broken: 'aborted' });
       const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call });
       assert.deepEqual([end.code, end.err, sent.length, keptIn(bench).length], [0, [], 1, 2]);
-      assert.deepEqual(recordOf(bench).tries.map(({ came, broken }) => [came.replaceAll(lineEnd, '\n'), broken]), [[streamOf(GOOD), 'aborted']]);
+      assert.deepEqual(recordOf(bench).tries.map(({ came, broken }) => [came, broken]), [[keptOf(GOOD), 'aborted']]);
     }));
 }
 

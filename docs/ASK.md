@@ -45,16 +45,15 @@ holds an answer to those. With a schema the provider gives no citations.
 **What is kept**, under `OSPEX_AGENTS_HOME`, where no record and no answer is ever written over:
 - `answers/records/`: one record for each ask, whatever was answered: the entrant's row, the prompt's name, version and
   SHA-256, the input, the last answer, each fault that the check found in it, and `tries`. A try holds the request without
-  its key, what `ask` read of the body, the provider's id for the call, the seconds, and the tokens and searches as the
-  provider counts them. The cost is not known yet. `stoppedBefore` names each earlier ask that was stopped before it had
-  a record and may have been paid for.
-  The record keeps what `ask` read of a body, written out again from what was read, and never the bytes as they came.
-  Any part that was not read, as of an event that was cut off, is kept as `[REDACTED]`.
+  its key, the provider's id for the call, the seconds, and the tokens and searches as the provider counts them. The cost
+  is not known yet. `stoppedBefore` names each earlier ask that was stopped with no record and may have been paid for.
+  Under `came` a try keeps what `ask` read of the body, written out again, and never the bytes as they came: each block
+  with its type and its whole text, how the turn ended, and an error of the provider. Of an event that it did not read it
+  keeps the type, and of a body of which it read nothing the length.
   A key of the program that an answer says back is struck out where it is written plainly. A text that holds one under
-  JSON escapes, up to eight layers of them, or that has more layers than that, is kept as `[REDACTED]` and nothing else,
-  and so is a body that gives one in pieces. This holds for every value that is written, a number included, and for the
-  name of each field. A key in another coding, one split over two fields, one split over two blocks, and a part of a key
-  that stands alone are not found;
+  JSON escapes, up to eight layers of them, or that has more layers than that, is kept as `[REDACTED]` and nothing else.
+  This holds for every value that is written, a number included, and for the name of each field. Not found are a key in
+  another coding, one split over two texts of the record, one split over two blocks, and a part of a key alone;
 - `answers/`: for each market of an answer with no fault, the kept answer that [`picks`](PICKS.md) places, with the
   pick's other fields and the name and SHA-256 of its record;
 - `trials/`: the same for a draft and for `--trial`, each ask with files of its own. `picks` never reads it.
