@@ -4,6 +4,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { BASELINE_RULES_PARTICIPANTS } from './baselineRules.js';
 import { PROVIDER_KEY_VARS } from './config.js';
 import type { PassLock } from './picksMain.js';
 import { ARMS } from './providers/index.js';
@@ -13,6 +14,7 @@ import {
   capturedBoard,
   changed,
   ended,
+  ENDPOINTS,
   fileLock,
   gameOf,
   page,
@@ -121,6 +123,22 @@ const starsAnswers = (entrant: string): [Answer, Answer] => [
   answerOf(entrant, STARS_AT_CANADIENS, 'moneyline', 'home', 0),
   answerOf(entrant, STARS_AT_CANADIENS, 'total', 'over', STARS_TOTAL),
 ];
+
+const EVERY_OPEN_GAME = ['--every-open-game'];
+
+/** The captured board with the two games alone, and the settings that a pass over every open game needs. */
+function openTwoGames(bench: Bench): void {
+  const listing = (league: League, id: string) => [
+    page(
+      changed(league, (listed) => {
+        delete listed.next;
+        listed.games = [gameOf(listed, id)];
+      }),
+    ),
+  ];
+  bench.board = { nba: listing('nba', BLAZERS_AT_PISTONS), nhl: listing('nhl', STARS_AT_CANADIENS) };
+  bench.environment = ENDPOINTS;
+}
 
 for (const entrant of [SEARCH, PLAIN]) {
   test(`from a kept answer: both markets of an NBA game are placed as ${entrant} answered them`, () =>
@@ -377,6 +395,19 @@ for (const named of [[], ['--entrant', 'baseline-home']]) {
     }));
 }
 
+test("never in a pass over every open game: with both models' answers there for each game, it opens none and places the picks of the six alone", () =>
+  Bench.use(async (bench) => {
+    openTwoGames(bench);
+    for (const entrant of [SEARCH, PLAIN]) keep(bench, ...pistonsAnswers(entrant), ...starsAnswers(entrant));
+    const used = await pathsUsed(bench, () => bench.pass(EVERY_OPEN_GAME));
+    const placed = [BLAZERS_AT_PISTONS, STARS_AT_CANADIENS].flatMap((game) => BASELINE_RULES_PARTICIPANTS.map((entrant) => `${entrant}.${game}`));
+    assert.deepEqual(namesAsked(bench).map((name) => name?.split('.').slice(0, 2).join('.')).sort(), placed.sort());
+    assert.deepEqual(used, []);
+    assert.equal(readdirSync(bench.picks).filter((name) => name.endsWith('.json')).length, placed.length);
+    for (const entrant of [SEARCH, PLAIN]) await passOf(bench, entrant, BLAZERS_AT_PISTONS);
+    assert.equal(bench.calls().length, placed.length + 4);
+  }));
+
 test("never another entrant's: a run for a model's entrant decides and runs nothing for the other one or for the six", () =>
   Bench.use(async (bench) => {
     keep(bench, ...pistonsAnswers(SEARCH), ...pistonsAnswers(PLAIN));
@@ -426,15 +457,16 @@ const notToBeLocked = (): PassLock => {
 };
 
 const EACH_RUN = [
-  { how: 'a plain run', named: [], bets: 6 },
-  { how: 'a run for one of the six', named: ['--entrant', 'baseline-home'], bets: 1 },
-  { how: "a run for a model's entrant", named: ['--entrant', SEARCH], bets: 2 },
+  { how: 'a plain run', argv: ['--game', BLAZERS_AT_PISTONS], bets: 6 },
+  { how: 'a run for one of the six', argv: ['--game', BLAZERS_AT_PISTONS, '--entrant', 'baseline-home'], bets: 1 },
+  { how: "a run for a model's entrant", argv: ['--game', BLAZERS_AT_PISTONS, '--entrant', SEARCH], bets: 2 },
+  { how: 'a pass over every open game', argv: EVERY_OPEN_GAME, bets: 12 },
 ];
 
-for (const { how, named, bets } of EACH_RUN) {
+for (const { how, argv, bets } of EACH_RUN) {
   test(`never with a provider's key: ${how} ends with the key's name and touches nothing, and the control: without one it asks`, () =>
     Bench.use(async (bench) => {
-      const argv = ['--game', BLAZERS_AT_PISTONS, ...named];
+      openTwoGames(bench);
       const state = (): unknown[] => [
         [...bench.requests],
         namesAsked(bench),
@@ -447,11 +479,11 @@ for (const { how, named, bets } of EACH_RUN) {
       assert.equal(asked.length, bets);
       const before = state();
       for (const name of PROVIDER_KEYS) {
-        bench.environment = madeUpKeys([name]);
+        bench.environment = { ...ENDPOINTS, ...madeUpKeys([name]) };
         assert.deepEqual(await bench.pass(argv, { lock: notToBeLocked }), { code: 1, out: [], err: [keyRefusal([name])] });
         assert.deepEqual(state(), before);
       }
-      bench.environment = Object.fromEntries(PROVIDER_KEYS.map((name) => [name, ' ']));
+      bench.environment = { ...ENDPOINTS, ...Object.fromEntries(PROVIDER_KEYS.map((name) => [name, ' '])) };
       assert.equal((await bench.pass(argv)).code, 0);
       assert.deepEqual(namesAsked(bench), [...asked, ...asked]);
     }));
@@ -569,5 +601,8 @@ test('its arguments: an entrant that is not known is refused, with the names tha
       assert.deepEqual([code, out], [1, []], entrant);
       assert.match(err.join('\n'), /^--entrant must be one of: baseline-home, .*, claude-opus-5-6-search, claude-opus-5-6-plain\. Nothing was run\.$/);
     }
+    const { code, err } = await bench.pass([...EVERY_OPEN_GAME, '--entrant', SEARCH]);
+    assert.deepEqual([code, err.length], [1, 1]);
+    assert.match(err.join(), /^usage: .*\nNothing was run\.$/);
     assert.deepEqual([bench.calls(), bench.requests], [[], []]);
   }));

@@ -11,7 +11,8 @@ export const STAKE = '0.01';
 /** How long one run may take: `take` gives itself 15 minutes, and the rest is a margin. */
 export const RUN_LIMIT_MS = 20 * 60_000;
 
-const HANDED_ON = ['POLYGON_RPC_URL', 'OSPEX_COURIER_URL'] as const;
+/** The settings that `take` gets as they are. */
+export const HANDED_ON = ['POLYGON_RPC_URL', 'OSPEX_COURIER_URL'] as const;
 const KEYSTORES_FOLDER = 'agents-keystores';
 const PASSWORDS_FOLDER = 'secrets';
 

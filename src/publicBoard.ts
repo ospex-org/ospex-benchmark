@@ -15,6 +15,8 @@ export type SideName = z.infer<typeof sideSchema>;
 
 const MAX_PAGES = 30;
 const WHY_LIMIT = 300;
+const MS_PER_SECOND = 1000;
+const ANOTHER_FORM = 'a page failed (its answer has another form)';
 
 /** A block as the board names it: its number and its time in seconds as decimal strings, and its hash. */
 export const blockSchema = z.object({ number: z.string(), hash: z.string(), time: z.string() });
@@ -42,10 +44,15 @@ const gameSchema = z.object({
   ),
 });
 
+/** What an entry says of when its game is played. The start is in seconds, as a decimal string. */
+const plannedSchema = gameSchema.pick({ gameId: true, league: true }).extend({ start: z.string().regex(/^[0-9]+$/) });
+const openGameSchema = gameSchema.merge(plannedSchema);
+const namedEntrySchema = gameSchema.pick({ gameId: true });
+
 const answerSchema = shown(
   z.object({
     block: blockSchema,
-    games: z.array(gameSchema),
+    games: z.array(z.unknown()),
     stopped: z.string().optional(),
     next: z.string().optional(),
   }),
@@ -69,6 +76,28 @@ export type GameRead =
   | { kind: 'absent' }
   | { kind: 'not read'; why: string };
 
+/** A game that the board lists, the league of its listing, and its start in milliseconds. It holds no line. */
+export interface OpenGame {
+  gameId: string;
+  league: string;
+  startsAt: number;
+}
+
+/** What a read of the board for one of the open games says of it. */
+export type OpenGameRead =
+  | { kind: 'listed'; block: BoardBlock; game: BoardGame; startsAt: number }
+  | { kind: 'not read'; why: string };
+
+/**
+ * What one read of whole listings gave: their games, soonest start first, and by name each part that could
+ * not be read. With `pages` at 0 there was no board at all.
+ */
+export interface OpenGames {
+  games: OpenGame[];
+  gaps: { what: string; why: string }[];
+  pages: number;
+}
+
 /** A market that is offered, by its one line; or why it is not. */
 export type Offer = { offered: true; line: BoardLine } | { offered: false; reason: string };
 
@@ -90,6 +119,47 @@ export async function readGame(
   }
   return gaps.length === 0 ? { kind: 'absent' } : { kind: 'not read', why: gaps.join('; ') };
 }
+
+/**
+ * Reads the public board once, every page of each league's listing. A page or an entry that cannot be read
+ * is a gap and spoils no other. A game that is listed twice is the first of the two. A game that has started
+ * is listed until its bets close.
+ */
+export async function readOpenGames(apiUrl: string, leagues: readonly string[], get: HttpGet = getJson): Promise<OpenGames> {
+  const games = new Map<string, OpenGame>();
+  const gaps: OpenGames['gaps'] = [];
+  let pages = 0;
+  for (const league of leagues) {
+    const { gap } = await walkListing(apiUrl, league, get, ({ games: entries }) => {
+      pages += 1;
+      for (const entry of entries) {
+        const read = readEntry(plannedSchema, entry, league);
+        if (typeof read === 'string') gaps.push({ what: `${entryName(entry)} on the ${league} listing`, why: read });
+        else if (!games.has(read.gameId)) games.set(read.gameId, { gameId: read.gameId, league, startsAt: startOf(read) });
+      }
+      return null;
+    });
+    if (gap !== null) gaps.push({ what: `the ${league} listing`, why: gap });
+  }
+  return { games: [...games.values()].sort((a, b) => a.startsAt - b.startsAt), gaps, pages };
+}
+
+/**
+ * Reads one of the open games anew from its league's listing, up to the page that holds it, with its start as
+ * it is now. Another game's entry that cannot be read does not matter here.
+ */
+export async function readOpenGame(apiUrl: string, { gameId, league }: OpenGame, get: HttpGet = getJson): Promise<OpenGameRead> {
+  const { found, gap } = await walkListing<OpenGameRead>(apiUrl, league, get, ({ block, games }) => {
+    const entry = games.find((listed) => gameIdOf(listed) === gameId);
+    if (entry === undefined) return null;
+    const read = readEntry(openGameSchema, entry, league);
+    return typeof read === 'string' ? { kind: 'not read', why: read } : { kind: 'listed', block, game: read, startsAt: startOf(read) };
+  });
+  return found ?? { kind: 'not read', why: gap ?? `the ${league} listing gives it no more` };
+}
+
+/** A game's number as a line may hold it, whatever text the board gave for one. */
+export const gameName = (gameId: string): string => `game ${JSON.stringify(gameId.slice(0, WHY_LIMIT))}`;
 
 /**
  * A market is offered when the game's markets were read whole and exactly one of its lines is complete and
@@ -129,26 +199,65 @@ function bestPrice(side: z.infer<typeof sideLevelsSchema> | undefined): z.infer<
 }
 
 async function readLeague(apiUrl: string, gameId: string, league: string, get: HttpGet): Promise<GameRead> {
+  const { found, gap } = await walkListing<GameRead>(apiUrl, league, get, ({ block, games }) => {
+    const read = z.array(gameSchema).safeParse(games);
+    if (!read.success) return { kind: 'not read', why: ANOTHER_FORM };
+    const game = read.data.find((listed) => listed.gameId === gameId);
+    if (game === undefined) return null;
+    return game.league === league ? { kind: 'listed', block, game } : { kind: 'not read', why: anotherLeague(game.league) };
+  });
+  if (found !== null) return found;
+  return gap === null ? { kind: 'absent' } : { kind: 'not read', why: gap };
+}
+
+/**
+ * Walks one league's listing page by page, until `visit` finds something. Without that, `gap` says why the
+ * listing was not read to its end, or is null when it was.
+ */
+async function walkListing<Found>(
+  apiUrl: string,
+  league: string,
+  get: HttpGet,
+  visit: (page: Listing) => Found | null,
+): Promise<{ found: Found | null; gap: string | null }> {
   const cursors = new Set<string>();
+  const endedBy = (gap: string | null): { found: null; gap: string | null } => ({ found: null, gap });
   let cursor: string | undefined;
   let stopped: string | undefined;
   for (let page = 1; ; page += 1) {
     const read = await readPage(pageUrl(apiUrl, league, cursor), get);
-    if (typeof read === 'string') return { kind: 'not read', why: read };
-    const game = read.games.find((listed) => listed.gameId === gameId);
-    if (game !== undefined) {
-      return game.league === league ? { kind: 'listed', block: read.block, game } : { kind: 'not read', why: anotherLeague(game.league) };
-    }
+    if (typeof read === 'string') return endedBy(read);
+    const found = visit(read);
+    if (found !== null) return { found, gap: null };
     stopped ??= read.stopped;
-    if (page === MAX_PAGES) return { kind: 'not read', why: `${MAX_PAGES} pages were read, and no more are` };
-    if (read.next === undefined) {
-      return stopped === undefined ? { kind: 'absent' } : { kind: 'not read', why: `a page stopped short (${stopped})` };
-    }
-    if (cursors.has(read.next)) return { kind: 'not read', why: 'a cursor came twice' };
+    if (page === MAX_PAGES) return endedBy(`${MAX_PAGES} pages were read, and no more are`);
+    if (read.next === undefined) return endedBy(stopped === undefined ? null : `a page stopped short (${stopped})`);
+    if (cursors.has(read.next)) return endedBy('a cursor came twice');
     cursors.add(read.next);
     cursor = read.next;
   }
 }
+
+/** An entry of one league's listing by a schema, or why it cannot be used. */
+function readEntry<Entry extends { league: string }>(schema: z.ZodType<Entry>, entry: unknown, league: string): Entry | string {
+  const read = schema.safeParse(entry);
+  if (read.success) return read.data.league === league ? read.data : anotherLeague(read.data.league);
+  const [issue] = read.error.issues;
+  const where = issue === undefined ? '' : ` (${issue.path.join('.')}: ${issue.message})`;
+  return `its entry has another form${where.slice(0, WHY_LIMIT)}`;
+}
+
+function gameIdOf(entry: unknown): string | null {
+  const read = namedEntrySchema.safeParse(entry);
+  return read.success ? read.data.gameId : null;
+}
+
+function entryName(entry: unknown): string {
+  const gameId = gameIdOf(entry);
+  return gameId === null ? 'a game with no number' : gameName(gameId);
+}
+
+const startOf = ({ start }: z.infer<typeof plannedSchema>): number => Number(start) * MS_PER_SECOND;
 
 const anotherLeague = (league: string): string =>
   `its listing gives the game with the league ${JSON.stringify(league.slice(0, WHY_LIMIT))}`;
@@ -166,6 +275,6 @@ async function readPage(url: string, get: HttpGet): Promise<Listing | string> {
     return `a page failed (${describeError(error).replace(/\s+/g, ' ').slice(0, WHY_LIMIT)})`;
   }
   const answer = answerSchema.safeParse(body);
-  if (!answer.success) return 'a page failed (its answer has another form)';
+  if (!answer.success) return ANOTHER_FORM;
   return answer.data.shown ? answer.data.value : `an answer was not shown (${answer.data.why})`;
 }
