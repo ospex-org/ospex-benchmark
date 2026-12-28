@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import type { AskWorld } from './askMain.js';
 import { readPrices, type Prices } from './modelCost.js';
 import { MODELS } from './modelEntrants.js';
+import type { BodyRead } from './modelTurn.js';
 import { argvOf, ask, AT_END, COST, PISTONS, PISTONS_ANSWER, PLAIN, provider, readJson, scored, SEARCH, SEARCHED, STAMP, streamOf } from './testFixtures/askBench.js';
 import { Bench } from './testFixtures/picksBench.js';
 
@@ -13,7 +14,7 @@ const NOT_KNOWN = 'not known';
 
 type Costs = {
   cost: unknown;
-  tries: { cost: unknown; price: unknown; searches: unknown; came: string }[];
+  tries: { cost: unknown; price: unknown; searches: unknown; came: BodyRead }[];
 };
 
 /** What the record of an ask says of its costs, after calls that gave these bodies. */
@@ -45,12 +46,13 @@ test("never a provider's key written to a file: one that a search's query gives 
     const [first = '', second = ''] = pieces.map((piece) => event.replace(JSON.stringify(query), () => JSON.stringify(piece)));
     const whole = searched.replace(event, () => first + second);
     const cutOff = whole.slice(0, whole.indexOf(second) + second.length - '"}}\n\n'.length);
-    for (const [body, said, kept] of [
-      [whole, '[REDACTED]', '[REDACTED]'],
-      [cutOff, pieces[0], `${whole.slice(0, whole.indexOf(second))}[REDACTED]`],
+    for (const [body, said, given] of [
+      [whole, '[REDACTED]', '{"query":"[REDACTED]"}'],
+      [cutOff, pieces[0], pieces[0]],
     ] as const) {
       const { tries } = await costsOf(bench, [body]);
-      assert.deepEqual(tries.map(({ searches, came }) => [(searches as { query: string }[]).map((each) => each.query), came]), tries.map(() => [[said], kept]));
+      const kept = tries.map(({ searches, came }) => [(searches as { query: string }[]).map((each) => each.query), came.blocks.find(({ type }) => type === 'server_tool_use')?.text]);
+      assert.deepEqual(kept, tries.map(() => [[said], given]));
       rmSync(join(bench.home, 'answers'), { recursive: true });
     }
   }));

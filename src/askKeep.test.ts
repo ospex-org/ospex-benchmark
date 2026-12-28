@@ -4,11 +4,14 @@ import fs, { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } fro
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { bodyKept } from './askKeep.js';
+import { requestOf, type Ask } from './ask.js';
+import { keepAsk } from './askKeep.js';
 import type { AskWorld } from './askMain.js';
-import type { Came } from './modelCall.js';
 import { readPrices } from './modelCost.js';
+import { MODELS } from './modelEntrants.js';
+import { readTurn, type BodyRead } from './modelTurn.js';
 import {
+  ANOTHER_TYPE,
   argvOf,
   ask,
   AT_END,
@@ -21,6 +24,7 @@ import {
   EVERY_KEY,
   FACTS,
   filesUnder,
+  keptOf,
   KEYS,
   LINE_ENDS,
   PART_OF_A_KEY,
@@ -30,6 +34,7 @@ import {
   PLAYER,
   PROMPTS,
   provider,
+  readAs,
   readJson,
   scored,
   SEARCH,
@@ -107,7 +112,7 @@ test('what is kept of an ask: its record, whole', () =>
         sent: { to: 'https://api.anthropic.com/v1/messages', version: '2026-10-21', body: sent[0]?.body },
         call: 'req_made_up',
         status: 200,
-        came: streamOf(body),
+        came: keptOf(body),
         broken: null,
         turn: 'msg_made_up',
         model: 'claude-opus-5-6',
@@ -439,8 +444,8 @@ test("never a provider's key sent or written to a file: with each one set no req
     assert.doesNotMatch([...sent.map(({ text }) => text), ...texts].join('\n'), PART_OF_A_KEY);
     const { reasons, record } = readJson(join(bench.home, 'answers', `${SEARCH}.769.spread.json`)) as { reasons: string; record: { file: string; sha256: string } };
     assert.deepEqual([reasons, sha256Of(join(bench.home, 'answers', record.file))], [EACH_STRUCK_OUT, record.sha256]);
-    const { tries } = readJson(join(bench.home, 'answers', record.file)) as { tries: { came: string }[] };
-    assert.deepEqual(tries.map(({ came }) => came), [STRUCK_OUT]);
+    const { tries } = readJson(join(bench.home, 'answers', record.file)) as { tries: { came: BodyRead }[] };
+    assert.deepEqual(tries.map(({ came }) => came), [keptOf(JSON.stringify(answer).replace(EVERY_KEY, EACH_STRUCK_OUT))]);
   }));
 
 /** What an ask left: its exit code, its files, all that they and its lines say, and the answer as its record holds it. */
@@ -501,101 +506,194 @@ for (const [name, bodyOf] of Object.entries(SPELLED_AND_REFUSED)) {
     }));
 }
 
-/** Each body that the record of an ask holds, after calls that all gave this. What the ask left is then removed. */
-async function bodiesKept(bench: Bench, came: Partial<Came>): Promise<string[]> {
-  await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider(came).call });
-  const { tries } = readJson(join(bench.home, 'answers', 'records', `${SEARCH}.769.${STAMP}.json`)) as { tries: { came: string }[] };
+/** What an ask kept whose calls all gave this body: what was read of it in each try, and the record as its file holds it. What the ask left is then removed. */
+async function keptAfter(bench: Bench, body: string): Promise<{ read: BodyRead[]; record: string }> {
+  await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider({ body }).call });
+  const record = readFileSync(join(bench.home, 'answers', 'records', `${SEARCH}.769.${STAMP}.json`), 'utf8');
   fs.rmSync(join(bench.home, 'answers'), { recursive: true });
-  return tries.map((each) => each.came);
+  return { read: (JSON.parse(record) as { tries: { came: BodyRead }[] }).tries.map(({ came }) => came), record };
 }
 
 /** Two made-up keys, one of them of digits, and the halves of each. */
-const SPLIT_KEYS = { BENCHMARK_WRITER: 'a-made-up-key-that-is-split', OSPEX_COURIER_URL: '12345678' };
 const HALVES = ['a-made-up-key', '-that-is-split'] as const;
 const DIGITS_IN_HALVES = ['1234', '5678'] as const;
+const WHOLE = HALVES.join('');
+const SPLIT_KEYS = { BENCHMARK_WRITER: WHOLE, OSPEX_COURIER_URL: DIGITS_IN_HALVES.join('') };
 
 const hasBoth = (text: string): boolean => [HALVES, DIGITS_IN_HALVES].some((halves) => halves.every((half) => text.includes(half)));
 
-const eventOf = (data: { type: string; [field: string]: unknown }): string => `event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`;
-const pieceOf = (text: string, index = 0) => ({ type: 'content_block_delta', index, delta: { type: 'text_delta', text } });
-const PIECES = [pieceOf(`In a caf\u00e9: ${HALVES[0]}`), pieceOf(`${HALVES[1]}, and a caf\u00e9`)] as const;
-const [FIRST, SECOND] = [eventOf(PIECES[0]), eventOf(PIECES[1])];
-const PING = eventOf({ type: 'ping' });
+const eventOf = (data: unknown): string => `data: ${JSON.stringify(data)}\n\n`;
+const inEvents = (dataOf: (half: string, place: number) => object): string => HALVES.map((half, place) => eventOf(dataOf(half, place))).join('');
+const deltaOf = (delta: unknown, index: unknown = 0) => ({ type: 'content_block_delta', index, delta });
+const startOf = (block: unknown, index: unknown = 0) => ({ type: 'content_block_start', index, content_block: block });
+const PIECES = [`In a caf\u00e9: ${HALVES[0]}`, `${HALVES[1]}, and a caf\u00e9`].map((text) => deltaOf({ type: 'text_delta', text }));
+const [FIRST = '', SECOND = ''] = PIECES.map((piece) => `event: ${piece.type}\n${eventOf(piece)}`);
 
-/** A body with the halves of a key, what is kept of it while the key is not known, and with the key when that is not all struck out. */
-interface InHalves {
-  body: string;
-  kept: string;
-  withKey?: string;
-}
-const allRead = (...parts: string[]): InHalves => ({ body: parts.join(''), kept: parts.join('') });
-const readAs = (kept: string, ...parts: string[]): InHalves => ({ body: parts.join(''), kept, withKey: kept });
-const TWO_NOT_READ = '[REDACTED]\n\n'.repeat(2);
+const blockOf = (text: string, type = ANOTHER_TYPE): BodyRead => readAs({ blocks: [{ type, text }] });
+const TOGETHER = `In a caf\u00e9: ${WHOLE}, and a caf\u00e9`;
 
-const IN_HALVES: Record<string, InHalves> = {
-  'two pieces of a text': allRead(FIRST, SECOND),
-  'the start of a text and a piece of it': allRead(eventOf({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: HALVES[0] } }), SECOND),
-  'two pieces with one of another block between them': allRead(FIRST, eventOf(pieceOf('Made up.', 1)), SECOND),
-  'two pieces with a field of the same name beside each': allRead(...PIECES.map((piece) => eventOf({ ...piece, note: { text: 'Made up.' } }))),
-  'two pieces of a kind of later': allRead(...HALVES.map((words) => eventOf({ type: 'content_block_delta', index: 0, delta: { type: 'words_delta', words } }))),
-  'two events of a type of later': allRead(...HALVES.map((words) => eventOf({ type: 'an_event_of_later', said: [{ words }] }))),
-  'two numbers': allRead(...DIGITS_IN_HALVES.map((digits) => eventOf({ type: 'an_event_of_later', count: Number(digits) }))),
-  'one JSON list of the events': allRead(JSON.stringify(PIECES)),
-  'a mark of the byte order first': { body: `\uFEFF${FIRST}${SECOND}`, kept: `${FIRST}${SECOND}` },
-  'a space before the data': readAs(TWO_NOT_READ, FIRST.replace('data:', ' data:'), SECOND.replace('data:', ' data:')),
-  'no blank line between the events': readAs('[REDACTED]', FIRST.trimEnd(), '\n', SECOND.trimEnd()),
-  'JSON by lines': readAs('[REDACTED]', ...PIECES.map((piece) => `${JSON.stringify(piece)}\n`)),
-  'the comments of a stream': readAs(TWO_NOT_READ, ...HALVES.map((half) => `: ${half}\n\n`)),
-  'lines of another name beside the data': readAs(TWO_NOT_READ, ...HALVES.map((half) => `id: ${half}\n${PING}`)),
-  'a page': readAs('[REDACTED]', ...HALVES.map((half) => `<p>${half}</p>`)),
-  'the names of two events': readAs(PING.repeat(2), ...HALVES.map((half) => PING.replace('event: ping', `event: ${half}`))),
-  'a field that is named twice': readAs(FIRST, FIRST.replace('"text":', `"text":"${HALVES[1]}","text":`)),
-  'a field that is named twice in JSON that is no stream': readAs(`{"text":"${HALVES[0]}"}`, `{"text":"${HALVES[1]}","text":"${HALVES[0]}"}`),
+/** Bodies with the halves of a key in one text of one block, and what is kept of each while that key is not known. */
+const IN_ONE_TEXT: Record<string, [body: string, read: BodyRead]> = {
+  'two pieces of a text': [FIRST + SECOND, blockOf(TOGETHER)],
+  'two pieces of what a tool is given': [inEvents((half) => deltaOf({ partial_json: half })), blockOf(WHOLE)],
+  'two pieces of a thought': [inEvents((half) => deltaOf({ thinking: half })), blockOf(WHOLE)],
+  'the start of a text and a piece of it': [eventOf(startOf({ type: 'text', text: HALVES[0] })) + SECOND, blockOf(`${WHOLE}, and a caf\u00e9`, 'text')],
+  'the start of a text with a second text in it, and a piece of it': [
+    eventOf(startOf({ type: 'text', text: HALVES[0], note: { text: '.' } })) + SECOND,
+    blockOf(`${WHOLE}, and a caf\u00e9`, 'text'),
+  ],
+  'two pieces with one of another block between them': [
+    FIRST + eventOf(deltaOf({ text: 'Made up.' }, 1)) + SECOND,
+    readAs({ blocks: [TOGETHER, 'Made up.'].map((text) => ({ type: ANOTHER_TYPE, text })) }),
+  ],
+  'two pieces with a field of the same name beside each': [PIECES.map((piece) => eventOf({ ...piece, note: { text: '.' } })).join(''), blockOf(TOGETHER)],
+  'two pieces with a field beside each that is named as the way to the text': [
+    PIECES.map((piece) => eventOf({ ...piece, note: { text: '.' }, 'delta text': '.' })).join(''),
+    blockOf(TOGETHER),
+  ],
+  'a mark of the byte order first': [`\uFEFF${FIRST}${SECOND}`, blockOf(TOGETHER)],
 };
 
-for (const [name, { body, kept, withKey = '[REDACTED]' }] of Object.entries(IN_HALVES)) {
+/** Bodies with the halves of a key where a part of it is not read, and what is kept of each. */
+const IN_PART: Record<string, [body: string, read: BodyRead]> = {
+  'two pieces of a kind of later': [inEvents((words) => deltaOf({ type: 'words_delta', words })), blockOf('')],
+  'a block that starts twice': [inEvents((text) => startOf({ type: 'text', text })), blockOf(HALVES[1], 'text')],
+  'a field that is named twice': [FIRST.replace('"text":', `"text":"${HALVES[1]}","text":`), blockOf(`In a caf\u00e9: ${HALVES[0]}`)],
+  'a count of tokens in two events': [
+    eventOf({ type: 'message_start', message: { id: 'msg_made_up', model: 'made-up', usage: { input_tokens: Number(DIGITS_IN_HALVES[0]) } } }) +
+      eventOf({ type: 'message_delta', delta: { stop_reason: null }, usage: { input_tokens: Number(DIGITS_IN_HALVES[1]) } }),
+    readAs({}),
+  ],
+};
+
+const LATER = 'an_event_of_later';
+
+/** Bodies with the halves of a key of which nothing is read, and the types that are passed over in each. */
+const NOT_READ: Record<string, [body: string, ...passedOver: BodyRead['passedOver']]> = {
+  'two events of a type of later': [inEvents((words) => ({ type: LATER, said: [{ words }] })), { type: LATER, count: 2 }],
+  'two events with a text at the top, and one of its name beside it': [inEvents((text) => ({ type: LATER, index: 0, text, note: { text: '.' } })), { type: LATER, count: 2 }],
+  'two events with a list, at another place in each': [
+    inEvents((words, place) => ({ type: LATER, index: 0, note: { words: '.' }, said: [...Array.from({ length: place }, () => ({ words: '.' })), { words }] })),
+    { type: LATER, count: 2 },
+  ],
+  'the types of two events': [inEvents((type) => ({ type })), { type: ANOTHER_TYPE, count: 2 }],
+  'two numbers': [DIGITS_IN_HALVES.map((digits) => eventOf({ type: LATER, count: Number(digits) })).join(''), { type: LATER, count: 2 }],
+  'one JSON list of the events': [JSON.stringify(PIECES), { type: ANOTHER_TYPE, count: 1 }],
+  'a field that is named twice in JSON that is no stream': [`{"text":"${HALVES[1]}","text":"${HALVES[0]}"}`, { type: ANOTHER_TYPE, count: 1 }],
+  'no blank line between the events': [`${FIRST.trimEnd()}\n${SECOND.trimEnd()}`, { type: ANOTHER_TYPE, count: 1 }],
+  'a space before the data': [(FIRST + SECOND).replaceAll('data:', ' data:')],
+  'JSON by lines': [PIECES.map((piece) => `${JSON.stringify(piece)}\n`).join('')],
+  'the comments of a stream': [HALVES.map((half) => `: ${half}\n\n`).join('')],
+  'lines of another name beside the data': [HALVES.map((half) => `id: ${half}\n${eventOf({ type: 'ping' })}`).join(''), { type: 'ping', count: 2 }],
+  'the names of two events': [HALVES.map((half) => `event: ${half}\n${eventOf({ type: 'ping' })}`).join(''), { type: 'ping', count: 2 }],
+  'a page': [HALVES.map((half) => `<p>${half}</p>`).join('')],
+};
+
+const struckOut = (read: BodyRead): BodyRead => ({ ...read, blocks: read.blocks.map(({ type, text }) => ({ type, text: text.replace(WHOLE, STRUCK_OUT) })) });
+
+const notRead = Object.entries(NOT_READ).map(([name, [body, ...passedOver]]) => [name, [body, readAs({ passedOver, bytes: Buffer.byteLength(body) })]] as const);
+for (const [name, [body, read]] of [...Object.entries(IN_ONE_TEXT), ...Object.entries(IN_PART), ...notRead]) {
   test(`never a provider's key written to a file: the record of a body that gives one in halves does not have both: ${name}`, () =>
     Bench.use(async (bench) => {
-      assert.deepEqual([hasBoth(body), hasBoth(withKey)], [true, false]);
-      for (const [environment, came] of [[SPLIT_KEYS, withKey], [{}, kept]] as const) {
-        bench.environment = environment;
-        assert.deepEqual(await bodiesKept(bench, { body }), [came, came]);
-      }
+      assert.deepEqual((await keptAfter(bench, body)).read, [read, read]);
+      bench.environment = SPLIT_KEYS;
+      const kept = await keptAfter(bench, body);
+      assert.deepEqual(kept.read, [struckOut(read), struckOut(read)]);
+      assert.deepEqual([hasBoth(body), hasBoth(kept.record)], [true, false]);
     }));
+}
+
+test('the control: a finished turn gives the same record to the last byte, whatever ends its lines, with no key set and with one that it says', () =>
+  Bench.use(async (bench) => {
+    const answer = JSON.stringify(PISTONS_ANSWER).replace(SPREAD_PICK.reasons, `Made up: ${WHOLE}.`);
+    for (const [environment, kept] of [[{}, answer], [SPLIT_KEYS, answer.replace(WHOLE, STRUCK_OUT)]] as const) {
+      bench.environment = environment;
+      const records = new Set<string>();
+      for (const lineEnd of Object.values(LINE_ENDS)) {
+        const { read, record } = await keptAfter(bench, streamOf(answer).replaceAll('\n', lineEnd));
+        assert.deepEqual(read, [keptOf(kept)]);
+        records.add(record);
+      }
+      assert.equal(records.size, 1);
+    }
+  }));
+
+test('the type of an event that is passed over, and of a block, is kept only where it is plain letters, digits and underscores, 64 at most', () =>
+  Bench.use(async (bench) => {
+    const long = 'a'.repeat(64);
+    const others = [`${long}a`, 'two\nlines', 'Capitals', 'a-dash', 'a space', '', 1, null, [LATER], { toString: LATER }];
+    const events = [LATER, long, ...others].map((type) => eventOf({ type, said: 'Not kept.' })).join('');
+    const passedOver = [LATER, long].map((type) => ({ type, count: 1 }));
+    const { read, record } = await keptAfter(bench, events + eventOf(startOf({ type: 'two\nlines', text: 'Made up.' })));
+    const kept = { ...blockOf('Made up.'), passedOver: [...passedOver, { type: ANOTHER_TYPE, count: others.length }] };
+    assert.deepEqual([read, record.includes('Not kept.')], [[kept, kept], false]);
+  }));
+
+/** Values that are no index, no block, no piece of one and no type. */
+const ODD = [{ toString: 1 }, [0], '0', null, 1.5];
+const NESTED = `${'['.repeat(5_000)}${']'.repeat(5_000)}`;
+
+test('an ask has its record, with every block that was read, whatever the shape of an event before them and after', () =>
+  Bench.use(async (bench) => {
+    const good = JSON.stringify(PISTONS_ANSWER);
+    const events = [
+      ...ODD.flatMap((odd) => [deltaOf({ text: '.' }, odd), startOf({ type: 'text' }, odd), deltaOf(odd), startOf(odd), { type: odd }, odd]).map(eventOf),
+      ...['message_delta', LATER].map((type) => `data: {"type":"${type}","delta":{"stop_reason":null},"usage":{"nested":${NESTED}}}\n\n`),
+    ];
+    for (const event of events) {
+      const { read } = await keptAfter(bench, event + streamOf(good) + event);
+      for (const { blocks, stop } of read) assert.deepEqual({ blocks, stop }, { blocks: keptOf(good).blocks, stop: 'end_turn' }, event.slice(0, 100));
+      assert.ok(read.length > 0);
+    }
+  }));
+
+/** What the file of one record holds of tries that gave these bodies, each try as its JSON. */
+function triesKept(bench: Bench, bodies: readonly string[]): string[] {
+  const [entrant] = MODELS;
+  assert.ok(entrant);
+  const prompt = { file: 'full-v1.txt', version: 'v1', isDraft: false, sha256: 'made up', text: 'Made up.' };
+  const made: Ask = { entrant, game: PISTONS, league: 'nba', start: CAPTURED_AT_MS, block: BLOCK, asked: [], prompt, input: '{}', at: CAPTURED_AT_MS, trial: false };
+  const { output_config: output, ...rest } = requestOf(made);
+  const request = { ...rest, output_config: { ...output, format: { ...output.format, schema: {} } } };
+  const tries = bodies.map((body) => {
+    const came = { status: 200, id: 'req_made_up', body, broken: null };
+    return { at: made.at, seconds: 1, request, came, turn: readTurn(came), checked: null };
+  });
+  mkdirSync(join(bench.home, 'answers', 'records'), { recursive: true });
+  const { record } = keepAsk(bench.home, made, { tries, notAgain: null, stoppedBefore: [] });
+  return (readJson(record) as { tries: object[] }).tries.map((each) => JSON.stringify(each));
 }
 
 /** What a change of one byte puts in at a place. The empty one takes out the byte that is there. */
 const PUT_IN = ['', '\r', '\n', ' ', '"', '\\', '{', '}'];
 
-/**
- * Where a change of one byte can leave both halves, and yet no key in one field of one block: in the name of the block
- * or the field, which then are two, and between the halves, which then have a character more between them.
- */
-const NO_KEY_FROM_HERE = /"index":0|"text":|(?<=key)"|-(?=that)/g;
+/** Those that a text of JSON can have in it as they are. Put between the halves they leave both, and the text does not say the key. */
+const PUT_BETWEEN = [' ', '{', '}'];
 
 for (const [name, lineEnd] of Object.entries(LINE_ENDS)) {
   const body = Buffer.from(`${FIRST}${SECOND}`.replaceAll('\n', lineEnd));
+  const places = Array.from({ length: body.length + 1 }, (_, at) => at);
 
   test(`never a provider's key written to a file: a stream with its halves that is cut off, at every byte: lines that end in ${name}`, () =>
     Bench.use(async (bench) => {
       bench.environment = SPLIT_KEYS;
       await bench.within(async () => {
-        for (let length = 0; length <= body.length; length += 1) assert.equal(hasBoth(bodyKept(body.toString('utf8', 0, length))), false, `cut off at ${length}`);
+        const kept = triesKept(bench, places.map((length) => body.toString('utf8', 0, length)));
+        assert.deepEqual([kept.length, places.filter((length) => hasBoth(kept[length] ?? ''))], [places.length, []]);
+        assert.deepEqual((JSON.parse(kept.at(-1) ?? '') as { came: BodyRead }).came, struckOut(blockOf(TOGETHER)));
       });
     }));
 
   test(`never a provider's key written to a file: a stream with its halves, under every change of one byte: lines that end in ${name}`, () =>
     Bench.use(async (bench) => {
-      const places = [...body.toString('latin1').matchAll(NO_KEY_FROM_HERE)].map(({ index, 0: { length } }) => ({ from: index, to: index + length }));
+      const changes = places.flatMap((at) => PUT_IN.map((put) => ({ put, at })));
+      const bodies = changes.map(({ put, at }) => Buffer.concat([body.subarray(0, at), Buffer.from(put), body.subarray(put === '' ? at + 1 : at)]).toString('utf8'));
+      const between = [body.indexOf(HALVES[0]) + HALVES[0].length, body.indexOf(HALVES[1])];
       bench.environment = SPLIT_KEYS;
       await bench.within(async () => {
-        for (let at = 0; at < body.length; at += 1) {
-          for (const put of PUT_IN) {
-            const changed = Buffer.concat([body.subarray(0, at), Buffer.from(put), body.subarray(put === '' ? at + 1 : at)]).toString('utf8');
-            const isNoKey = places.some(({ from, to }) => at >= from && at < to);
-            assert.ok(isNoKey || !hasBoth(bodyKept(changed)), `${JSON.stringify(put)} at ${at}`);
-          }
-        }
+        const kept = triesKept(bench, bodies);
+        assert.equal(kept.length, changes.length);
+        assert.deepEqual(changes.filter((_, index) => hasBoth(kept[index] ?? '')), between.flatMap((at) => PUT_BETWEEN.map((put) => ({ put, at }))));
       });
     }));
 }

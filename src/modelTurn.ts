@@ -11,12 +11,18 @@ const TEXT = 'text';
 const SEARCH = { type: 'server_tool_use', name: 'web_search' } as const;
 const NO_RESULT = 'no result that can be read';
 const DATA = 'data:';
-const NAME = 'event:';
 const BYTE_ORDER_MARK = /^\uFEFF/;
 const LINE_END = /\r\n|\n|\r/;
-const EVENT_END = /((?:\r\n|\n|\r(?!\n)){2})/;
+const EVENT_END = /(?:\r\n|\n|\r(?!\n)){2}/;
 
-const usageForm = z.record(z.string(), z.unknown());
+/** The types that are kept by their name, and what is kept in the place of any other. */
+const PLAIN_TYPE = /^[a-z0-9_]{1,64}$/;
+const ANOTHER_TYPE = 'another type';
+
+/** How deep the provider's count may be nested. One that is nested without a bound could not be written to a file. */
+const MOST_NESTED = 20;
+
+const usageForm = z.record(z.string(), z.unknown()).refine((usage) => isNestedWithin(MOST_NESTED, usage));
 const errorForm = z.object({ type: z.literal('error'), error: z.object({ type: z.string(), message: z.string() }) });
 const pieceForm = z.object({ text: z.string().optional(), partial_json: z.string().optional(), thinking: z.string().optional() });
 const blockForm = pieceForm.extend({ type: z.string(), id: z.unknown(), name: z.unknown(), tool_use_id: z.unknown(), content: z.unknown() });
@@ -43,6 +49,29 @@ export interface Search {
   failed: string | null;
 }
 
+/** A block of a turn, with its text put together from every piece of it, and the rest of it as the provider gave it. */
+interface Block {
+  type: string;
+  text: string;
+  id?: unknown;
+  name?: unknown;
+  tool_use_id?: unknown;
+  content?: unknown;
+}
+
+/** What was read of a body, as a record keeps it: no text of it is in pieces, and no part that was not read is in it. */
+export interface BodyRead {
+  blocks: Pick<Block, 'type' | 'text'>[];
+  /** How the turn ended, as the provider names it, or null when that did not come. */
+  stop: string | null;
+  /** The error that the provider gave, or null. */
+  error: { type: string; message: string } | null;
+  /** The events that were not read, by their type alone. */
+  passedOver: { type: string; count: number }[];
+  /** The length of a body of which nothing was read, in bytes of UTF-8, and null for any other. */
+  bytes: number | null;
+}
+
 /** What one call to a model gave. */
 export interface Turn {
   /** The provider's id of the turn, and the model that it names. */
@@ -50,6 +79,7 @@ export interface Turn {
   model: string | null;
   /** The provider's own count of what the turn used, or null when the turn had no end. */
   usage: Record<string, unknown> | null;
+  read: BodyRead;
   searches: Search[];
   /** The last text of a finished turn, or null. */
   answer: string | null;
@@ -60,11 +90,18 @@ export interface Turn {
 /** Reads what came back of a call. Only a turn that the model finished gives an answer. */
 export function readTurn(came: Came): Turn {
   const stream = readStream(came.body);
-  const { id, model, usage } = stream;
+  const { id, model, usage, stop, error } = stream;
   const blocks = [...stream.blocks.values()];
   const answer = blocks.filter(({ type }) => type === TEXT).at(-1)?.text ?? '';
   const why = whyUnfinished(came, stream, answer);
-  return { id, model, usage, searches: searchesIn(blocks), answer: why === null ? answer : null, why: why === null ? null : plainLine(why) };
+  const read = {
+    blocks: blocks.map(({ type, text }) => ({ type: plainType(type), text })),
+    stop,
+    error,
+    passedOver: [...stream.passedOver].map(([type, count]) => ({ type, count })),
+    bytes: stream.isRead ? null : Buffer.byteLength(came.body),
+  };
+  return { id, model, usage, read, searches: searchesIn(blocks), answer: why === null ? answer : null, why: why === null ? null : plainLine(why) };
 }
 
 function searchesIn(blocks: readonly Block[]): Search[] {
@@ -76,44 +113,42 @@ function searchesIn(blocks: readonly Block[]): Search[] {
   });
 }
 
-/** A block of a turn with its text whole, and the rest of it as the provider gave it. */
-interface Block {
-  type: string;
-  text: string;
-  id?: unknown;
-  name?: unknown;
-  tool_use_id?: unknown;
-  content?: unknown;
-}
-
 interface Stream {
   id: string | null;
   model: string | null;
   usage: Record<string, unknown> | null;
   blocks: Map<number, Block>;
   stop: string | null;
-  error: string | null;
+  error: BodyRead['error'];
+  passedOver: Map<string, number>;
+  isRead: boolean;
   hasEnd: boolean;
   isWhole: boolean;
 }
 
 function whyUnfinished({ status, broken }: Came, { hasEnd, isWhole, stop, error }: Stream, answer: string): string | null {
-  if (status !== null && status !== HTTP_OK) return `the provider answered with HTTP ${status}${error === null ? '' : `, ${error}`}`;
-  if (error !== null) return `the provider ended the turn with ${error}`;
+  const said = error === null ? null : `${error.type}: ${error.message}`;
+  if (status !== null && status !== HTTP_OK) return `the provider answered with HTTP ${status}${said === null ? '' : `, ${said}`}`;
+  if (said !== null) return `the provider ended the turn with ${said}`;
   if (!hasEnd || !isWhole) return broken === null ? 'the answer stopped before the turn ended' : `the call broke off: ${broken}`;
   if (stop !== FINISHED) return `the turn was not finished: ${stop}`;
   return answer.trim() === '' ? 'the turn has no text' : null;
 }
 
 function readStream(body: string): Stream {
-  const stream: Stream = { id: null, model: null, usage: null, blocks: new Map(), stop: null, error: null, hasEnd: false, isWhole: true };
+  const none = { id: null, model: null, usage: null, stop: null, error: null };
+  const stream: Stream = { ...none, blocks: new Map(), passedOver: new Map(), isRead: false, hasEnd: false, isWhole: true };
   let started = {};
-  for (const { data } of partsOf(body)) {
+  for (const data of eventsIn(body)) {
     const event = readEvent(data);
-    if (event === undefined) continue;
-    if (event === null) {
-      stream.isWhole = false;
-    } else if (event.type === 'message_start') {
+    if (event === null || event === undefined) {
+      const type = plainType(typeOf(data));
+      stream.passedOver.set(type, (stream.passedOver.get(type) ?? 0) + 1);
+      stream.isWhole &&= event === undefined;
+      continue;
+    }
+    stream.isRead = true;
+    if (event.type === 'message_start') {
       ({ id: stream.id, model: stream.model, usage: started } = event.message);
     } else if (event.type === 'content_block_start') {
       stream.blocks.set(event.index, { ...event.content_block, text: pieceOf(event.content_block) });
@@ -126,7 +161,7 @@ function readStream(body: string): Stream {
     } else if (event.type === 'message_stop') {
       stream.hasEnd = true;
     } else {
-      stream.error = said(event.error);
+      stream.error = event.error;
     }
   }
   return stream;
@@ -134,40 +169,29 @@ function readStream(body: string): Stream {
 
 const pieceOf = ({ text, partial_json: json, thinking }: z.infer<typeof pieceForm>): string => text ?? json ?? thinking ?? '';
 
-/** A part of a body: an event of a stream, the line ends between two events, or a body that is no stream. */
-export interface Part {
-  /** The value that it gives, null where it gives none, and undefined where that cannot be read. */
-  data: unknown;
-  /** The part written out again from what was read of it, or null where not all of it was read. */
-  written: string | null;
-}
+const plainType = (type: unknown): string => (typeof type === 'string' && PLAIN_TYPE.test(type) ? type : ANOTHER_TYPE);
 
-/** Reads a body in its parts. One that is JSON as a whole is one part. */
-export function partsOf(body: string): Part[] {
+const typeOf = (data: unknown): unknown => ((data ?? {}) as { type?: unknown }).type;
+
+const isNestedWithin = (levels: number, value: unknown): boolean =>
+  typeof value !== 'object' || value === null || (levels > 0 && Object.values(value).every((each) => isNestedWithin(levels - 1, each)));
+
+/** The data of each event of a body, undefined for one whose data is no JSON. A body that is JSON as a whole is one event. */
+function eventsIn(body: string): unknown[] {
   const text = body.replace(BYTE_ORDER_MARK, '');
-  const data = jsonOf(text);
-  return data === undefined ? text.split(EVENT_END).map(partOf) : [{ data, written: JSON.stringify(data) }];
+  const whole = jsonOf(text);
+  return whole === undefined ? text.split(EVENT_END).flatMap(dataOf) : [whole];
 }
 
-function partOf(came: string): Part {
-  const lines = came.split(LINE_END).filter((line) => line !== '');
-  const given = lines.filter((line) => line.startsWith(DATA)).map((line) => line.slice(DATA.length));
-  if (given.length === 0) return { data: null, written: lines.length === 0 ? came : null };
-  const data = jsonOf(given.join('\n'));
-  const isRead = data !== undefined && lines.every((line) => line.startsWith(DATA) || line.startsWith(NAME));
-  return { data, written: isRead ? eventText(data) : null };
-}
-
-/** An event as a stream has it, with the type in its data as its name. */
-function eventText(data: unknown): string {
-  const { type } = (data ?? {}) as { type?: unknown };
-  return `${typeof type === 'string' ? `${NAME} ${type}\n` : ''}${DATA} ${JSON.stringify(data)}`;
+/** The data of a part of a stream, in a list. A part with no line of data is no event, and its list is empty. */
+function dataOf(part: string): unknown[] {
+  const lines = part.split(LINE_END).filter((line) => line.startsWith(DATA));
+  return lines.length === 0 ? [] : [jsonOf(lines.map((line) => line.slice(DATA.length)).join('\n'))];
 }
 
 /** An event as it is read here, null for one that is cut off or has another form, and undefined for one that is passed over. */
 function readEvent(data: unknown): StreamEvent | null | undefined {
-  const { type } = (data ?? {}) as { type?: unknown };
-  return data === undefined || READ_TYPES.has(type) ? (eventForm.safeParse(data).data ?? null) : undefined;
+  return data === undefined || READ_TYPES.has(typeOf(data)) ? (eventForm.safeParse(data).data ?? null) : undefined;
 }
 
 /** A text read as JSON, or undefined when it is none. */
@@ -178,5 +202,3 @@ function jsonOf(text: string): unknown {
     return undefined;
   }
 }
-
-const said = ({ type, message }: { type: string; message: string }): string => `${type}: ${message}`;
