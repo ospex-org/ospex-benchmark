@@ -48,7 +48,8 @@ holds an answer to those. With a schema the provider gives no citations.
   and may have been paid for.
   A key of the program that an answer says back is struck out where it is written plainly. A text that holds one under
   JSON escapes, up to eight layers of them, or that has more layers than that, is kept as `[REDACTED]` and nothing else.
-  A key in another coding, or split over two fields, is not found;
+  This holds for every value that is written, a number included. A key in another coding, or split over two fields, is
+  not found;
 - `answers/`: for each market of an answer with no fault, the kept answer that [`picks`](PICKS.md) places, with the
   pick's other fields and the name and SHA-256 of its record;
 - `trials/`: the same for a draft and for `--trial`, each ask with files of its own. `picks` never reads it.

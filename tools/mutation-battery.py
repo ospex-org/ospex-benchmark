@@ -1635,8 +1635,8 @@ MUTANTS = [
      '{ out: console.log, err: console.error, clock: Date.now,',
      ['src/ask.test.ts']),
     ('M272-a-key-that-an-answer-says-back-is-kept', 'src/askKeep.ts',
-     "(typeof value === 'string' ? redactSecretsInJson(value) : value)",
-     'value',
+     "if (typeof value === 'string') return redactSecretsInJson(value);",
+     "if (typeof value === 'string') return value;",
      ['src/askKeep.test.ts']),
     ('M273-a-fault-is-cut-before-a-key-is-struck-out', 'src/console.ts',
      "redactSecretsInJson(text).replace(/[^\\x20-\\x7e]+/g, ' ').slice(0, PLAIN_LINE_LENGTH);",
@@ -1721,6 +1721,10 @@ MUTANTS = [
     ('M293-the-form-has-a-limit-that-is-refused', 'src/modelAnswer.ts',
      "'multipleOf', 'maxItems'] as const;",
      "'multipleOf'] as const;",
+     ['src/askKeep.test.ts']),
+    ('M294-a-key-that-is-written-as-a-number-is-kept', 'src/askKeep.ts',
+     'return redactSecretsInJson(spelling) === spelling ? value : REDACTED;',
+     'return value;',
      ['src/askKeep.test.ts']),
 ]
 

@@ -437,6 +437,62 @@ for (const [name, bodyOf] of Object.entries(SPELLED_AND_REFUSED)) {
     }));
 }
 
+/** A made-up key of digits alone, and for each field of a pick that takes a number the numbers that hold it, alone or inside a longer one. */
+const DIGITS = '12345678';
+const NUMBERS_WITH_IT: Record<string, number[]> = {
+  valuation: [12345678],
+  trend: [12345678],
+  consensus: [12345678],
+  news: [12345678],
+  softness: [12345678],
+  close: [12345678, -12345678, 9123456780.5],
+  wins: [0.12345678, 0.9123456781],
+  beatsClose: [0.12345678, 0.9123456781],
+};
+const RATINGS = ['valuation', 'trend', 'consensus', 'news', 'softness'];
+
+test("never a provider's key written to a file: one of digits alone that an answer says back as a number, in each field that takes one", () =>
+  Bench.use(async (bench) => {
+    bench.environment = { BENCHMARK_WRITER: DIGITS };
+    assert.deepEqual(Object.keys(NUMBERS_WITH_IT), Object.entries(SPREAD_PICK).flatMap(([field, value]) => (typeof value === 'number' ? [field] : [])));
+    for (const [field, numbers] of Object.entries(NUMBERS_WITH_IT)) {
+      for (const number of numbers) {
+        const answer = structuredClone(PISTONS_ANSWER);
+        Object.assign(answer.picks.spread, { [field]: number });
+        const body = JSON.stringify(answer);
+        assert.ok(body.includes(DIGITS));
+        const { code, files, said, came } = await leftBy(bench, body);
+        const passes = !RATINGS.includes(field);
+        assert.deepEqual([code, files.length, came], [passes ? 0 : 1, passes ? 3 : 1, body.replace(DIGITS, STRUCK_OUT)], `${field}: ${number}`);
+        assert.ok(!said.includes(DIGITS), `${field}: ${number}`);
+        if (passes) {
+          const { record, ...kept } = readJson(join(bench.home, 'answers', `${SEARCH}.769.spread.json`)) as { record: { file: string; sha256: string } };
+          assert.deepEqual(kept, { version: 'kept-answer-v1', entrant: SEARCH, game: PISTONS, market: 'spread', lineTicks: -20, block: BLOCK, ...answer.picks.spread, [field]: STRUCK_OUT });
+          assert.equal(record.sha256, sha256Of(join(bench.home, 'answers', record.file)));
+        }
+        fs.rmSync(join(bench.home, 'answers'), { recursive: true });
+      }
+    }
+  }));
+
+test('the control: with a key of digits alone set, the numbers of an answer that does not say it are kept as numbers, and each file has the bytes that it has without one', () =>
+  Bench.use(async (bench) => {
+    const textsWith = async (environment: Record<string, string>): Promise<string[]> => {
+      bench.environment = environment;
+      assert.equal((await askAnswered(bench, PISTONS, PISTONS_ANSWER)).code, 0);
+      const texts = filesUnder(bench).map((file) => readFileSync(join(bench.home, file), 'utf8'));
+      fs.rmSync(join(bench.home, 'answers'), { recursive: true });
+      return texts;
+    };
+    const texts = await textsWith({ BENCHMARK_WRITER: DIGITS });
+    assert.deepEqual(texts, await textsWith({}));
+    const [spread, , record = ''] = texts;
+    const { side, ...said } = SPREAD_PICK;
+    const name = { file: `records/${SEARCH}.769.${STAMP}.json`, sha256: createHash('sha256').update(record).digest('hex') };
+    const kept = { version: 'kept-answer-v1', entrant: SEARCH, game: PISTONS, market: 'spread', side, lineTicks: -20, block: BLOCK, ...said, record: name };
+    assert.equal(spread, `${JSON.stringify(kept, null, 2)}\n`);
+  }));
+
 test('an answer with eight layers of escapes and no key is kept as it came, and one with nine as struck out', () =>
   Bench.use(async (bench) => {
     bench.environment = KEYS;
