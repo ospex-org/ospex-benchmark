@@ -2,11 +2,24 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runAsk, type AskWorld } from '../askMain.js';
+import { PROVIDER_KEY_VARS } from '../config.js';
 import { MODELS } from '../modelEntrants.js';
 import { CAPTURED_AT_MS, type Bench } from './picksBench.js';
 
 export const SEARCH = 'claude-opus-5-6-search';
 export const PLAIN = 'claude-opus-5-6-plain';
+
+const KEY_MARK = 'a-made-up-key';
+
+/** A made-up value for each variable that holds a provider's key. */
+export const KEYS = Object.fromEntries(PROVIDER_KEY_VARS.map((name) => [name, `${KEY_MARK}-${name}`]));
+
+/** A text that says each of those values, and the same text when each is struck out. */
+export const EVERY_KEY = Object.values(KEYS).join(' ');
+export const EACH_STRUCK_OUT = PROVIDER_KEY_VARS.map(() => '[REDACTED]').join(' ');
+
+/** What a text that holds a part of one of those values matches. */
+export const PART_OF_A_KEY = new RegExp([KEY_MARK, ...PROVIDER_KEY_VARS].join('|'));
 
 /** The folder of the prompts of this repo. */
 export const PROMPTS = fileURLToPath(new URL('../../prompts/', import.meta.url));

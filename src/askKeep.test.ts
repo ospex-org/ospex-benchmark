@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { ModelRequest } from './ask.js';
 import type { AskWorld } from './askMain.js';
-import { ask, PLAIN, PROMPTS, scored, SEARCH, type AskEnd } from './testFixtures/askBench.js';
+import { ask, EACH_STRUCK_OUT, EVERY_KEY, KEYS, PART_OF_A_KEY, PLAIN, PROMPTS, scored, SEARCH, type AskEnd } from './testFixtures/askBench.js';
 import { pathsUsed } from './testFixtures/pathsUsed.js';
 import { Bench, CAPTURED_AT_MS } from './testFixtures/picksBench.js';
 
@@ -355,6 +355,20 @@ test('never a file written over: a kept answer that came while the model was ask
     assert.deepEqual([end.code, end.err], [1, ['The spread got a kept answer from another ask, which stays.']]);
     assert.equal(readFileSync(spread, 'utf8'), 'from another ask');
     assert.deepEqual(filesUnder(bench), [`answers/${SEARCH}.769.spread.json`, `answers/${SEARCH}.769.total.json`, `answers/records/${SEARCH}.769.${STAMP}.json`]);
+  }));
+
+test("never a provider's key sent or written to a file: with each one set no request holds a part of one, and an answer that says them back is kept with each struck out", () =>
+  Bench.use(async (bench) => {
+    bench.environment = KEYS;
+    const answer = structuredClone(PISTONS_ANSWER);
+    answer.picks.spread.reasons = EVERY_KEY;
+    const { send, requests } = answering(JSON.stringify(answer));
+    for (const extra of [[], ['--trial']]) assert.equal((await ask(bench, argvOf(PISTONS, SEARCH, ...extra), { ...scored(bench), send })).code, 0);
+    const texts = filesUnder(bench).map((file) => readFileSync(join(bench.home, file), 'utf8'));
+    assert.deepEqual([requests.length, texts.length], [2, 6]);
+    assert.doesNotMatch([JSON.stringify(requests), ...texts].join('\n'), PART_OF_A_KEY);
+    const { reasons, record } = readJson(join(bench.home, 'answers', `${SEARCH}.769.spread.json`)) as { reasons: string; record: { file: string; sha256: string } };
+    assert.deepEqual([reasons, sha256Of(join(bench.home, 'answers', record.file))], [EACH_STRUCK_OUT, record.sha256]);
   }));
 
 test('a folder that cannot be made ends the ask with an error, and nothing is kept', { timeout: 20_000 }, () =>

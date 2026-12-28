@@ -1633,6 +1633,10 @@ MUTANTS = [
      'out: printLine, err: printError,',
      'out: console.log, err: console.error,',
      ['src/ask.test.ts']),
+    ('M272-a-key-that-an-answer-says-back-is-kept', 'src/askKeep.ts',
+     'redactSecrets(`${JSON.stringify(value, null, INDENT)}\\n`)',
+     '`${JSON.stringify(value, null, INDENT)}\\n`',
+     ['src/askKeep.test.ts']),
 ]
 
 

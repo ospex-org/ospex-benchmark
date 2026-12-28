@@ -9,7 +9,7 @@ import { PROVIDER_KEY_VARS } from './config.js';
 import { MODELS } from './modelEntrants.js';
 import { readPrompt } from './promptFile.js';
 import type { BoardGame } from './publicBoard.js';
-import { ask, PLAIN, PROMPTS, scored, SEARCH, type AskEnd } from './testFixtures/askBench.js';
+import { ask, EACH_STRUCK_OUT, EVERY_KEY, KEYS, PART_OF_A_KEY, PLAIN, PROMPTS, scored, SEARCH, type AskEnd } from './testFixtures/askBench.js';
 import { pathsUsed } from './testFixtures/pathsUsed.js';
 import { Bench, capturedBoard, changed, ended, gameOf, page, type League, type Listing } from './testFixtures/picksBench.js';
 import { namesIt, reachedFrom } from './testFixtures/sourceReader.js';
@@ -395,12 +395,6 @@ test('the command itself, with no setting but the board: it prints the prompt an
     assert.match(first ?? '', /^prompt plain-draft-1\.txt, version draft-1, SHA-256 [0-9a-f]{64}$/);
     assert.deepEqual(JSON.parse(rest.join('\n')), { ...PISTONS_INPUT, start: '2100-01-01T00:00:00Z' });
   }));
-
-const KEY_MARK = 'a-made-up-key';
-const KEYS = Object.fromEntries(PROVIDER_KEY_VARS.map((name) => [name, `${KEY_MARK}-${name}`]));
-const EVERY_KEY = Object.values(KEYS).join(' ');
-const EACH_STRUCK_OUT = PROVIDER_KEY_VARS.map(() => '[REDACTED]').join(' ');
-const PART_OF_A_KEY = new RegExp([KEY_MARK, ...PROVIDER_KEY_VARS].join('|'));
 
 const runOf = (bench: Bench, ...flags: string[]): ReturnType<typeof ended> =>
   ended(bench.askCommand(['--game', BLAZERS_AT_PISTONS, '--entrant', PLAIN, ...flags]));
