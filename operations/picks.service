@@ -1,0 +1,16 @@
+# One pass of the picks over every open game: docs/PICKS.md says what it does.
+#
+# The settings below are named and not given. Their values reach this unit from a private file, which the
+# install names in a drop-in beside the folder of the checkout (EnvironmentFile=, WorkingDirectory=). What
+# a shell exports does not reach a unit that starts at boot. OSPEX_API_URL is the one that may be missing.
+#
+# The interval of picks.timer is no deadline for a pass. To stop the picks, stop the timer and, if a pass
+# is running, this service too.
+
+[Unit]
+Description=One pass of the picks over every open game
+
+[Service]
+Type=oneshot
+PassEnvironment=OSPEX_AGENTS_HOME OSPEX_TAKE_MAIN OSPEX_API_URL POLYGON_RPC_URL OSPEX_COURIER_URL
+ExecStart=/usr/bin/env yarn -s picks --every-open-game
