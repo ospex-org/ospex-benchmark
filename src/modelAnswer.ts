@@ -1,4 +1,5 @@
 import { z } from 'zod/v4';
+import { redactSecretsInJson } from './config.js';
 import { SIDES_OF_MARKET } from './publicBoard.js';
 import type { MarketKey } from './types.js';
 
@@ -88,9 +89,9 @@ export function checkAnswer(body: string, league: string, markets: readonly Mark
   return read.success && faults.length === 0 ? { faults: [], picks: read.data.picks } : { faults, picks: null };
 }
 
-/** A fault as one line, whatever text of the answer it quotes. */
+/** A fault as one line, whatever text of the answer it quotes. A secret in it is struck out while it is whole. */
 const faultOf = (path: string, message: string): string =>
-  `${path === '' ? '' : `${path}: `}${message}`.replace(/[^\x20-\x7e]+/g, ' ').slice(0, FAULT_LENGTH);
+  redactSecretsInJson(`${path === '' ? '' : `${path}: `}${message}`).replace(/[^\x20-\x7e]+/g, ' ').slice(0, FAULT_LENGTH);
 
 const fieldsWritten = (json: string): number => [...json.matchAll(STRINGS)].filter(([, colon]) => colon !== undefined).length;
 

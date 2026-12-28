@@ -371,6 +371,66 @@ test("never a provider's key sent or written to a file: with each one set no req
     assert.deepEqual([reasons, sha256Of(join(bench.home, 'answers', record.file))], [EACH_STRUCK_OUT, record.sha256]);
   }));
 
+/** Each character of a text as a JSON escape. */
+const escaped = (text: string): string => [...text].map((letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
+const unescaped = (text: string): string => text.replace(/\\+u([0-9a-f]{4})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)));
+
+/** Ways in which an answer can write the keys, and whether the answer passes. */
+const WRITTEN: Record<string, { body: (good: string) => string; passes: boolean }> = {
+  'each letter as an escape': { body: (good) => good.replace(EVERY_KEY, escaped(EVERY_KEY)), passes: true },
+  'escapes with capitals': { body: (good) => good.replace(EVERY_KEY, escaped(EVERY_KEY).replace(/[a-f]/g, (digit) => digit.toUpperCase())), passes: true },
+  'one letter as an escape': { body: (good) => good.replaceAll('-made-', `-m${escaped('a')}de-`), passes: true },
+  'a JSON text in a text': { body: (good) => good.replace(EVERY_KEY, escaped(EVERY_KEY).replaceAll('\\', '\\\\')), passes: true },
+  'escapes, in an answer that is cut off': { body: (good) => good.replace(EVERY_KEY, escaped(EVERY_KEY)).slice(0, -1), passes: false },
+  'escapes, in the first of two sides': { body: (good) => good.replace('{"side":"away"', `{"side":"${escaped(EVERY_KEY)}","side":"away"`), passes: false },
+};
+for (const [name, { body, passes }] of Object.entries(WRITTEN)) {
+  test(`never a provider's key written to a file: an answer that says each back is kept with each struck out: ${name}`, () =>
+    Bench.use(async (bench) => {
+      bench.environment = KEYS;
+      const answer = structuredClone(PISTONS_ANSWER);
+      answer.picks.spread.reasons = EVERY_KEY;
+      const { code, err } = await ask(bench, argvOf(PISTONS), { ...scored(bench), send: answering(body(JSON.stringify(answer))).send });
+      const files = filesUnder(bench);
+      assert.deepEqual([code, files.length], passes ? [0, 3] : [1, 1]);
+      const texts = files.map((file) => readFileSync(join(bench.home, file), 'utf8'));
+      assert.doesNotMatch(unescaped([...texts, ...err].join('\n')), PART_OF_A_KEY);
+      const { answer: kept } = JSON.parse(texts.find((text) => text.includes('ask-record')) ?? '') as { answer: { came: string } };
+      assert.ok(unescaped(kept.came).includes(EACH_STRUCK_OUT));
+      if (passes) assert.equal(unescaped((JSON.parse(kept.came) as typeof PISTONS_ANSWER).picks.spread.reasons), EACH_STRUCK_OUT);
+    }));
+}
+
+test("never a provider's key printed or written to a file: a fault that says one back has it struck out before it is cut, wherever the cut falls", () =>
+  Bench.use(async (bench) => {
+    bench.environment = KEYS;
+    const [key = ''] = Object.values(KEYS);
+    const limit = 300;
+    const whole = (before: string, said: string): string => `picks.spread: Unrecognized key: "${before}${said}"`;
+    const least = limit - whole('', key).length;
+    for (let length = least - 1; length <= limit; length += 3) {
+      const before = 'k'.repeat(length);
+      const answer = structuredClone(PISTONS_ANSWER);
+      Object.assign(answer.picks.spread, { [`${before}${key}`]: 1 });
+      const fault = whole(before, '[REDACTED]').slice(0, limit);
+      const { err, out } = await askAnswered(bench, PISTONS, answer);
+      assert.deepEqual(err, [`The answer is not used: ${fault}.`]);
+      const text = readFileSync(join(bench.home, out[0] ?? ''), 'utf8');
+      assert.deepEqual((JSON.parse(text) as { check: { faults: string[] } }).check.faults, [fault]);
+      assert.doesNotMatch(text, PART_OF_A_KEY);
+    }
+  }));
+
+test('the control: with each key set, an answer with escapes and backslashes that says none back is kept as it came', () =>
+  Bench.use(async (bench) => {
+    bench.environment = KEYS;
+    const reasons = `caf\\u00e9 \\\\ \\" \\/ ${escaped('a-made-up')} \\\\u0061 a-made-up-ke`;
+    const body = JSON.stringify(PISTONS_ANSWER).replace('Made up for a test.', reasons);
+    assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), send: answering(body).send })).code, 0);
+    const record = readJson(join(bench.home, 'answers', 'records', `${SEARCH}.769.${STAMP}.json`)) as { answer: { came: string } };
+    assert.equal(record.answer.came, body);
+  }));
+
 test('a folder that cannot be made ends the ask with an error, and nothing is kept', { timeout: 20_000 }, () =>
   Bench.use(async (bench) => {
     mkdirSync(join(bench.home, 'answers'));

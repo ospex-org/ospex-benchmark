@@ -2,7 +2,7 @@ import { basename, dirname, join } from 'node:path';
 import { answersFolder, recordsFolder, trialsFolder } from './agentsHome.js';
 import type { Ask } from './ask.js';
 import { sha256Hex } from './canonical.js';
-import { redactSecrets } from './config.js';
+import { redactSecretsInJson } from './config.js';
 import { createFile } from './durableFile.js';
 import { GAME_INPUT_VERSION, NOT_GIVEN, type AskedMarket } from './gameInput.js';
 import { KEPT_ANSWER_VERSION, type KeptAnswer } from './keptAnswerForm.js';
@@ -80,7 +80,7 @@ function answerText({ entrant, game, block }: Ask, { market, line }: AskedMarket
 }
 
 /** The text of a file, with any secret of this process struck out. */
-const textOf = (value: object): string => redactSecrets(`${JSON.stringify(value, null, INDENT)}\n`);
+const textOf = (value: object): string => redactSecretsInJson(`${JSON.stringify(value, null, INDENT)}\n`);
 
 /** A time as a part of a file's name, in UTC to the millisecond. */
 const stampOf = (at: number): string => new Date(at).toISOString().replace(/[-:.]/g, '');

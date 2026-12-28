@@ -89,6 +89,8 @@ function presentSecretValues(): string[] {
   return values;
 }
 
+const REDACTED = '[REDACTED]';
+
 /**
  * Replace any occurrence of a configured credential value with [REDACTED].
  * Applied to raw provider responses, error messages, and stack traces before
@@ -97,9 +99,31 @@ function presentSecretValues(): string[] {
 export function redactSecrets(text: string): string {
   let result = text;
   for (const secret of presentSecretValues()) {
-    result = result.split(secret).join('[REDACTED]');
+    result = result.split(secret).join(REDACTED);
   }
   return result;
+}
+
+/**
+ * The same for a JSON text, and for a text that quotes one: a credential value is also replaced where its characters
+ * are written as JSON escapes, also when that text was itself put into a JSON string.
+ */
+export function redactSecretsInJson(text: string): string {
+  let result = text;
+  for (const secret of presentSecretValues()) {
+    result = result.replace(asJsonWrites(secret), REDACTED);
+  }
+  return result;
+}
+
+/** A value as a JSON text can write it. It begins where no backslash stands before, so a long run of them is read once. */
+function asJsonWrites(value: string): RegExp {
+  const letters = value.split('').map((letter) => {
+    const code = letter.charCodeAt(0).toString(16).padStart(4, '0');
+    const eitherCase = code.replace(/[a-f]/g, (digit) => `[${digit}${digit.toUpperCase()}]`);
+    return `\\\\*(?:${letter.replace(/[\\^$.*+?()[\]{}|/]/, '\\$&')}|(?<=\\\\)u${eitherCase})`;
+  });
+  return new RegExp(`(?<!\\\\)${letters.join('')}`, 'g');
 }
 
 /**

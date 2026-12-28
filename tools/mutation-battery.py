@@ -1634,9 +1634,17 @@ MUTANTS = [
      'out: console.log, err: console.error,',
      ['src/ask.test.ts']),
     ('M272-a-key-that-an-answer-says-back-is-kept', 'src/askKeep.ts',
-     'redactSecrets(`${JSON.stringify(value, null, INDENT)}\\n`)',
+     'redactSecretsInJson(`${JSON.stringify(value, null, INDENT)}\\n`)',
      '`${JSON.stringify(value, null, INDENT)}\\n`',
      ['src/askKeep.test.ts']),
+    ('M273-a-fault-is-cut-before-a-key-is-struck-out', 'src/modelAnswer.ts',
+     ('  redactSecretsInJson(`${path', "`).replace(/[^\\x20-\\x7e]+/g, ' ').slice(0, FAULT_LENGTH);"),
+     ('  redactSecretsInJson((`${path', "`).replace(/[^\\x20-\\x7e]+/g, ' ').slice(0, FAULT_LENGTH));"),
+     ['src/askKeep.test.ts']),
+    ('M274-a-key-that-is-written-as-escapes-is-kept', 'src/config.ts',
+     '|(?<=\\\\\\\\)u${eitherCase})`',
+     ')`',
+     ['src/askKeep.test.ts', 'src/redaction.test.ts']),
 ]
 
 

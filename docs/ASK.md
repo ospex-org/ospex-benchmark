@@ -31,7 +31,7 @@ A game that has started is not asked. Whatever is left out is said with its reas
 **What is kept**, under `OSPEX_AGENTS_HOME`, where no file is ever written over:
 - `answers/records/`: one record for each ask, whatever was answered: the entrant's row, the prompt's name, version and
   SHA-256, the input as it was sent, the answer as it came, each fault that the check found, and the cost, not known yet.
-  A key of the program that an answer says back is struck out;
+  A key of the program that an answer says back is struck out, also where it is written as JSON escapes;
 - `answers/`: for each market of an answer with no fault, the kept answer that [`picks`](PICKS.md) places, with the
   pick's other fields and the name and SHA-256 of its record;
 - `trials/`: the same for a draft and for `--trial`, each ask with files of its own. `picks` never reads it.

@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { redactAndTruncate } from './config.js';
+import { redactAndTruncate, redactSecretsInJson } from './config.js';
 
 const SECRET = 'boundary-secret-abcdefgh12345678';
+const FIRST_PRINTABLE = 33;
+const PRINTABLE = 94;
+const LONG_RUN = 200_000;
+const LITTLE_TIME_MS = 2_000;
 
 function withSecretEnv(fn: () => void): void {
   const original = process.env['OPENAI_API_KEY'];
@@ -47,5 +51,35 @@ test('a credential fully inside the limit is replaced with the intact marker', (
 test('text without secrets is truncated verbatim', () => {
   withSecretEnv(() => {
     assert.equal(redactAndTruncate('plain body content', 5), 'plain');
+  });
+});
+
+test('in a JSON text a credential is replaced however JSON writes it, with any printable character in it, and the text stays JSON', () => {
+  const printable = String.fromCharCode(...Array.from({ length: PRINTABLE }, (_, index) => FIRST_PRINTABLE + index));
+  const letters = [...printable].map((letter) => letter.charCodeAt(0).toString(16).padStart(4, '0'));
+  const inEscapes = `"${letters.map((code) => `\\u${code}`).join('')}"`;
+  const plain = JSON.stringify(printable);
+  const original = process.env['OPENAI_API_KEY'];
+  process.env['OPENAI_API_KEY'] = printable;
+  try {
+    for (const text of [plain, plain.replace('/', '\\/'), inEscapes, inEscapes.replace(/[a-f]/g, (digit) => digit.toUpperCase())]) {
+      assert.equal(JSON.parse(text), printable);
+      assert.equal(redactSecretsInJson(text), '"[REDACTED]"');
+      const twice = redactSecretsInJson(JSON.stringify({ came: `{"a":${text}}` }));
+      assert.deepEqual(JSON.parse(twice), { came: '{"a":"[REDACTED]"}' });
+    }
+  } finally {
+    if (original === undefined) delete process.env['OPENAI_API_KEY'];
+    else process.env['OPENAI_API_KEY'] = original;
+  }
+});
+
+test('in a JSON text long runs of backslashes, alone and after the start of a credential, are read in little time and stay', () => {
+  withSecretEnv(() => {
+    const run = '\\'.repeat(LONG_RUN);
+    const text = `${run} b${run}bo${run}`;
+    const before = performance.now();
+    assert.equal(redactSecretsInJson(text), text);
+    assert.ok(performance.now() - before < LITTLE_TIME_MS);
   });
 });
