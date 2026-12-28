@@ -10,6 +10,7 @@ import {
   EVERY_KEY,
   filesUnder,
   KEYS,
+  LINE_ENDS,
   PISTONS,
   PISTONS_ANSWER,
   PLAIN,
@@ -42,11 +43,12 @@ const keptIn = (bench: Bench): string[] => filesUnder(bench).filter((path) => !p
 
 const errorEvent = 'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n';
 
+const LAST_EVENT = 'event: message_stop\ndata: {"type":"message_stop"}\n\n';
 const CUT_OFF = streamOf(GOOD).slice(0, -200);
 
 /**
  * What comes of a call that gives no finished answer. Where it can, the body holds a whole good answer. The record
- * keeps it as it came, or as `kept` says.
+ * has all of it, or what `kept` says.
  */
 const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unknown; kept?: string }> = {
   ...Object.fromEntries(
@@ -56,7 +58,7 @@ const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unkn
     ]),
   ),
   'the stream has no end': {
-    came: { body: streamOf(GOOD).replace('event: message_stop\ndata: {"type":"message_stop"}\n\n', '') },
+    came: { body: streamOf(GOOD).replace(LAST_EVENT, '') },
     why: 'the answer stopped before the turn ended',
     used: { service_tier: 'standard', ...USED },
   },
@@ -75,7 +77,7 @@ const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unkn
     came: { status: 429, body: '{"type":"error","error":{"type":"rate_limit_error","message":"Slow\\u001bdown"},"request_id":"req_made_up"}' },
     why: 'the provider answered with HTTP 429, rate_limit_error: Slow down',
   },
-  'a page in the place of an answer': { came: { status: 502, body: '<html></html>' }, why: 'the provider answered with HTTP 502' },
+  'a page in the place of an answer': { came: { status: 502, body: '<html></html>' }, why: 'the provider answered with HTTP 502', kept: '[REDACTED]' },
   'a good answer under a status that is not 200': {
     came: { status: 500, body: streamOf(GOOD) },
     why: 'the provider answered with HTTP 500',
@@ -87,7 +89,16 @@ const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unkn
     why: 'the answer stopped before the turn ended',
     used: { service_tier: 'standard', ...USED },
   },
-  'an event is null': { came: { body: `data: null\n\n${streamOf(GOOD).slice(0, -30)}` }, why: 'the answer stopped before the turn ended', used: { service_tier: 'standard', ...USED } },
+  'an event is null, and the last one has no data': {
+    came: { body: `data: null\n\n${streamOf(GOOD).replace(LAST_EVENT, 'event: message_stop\n\n')}` },
+    why: 'the answer stopped before the turn ended',
+    used: { service_tier: 'standard', ...USED },
+    kept: `data: null\n\n${streamOf(GOOD).replace(LAST_EVENT, '[REDACTED]\n\n')}`,
+  },
+  'the provider says an error in JSON, with no stream': {
+    came: { body: '{"type":"error","error":{"type":"api_error","message":"Made up"}}' },
+    why: 'the provider ended the turn with api_error: Made up',
+  },
   'the body is empty': { came: { body: '' }, why: 'the answer stopped before the turn ended' },
 };
 
@@ -111,13 +122,15 @@ for (const [name, { came, why, used = 'not known', kept: body = came.body ?? '' 
     }));
 }
 
-test('a turn that the model finished is an answer though the connection broke after its end, and no second call is made', () =>
-  Bench.use(async (bench) => {
-    const { call, sent } = provider({ body: streamOf(GOOD).replaceAll('\n', '\r\n'), broken: 'aborted' });
-    const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call });
-    assert.deepEqual([end.code, end.err, sent.length, keptIn(bench).length], [0, [], 1, 2]);
-    assert.equal(recordOf(bench).tries[0]?.broken, 'aborted');
-  }));
+for (const [name, lineEnd] of Object.entries(LINE_ENDS)) {
+  test(`a turn that the model finished is an answer though the connection broke after its end, no second call is made, and each event is kept: lines that end in ${name}`, () =>
+    Bench.use(async (bench) => {
+      const { call, sent } = provider({ body: streamOf(GOOD).replaceAll('\n', lineEnd), broken: 'aborted' });
+      const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call });
+      assert.deepEqual([end.code, end.err, sent.length, keptIn(bench).length], [0, [], 1, 2]);
+      assert.deepEqual(recordOf(bench).tries.map(({ came, broken }) => [came.replaceAll(lineEnd, '\n'), broken]), [[streamOf(GOOD), 'aborted']]);
+    }));
+}
 
 const FAULT_LINES = [/^picks\.spread\.side: /, /^picks\.spread\.news: /];
 
