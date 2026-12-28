@@ -8,9 +8,11 @@ export const ANSWER_VERSION = 'answer-v1';
 
 /** The league whose games have a goalie to name. */
 const HOCKEY = 'nhl';
-const MOST_OUT = 8;
+const MOST_PLAYERS = 6;
+const NOTE_WORDS = 15;
 const EXPECTS_WORDS = 40;
 const REASONS_WORDS = 80;
+const LOWEST_RATING = 1;
 const HIGHEST_RATING = 5;
 const HALF_POINT = 0.5;
 const EVEN_MONEY = 100;
@@ -20,10 +22,13 @@ const FAULT_LENGTH = 300;
 const STRINGS = /"[^"\\]*(?:\\.[^"\\]*)*"(\s*:)?/g;
 
 const RATINGS = ['valuation', 'trend', 'consensus', 'news', 'softness'] as const;
+/** The driver of a pick whose number has nothing that moves it. */
+const NO_DRIVER = 'none';
+const TEAMS = SIDES_OF_MARKET.spread;
 
 const nameForm = z.string().refine((name) => name.trim() !== '', 'a name is not empty');
 const chanceForm = z.number().min(0).max(1);
-const ratingForm = z.int().min(1).max(HIGHEST_RATING);
+const ratingForm = z.int().min(LOWEST_RATING).max(HIGHEST_RATING);
 const wordsForm = (most: number) => z.string().refine((text) => isWithin(wordsOf(text), most), `1 to ${most} words`);
 
 /** What a market's outside number can be: a line in half points, or an American price. */
@@ -33,14 +38,24 @@ const CLOSE_FORMS = {
   total: z.number().positive().multipleOf(HALF_POINT),
 };
 
+const playerForm = z.strictObject({ team: z.enum(TEAMS), name: nameForm, plays: z.boolean(), note: wordsForm(NOTE_WORDS) });
+
 function factsForm(league: string) {
-  const out = z.array(nameForm).max(MOST_OUT);
   const goalie = nameForm.nullable();
   return z.strictObject({
-    out: z.strictObject({ home: out, away: out }),
+    players: z.array(playerForm).max(MOST_PLAYERS),
     ...(league === HOCKEY ? { goalies: z.strictObject({ home: goalie, away: goalie }) } : {}),
   });
 }
+
+/** A pick has no driver exactly when each of its ratings is the lowest. This is read of a pick with other faults too. */
+const DRIVER_RULE = {
+  path: ['driver'],
+  message: `it is "${NO_DRIVER}" exactly when every rating is ${LOWEST_RATING}`,
+  when: ({ value }: { value: unknown }) => isObject(value),
+};
+const driverFits = (pick: Record<(typeof RATINGS)[number] | 'driver', unknown>): boolean =>
+  (pick.driver === NO_DRIVER) === RATINGS.every((name) => pick[name] === LOWEST_RATING);
 
 const pickForm = (market: MarketKey) =>
   z.strictObject({
@@ -50,14 +65,14 @@ const pickForm = (market: MarketKey) =>
     consensus: ratingForm,
     news: ratingForm,
     softness: ratingForm,
-    driver: z.enum(RATINGS),
+    driver: z.enum([...RATINGS, NO_DRIVER]),
     expects: wordsForm(EXPECTS_WORDS),
     close: CLOSE_FORMS[market],
     wins: chanceForm,
     beatsClose: chanceForm,
     wouldPass: z.boolean(),
     reasons: wordsForm(REASONS_WORDS),
-  });
+  }).refine(driverFits, DRIVER_RULE);
 
 /** The form of an answer for a game of a league: its facts, and one pick for each market that is asked. */
 const answerForm = (league: string, markets: readonly MarketKey[]) =>
@@ -72,7 +87,10 @@ export type ModelPick = z.infer<ReturnType<typeof pickForm>>;
 /** An answer's picks by their markets, when it has no fault; or every fault that it has. */
 export type Checked = { faults: []; picks: Record<string, ModelPick> } | { faults: string[]; picks: null };
 
-/** The same form as a JSON schema. It cannot say how many words a text may have, nor what an American price is. */
+/**
+ * The same form as a JSON schema. It cannot say how many words a text may have, what an American price is, nor when a
+ * pick has no driver.
+ */
 export const answerSchema = (league: string, markets: readonly MarketKey[]) => z.toJSONSchema(answerForm(league, markets));
 
 /** Checks an answer as it came against the form. */
@@ -100,7 +118,7 @@ function fieldsIn(json: unknown): number {
   const left = [json];
   while (left.length > 0) {
     const value = left.pop();
-    if (value === null || typeof value !== 'object') continue;
+    if (!isObject(value)) continue;
     const children: unknown[] = Object.values(value);
     if (!Array.isArray(value)) count += children.length;
     for (const child of children) left.push(child);
@@ -108,5 +126,6 @@ function fieldsIn(json: unknown): number {
   return count;
 }
 
+const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null;
 const wordsOf = (text: string): number => text.split(/\s+/).filter((word) => word !== '').length;
 const isWithin = (count: number, most: number): boolean => count >= 1 && count <= most;
