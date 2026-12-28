@@ -72,7 +72,7 @@ export const boardLineSchema = z.object({
 });
 
 export type BoardBlock = z.infer<typeof blockSchema>;
-/** A game's entry. Its start, teams and outside numbers are as the board gave them, and nothing here reads them. */
+/** A game's entry. Its start, teams and outside numbers are as the board gave them, and their form is not checked. */
 export type BoardGame = z.infer<typeof gameSchema>;
 export type BoardLine = z.infer<typeof boardLineSchema>;
 type Listing = Extract<z.infer<typeof answerSchema>, { shown: true }>['value'];
