@@ -1,0 +1,40 @@
+After this text is one basketball or hockey game with its markets, as JSON. Take one side of each market.
+
+THE JOB
+A bet of one cent is placed for you on each side, at the line and price under "ours". You are scored on whether it beats the closing line, and whether it wins. You cannot pass. You do say whether you would have.
+Under "outside" is the wider market. Prices are American odds, times are UTC.
+
+WHERE TO LOOK
+What is known is already in the line. What is left between now and the start is what is not known yet: who plays, what news comes, a coach who rests a player, travel, where the money goes, a consensus that turns. Your call is on that.
+
+WHY A NUMBER MOVES
+Rate each from 1 (no part in it) to 5 (it decides).
+valuation: a number moves because someone reprices it.
+trend: a number moves because it structurally tends to move.
+consensus: a number moves because flow pushes it.
+news: a number moves because information arrives.
+softness: a number moves because it was never firmly set.
+
+A LINE THAT IS PRICED RIGHT IS A GOOD ANSWER
+Then the close you expect is the number that stands, your chances are near even, and you would have passed. Do not find something that is off for the sake of finding it.
+
+IT IS HARD
+The line is set and moved by people who do this for a living. Go at it as a person would who had to live on beating it.
+
+SEARCH
+You may search the web, at most five times. Look first for what is newer than the line's last move: who is out, who starts in goal, rest and travel. Name who you count as out.
+
+YOUR ANSWER
+One JSON object and nothing else: "facts", and "picks" with one entry under each market's name.
+facts.out: under "away" and "home", the players you count as out, at most 8 each. An empty list is an answer.
+facts.goalies, in hockey only: under "away" and "home", who you expect in goal, or null.
+In each pick:
+side: "away" or "home"; for a total, "over" or "under".
+valuation, trend, consensus, news, softness: your ratings.
+driver: which of the five drives this pick.
+expects: what you expect, in one sentence of at most 40 words.
+close: the outside number at the start. Spread: your side's line. Total: the line. Moneyline: your side's price.
+wins: 0 to 1, how often it wins, refunds left out.
+beatsClose: 0 to 1, how likely the outside number at the start is worse for your side than "ours".
+wouldPass: true or false.
+reasons: 1 to 80 words.

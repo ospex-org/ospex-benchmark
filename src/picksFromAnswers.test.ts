@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import fs, { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
-import { dirname, join, sep } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PROVIDER_KEY_VARS } from './config.js';
@@ -21,6 +20,7 @@ import {
   type PassEnd,
   type StandInAnswer,
 } from './testFixtures/picksBench.js';
+import { pathsUsed } from './testFixtures/pathsUsed.js';
 import { isFileModule, namesIt, reachedFrom } from './testFixtures/sourceReader.js';
 
 const SEARCH = 'claude-opus-5-6-search';
@@ -331,32 +331,9 @@ for (const [name, text] of Object.entries(NOT_USABLE_TEXTS)) {
     }));
 }
 
-/**
- * The paths under a bench's home folder, those of its picks aside, that this process hands to a synchronous call on
- * files while something runs.
- */
-async function pathsUsed(bench: Bench, run: () => Promise<unknown>): Promise<string[]> {
-  const used = new Set<string>();
-  const real = Object.entries(fs).flatMap(([name, value]): [string, Function][] =>
-    name.endsWith('Sync') && typeof value === 'function' ? [[name, value]] : [],
-  );
-  for (const [name, call] of real) {
-    Object.assign(fs, {
-      [name]: (...args: unknown[]): unknown => {
-        if (String(args[0]).startsWith(bench.home)) used.add(String(args[0]).slice(bench.home.length + 1).split(sep).join('/'));
-        return Reflect.apply(call, fs, args);
-      },
-    });
-  }
-  syncBuiltinESMExports();
-  try {
-    await run();
-  } finally {
-    Object.assign(fs, Object.fromEntries(real));
-    syncBuiltinESMExports();
-  }
-  return [...used].filter((path) => path !== '' && !path.startsWith('picks')).sort();
-}
+/** The paths under a bench's home folder, those of its picks aside, that a run opens. */
+const openedBy = async (bench: Bench, run: () => Promise<unknown>): Promise<string[]> =>
+  (await pathsUsed(bench.home, run)).filter((path) => !path.startsWith('picks'));
 
 const BASELINE_HOME_AWAY = answerOf('baseline-home', BLAZERS_AT_PISTONS, 'spread', 'away', PISTONS_SPREAD);
 
@@ -370,7 +347,7 @@ for (const named of [[], ['--entrant', 'baseline-home']]) {
       const files = readdirSync(bench.picks).sort();
       assert.equal(asked.length, named.length === 0 ? 6 : 1);
       keep(bench, ...pistonsAnswers(SEARCH), ...pistonsAnswers(PLAIN), BASELINE_HOME_AWAY);
-      const used = await pathsUsed(bench, () => bench.pass(argv));
+      const used = await openedBy(bench, () => bench.pass(argv));
       assert.deepEqual(bench.calls().slice(asked.length).map((call) => call.argv), asked);
       assert.deepEqual(readdirSync(bench.picks).sort(), files);
       assert.deepEqual(used, []);
@@ -391,7 +368,7 @@ test('never from trials: an answer there is not found, and of the answers a pass
     const [spread, total] = pistonsAnswers(SEARCH);
     for (const folder of ['trials', 'answers/trials']) keepText(bench, nameOf(spread), JSON.stringify(spread), folder);
     keep(bench, total);
-    const used = await pathsUsed(bench, () => passOf(bench, SEARCH, BLAZERS_AT_PISTONS));
+    const used = await openedBy(bench, () => passOf(bench, SEARCH, BLAZERS_AT_PISTONS));
     assert.deepEqual(namesAsked(bench), [nameOf(total)]);
     assert.deepEqual(used, [
       `answers/${nameOf(spread)}.json`,

@@ -1,5 +1,5 @@
-import { join } from 'node:path';
 import { z } from 'zod';
+import { answersFolder } from './agentsHome.js';
 import { sideMarketOf } from './baselineRules.js';
 import { readNamed, type Decision } from './pickFile.js';
 import { blockSchema, marketSchema, offerOf, sideSchema, SIDES_OF_MARKET, type BoardBlock, type BoardGame, type SideName } from './publicBoard.js';
@@ -30,9 +30,6 @@ const keptAnswerSchema = z
  * point and 0 for a moneyline, and `block` is the board's block that it was shown.
  */
 export type KeptAnswer = z.infer<typeof keptAnswerSchema>;
-
-/** The folder of the kept answers. The file of each is named as its pick's own file is. */
-export const answersFolder = (home: string): string => join(home, 'answers');
 
 /**
  * One decision for each of the game's two markets, by one entrant's kept answers alone. A bet takes the answer's

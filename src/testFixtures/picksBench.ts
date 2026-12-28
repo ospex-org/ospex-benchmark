@@ -242,24 +242,31 @@ export class Bench {
     return { ...NO_PROVIDER_KEY, ...own, ...this.environment };
   }
 
-  /** One pass in this process. */
-  async pass(argv: string[], over: { lock?: (path: string) => PassLock; runLimitMs?: number } = {}): Promise<PassEnd> {
-    const out: string[] = [];
-    const err: string[] = [];
+  /** Runs something in this process with this bench's environment, and puts the tests' own back after it. */
+  async within<T>(run: () => Promise<T>): Promise<T> {
     const settings = this.settings();
     const before = Object.keys(settings).map((name) => [name, process.env[name]] as const);
     setEnvironment(Object.entries(settings));
     try {
-      const code = await runPicks(argv, {
+      return await run();
+    } finally {
+      setEnvironment(before);
+    }
+  }
+
+  /** One pass in this process. */
+  async pass(argv: string[], over: { lock?: (path: string) => PassLock; runLimitMs?: number } = {}): Promise<PassEnd> {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await this.within(() =>
+      runPicks(argv, {
         out: (line) => out.push(line),
         err: (line) => err.push(line),
         lock: over.lock ?? fileLock,
         runLimitMs: over.runLimitMs ?? LONG_LIMIT_MS,
-      });
-      return { code, out: out.map((line) => JSON.parse(line) as Record<string, unknown>), err };
-    } finally {
-      setEnvironment(before);
-    }
+      }),
+    );
+    return { code, out: out.map((line) => JSON.parse(line) as Record<string, unknown>), err };
   }
 
   /** One pass in a process of its own, with the tests' lock. */
@@ -270,6 +277,11 @@ export class Bench {
   /** The command itself, in a process of its own, with the system's lock. */
   command(argv: string[]): ChildProcess {
     return this.start(join(REPO, 'src', 'picksMain.ts'), argv);
+  }
+
+  /** The command `ask`, in a process of its own. */
+  askCommand(argv: string[]): ChildProcess {
+    return this.start(join(REPO, 'src', 'askMain.ts'), argv);
   }
 
   /** The command itself, or on a system without its lock a pass in a process of its own. Both hand on the real limit. */
