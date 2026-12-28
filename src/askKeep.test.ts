@@ -1,0 +1,470 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs, { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import type { ModelRequest } from './ask.js';
+import type { AskWorld } from './askMain.js';
+import { ask, PLAIN, PROMPTS, scored, SEARCH, type AskEnd } from './testFixtures/askBench.js';
+import { pathsUsed } from './testFixtures/pathsUsed.js';
+import { Bench, CAPTURED_AT_MS } from './testFixtures/picksBench.js';
+
+const PISTONS = '769';
+const CANADIENS = '778';
+const STAMP = '20261227T183247000Z';
+const BLOCK = { number: '99793890', hash: '0x8683df3c2494251b5fb80adc5ef64e8f156a114e29f6cfb903355baf2772fc95', time: '1798396367' };
+
+const SPREAD_PICK = {
+  side: 'away',
+  valuation: 2,
+  trend: 1,
+  consensus: 3,
+  news: 5,
+  softness: 1,
+  driver: 'news',
+  expects: 'A made-up starter is ruled out and the number falls.',
+  close: 1.5,
+  wins: 0.52,
+  beatsClose: 0.61,
+  wouldPass: false,
+  reasons: 'Made up for a test.',
+};
+const TOTAL_PICK = { ...SPREAD_PICK, side: 'under', driver: 'trend', close: 218, wins: 0.5, beatsClose: 0.5, wouldPass: true };
+const FACTS = { out: { home: ['Made-up Player'], away: [] } };
+const PISTONS_ANSWER = { facts: FACTS, picks: { spread: SPREAD_PICK, total: TOTAL_PICK } };
+const CANADIENS_ANSWER = {
+  facts: { ...FACTS, goalies: { home: 'Made-up Goalie', away: null } },
+  picks: { moneyline: { ...SPREAD_PICK, side: 'home', close: 106 }, total: { ...TOTAL_PICK, close: 5.5 } },
+};
+
+/** A stand-in for the call to a model: it gives one body, and keeps the requests that it got. */
+function answering(body: string): { send: (request: ModelRequest) => Promise<string>; requests: ModelRequest[] } {
+  const requests: ModelRequest[] = [];
+  return {
+    requests,
+    send: async (request) => {
+      requests.push(request);
+      return body;
+    },
+  };
+}
+
+const argvOf = (game: string, entrant = SEARCH, ...extra: string[]): string[] => ['--game', game, '--entrant', entrant, ...extra];
+const askAnswered = (bench: Bench, game: string, answer: unknown, over: Partial<AskWorld> = {}): Promise<AskEnd> =>
+  ask(bench, argvOf(game), { ...scored(bench), send: answering(JSON.stringify(answer)).send, ...over });
+
+const sha256Of = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex');
+const readJson = (path: string): Record<string, unknown> => JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+
+/** Every file under a bench's home folder but the picks' own, by its path with plain slashes. */
+const filesUnder = (bench: Bench): string[] =>
+  readdirSync(bench.home, { recursive: true })
+    .map((path) => String(path).replaceAll('\\', '/'))
+    .filter((path) => !path.startsWith('picks') && statSync(join(bench.home, path)).isFile())
+    .sort();
+
+test('what is sent: the bytes of the prompt, the input that --show prints, the model and its search, for both ways of entering', () =>
+  Bench.use(async (bench) => {
+    const { models, prompts } = scored(bench);
+    for (const [entrant, search] of [[SEARCH, { on: true, most: 5 }], [PLAIN, { on: false, most: 0 }]] as const) {
+      const { send, requests } = answering('{}');
+      const shown = await ask(bench, argvOf(PISTONS, entrant, '--show'), { models, prompts });
+      await ask(bench, argvOf(PISTONS, entrant), { models, prompts, send });
+      await ask(bench, argvOf(PISTONS, entrant), { send });
+      const drafted = entrant === SEARCH ? 'full-draft-1.txt' : 'plain-draft-1.txt';
+      const files = [join(prompts, 'full-v1.txt'), join(PROMPTS, drafted)];
+      assert.deepEqual(
+        requests.map(({ schema: _, prompt, ...rest }) => [Buffer.from(prompt, 'utf8').toString('hex'), rest]),
+        files.map((file) => [readFileSync(file).toString('hex'), { model: 'claude-opus-5-6', search, input: shown.out[1] }]),
+      );
+    }
+  }));
+
+test('what is kept of an ask: its record, whole', () =>
+  Bench.use(async (bench) => {
+    const over = scored(bench);
+    const body = `  ${JSON.stringify(PISTONS_ANSWER)}\n`;
+    const shown = await ask(bench, argvOf(PISTONS, SEARCH, '--show'), over);
+    const end = await ask(bench, argvOf(PISTONS), { ...over, send: answering(body).send });
+    const files = [`answers/records/${SEARCH}.769.${STAMP}.json`, `answers/${SEARCH}.769.spread.json`, `answers/${SEARCH}.769.total.json`];
+    assert.deepEqual([end.code, end.err, end.out.map((path) => path.replaceAll('\\', '/'))], [0, [], files]);
+    assert.deepEqual(filesUnder(bench), [...files].sort());
+    assert.deepEqual(readJson(join(bench.home, files[0] ?? '')), {
+      version: 'ask-record-v1',
+      at: '2026-12-27T18:32:47.000Z',
+      entrant: { entrant: SEARCH, model: 'claude-opus-5-6', prompt: 'full-v1.txt', search: { on: true, most: 5 } },
+      game: PISTONS,
+      markets: ['spread', 'total'],
+      block: BLOCK,
+      prompt: { file: 'full-v1.txt', version: 'v1', sha256: sha256Of(join(over.prompts, 'full-v1.txt')) },
+      given: { search: { on: true, most: 5 }, sheet: 'none', notebook: 'none' },
+      input: { version: 'game-input-v1', sent: shown.out[1] },
+      answer: { version: 'answer-v1', came: body },
+      check: { passed: true, faults: [] },
+      cost: 'not known',
+    });
+  }));
+
+test('what is kept of an ask: for each market the answer that picks reads, what was said of it, and its record by name and SHA-256', () =>
+  Bench.use(async (bench) => {
+    for (const [game, answer, lines] of [
+      [PISTONS, PISTONS_ANSWER, { spread: -20, total: 2180 }],
+      [CANADIENS, CANADIENS_ANSWER, { moneyline: 0, total: 55 }],
+    ] as const) {
+      assert.equal((await askAnswered(bench, game, answer)).code, 0);
+      const file = `records/${SEARCH}.${game}.${STAMP}.json`;
+      const record = { file, sha256: sha256Of(join(bench.home, 'answers', file)) };
+      const { block } = readJson(join(bench.home, 'answers', file));
+      for (const [market, lineTicks] of Object.entries(lines)) {
+        const said = Object.entries(answer.picks).find(([name]) => name === market)?.[1];
+        assert.deepEqual(readJson(join(bench.home, 'answers', `${SEARCH}.${game}.${market}.json`)), {
+          version: 'kept-answer-v1', entrant: SEARCH, game, market, lineTicks, block, ...said, record,
+        });
+      }
+    }
+  }));
+
+test('what picks makes of it: both kept answers are placed, at the side that was answered and the line that was shown', () =>
+  Bench.use(async (bench) => {
+    await askAnswered(bench, PISTONS, PISTONS_ANSWER);
+    const { code } = await bench.pass(argvOf(PISTONS));
+    const asked = bench.calls().map(({ argv }) => ['--market', '--side', '--line-ticks'].map((flag) => argv[argv.indexOf(flag) + 1]));
+    assert.deepEqual([code, asked], [0, [['spread', 'away', '-20'], ['total', 'under', '2180']]]);
+    assert.deepEqual(bench.pick(`${SEARCH}.769.spread`).asked[0]?.board.block, BLOCK);
+  }));
+
+type Change = (answer: { facts: Record<string, unknown>; picks: Record<string, Record<string, unknown>> }) => void;
+const words = (count: number): string => Array.from({ length: count }, () => 'word').join(' ');
+const inSpread = (fields: Record<string, unknown>): Change => ({ picks }) => Object.assign(picks['spread'] ?? {}, fields);
+const names = (count: number): string[] => Array.from({ length: count }, (_, index) => `Made-up ${index}`);
+
+/** Changes to a good answer to an NBA game that leave it good, each at an edge of the form. */
+const STILL_GOOD: Record<string, Change> = {
+  'the lowest and the highest rating': inSpread({ valuation: 1, news: 5 }),
+  'a chance of 0 and of 1': inSpread({ wins: 0, beatsClose: 1 }),
+  '40 words in one and 80 in the other': inSpread({ expects: words(40), reasons: ` ${words(80)} \n` }),
+  'one word each': inSpread({ expects: 'Nothing.', reasons: 'None.' }),
+  'a close in half points, and one of 0': ({ picks }) => {
+    Object.assign(picks['spread'] ?? {}, { close: 0 });
+    Object.assign(picks['total'] ?? {}, { close: 0.5 });
+  },
+  'eight names out for each team': ({ facts }) => (facts['out'] = { home: names(8), away: names(8) }),
+};
+
+for (const [name, change] of Object.entries(STILL_GOOD)) {
+  test(`the check passes an answer at the edge of the form: ${name}`, () =>
+    Bench.use(async (bench) => {
+      const answer = structuredClone(PISTONS_ANSWER);
+      change(answer);
+      const end = await askAnswered(bench, PISTONS, answer);
+      assert.deepEqual([end.code, end.err], [0, []]);
+      assert.equal(filesUnder(bench).length, 3);
+    }));
+}
+
+/** Changes that break it, each with every fault that is then named. */
+const BROKEN: Record<string, { change: Change; faults: RegExp[] }> = {
+  "a total's side on a spread": { change: inSpread({ side: 'over' }), faults: [/^picks\.spread\.side: /] },
+  'a team for a side': { change: inSpread({ side: 'Detroit Pistons' }), faults: [/^picks\.spread\.side: /] },
+  'no side': { change: inSpread({ side: undefined }), faults: [/^picks\.spread\.side: /] },
+  'a side of null': { change: inSpread({ side: null }), faults: [/^picks\.spread\.side: /] },
+  'ratings of 0, 6, a half and a text': {
+    change: inSpread({ valuation: 0, trend: 6, consensus: 2.5, news: '3' }),
+    faults: [/^picks\.spread\.valuation: /, /^picks\.spread\.trend: /, /^picks\.spread\.consensus: /, /^picks\.spread\.news: /],
+  },
+  'a driver that is no rating': { change: inSpread({ driver: 'gut' }), faults: [/^picks\.spread\.driver: /] },
+  '41 words and 81 words': {
+    change: inSpread({ expects: words(41), reasons: words(81) }),
+    faults: [/^picks\.spread\.expects: 1 to 40 words$/, /^picks\.spread\.reasons: 1 to 80 words$/],
+  },
+  'no word at all': { change: inSpread({ expects: '', reasons: ' \n' }), faults: [/^picks\.spread\.expects: /, /^picks\.spread\.reasons: /] },
+  'chances below 0 and above 1': { change: inSpread({ wins: -0.01, beatsClose: 52 }), faults: [/^picks\.spread\.wins: /, /^picks\.spread\.beatsClose: /] },
+  'a close that no line shows': {
+    change: ({ picks }) => {
+      Object.assign(picks['spread'] ?? {}, { close: -2.25 });
+      Object.assign(picks['total'] ?? {}, { close: 0 });
+    },
+    faults: [/^picks\.spread\.close: /, /^picks\.total\.close: /],
+  },
+  'a passing that is no yes or no': { change: inSpread({ wouldPass: 'no' }), faults: [/^picks\.spread\.wouldPass: /] },
+  'a field more in a pick': { change: inSpread({ stake: 100 }), faults: [/^picks\.spread: .*stake/] },
+  'a market that was not asked': {
+    change: ({ picks }) => (picks['moneyline'] = { ...SPREAD_PICK }),
+    faults: [/^picks: .*moneyline/],
+  },
+  'a market that is not answered': { change: ({ picks }) => delete picks['total'], faults: [/^picks\.total: /] },
+  'nine names, and an empty one': {
+    change: ({ facts }) => (facts['out'] = { home: names(9), away: [' '] }),
+    faults: [/^facts\.out\.home: /, /^facts\.out\.away\.0: a name is not empty$/],
+  },
+  'one team with no list': { change: ({ facts }) => (facts['out'] = { home: [] }), faults: [/^facts\.out\.away: /] },
+  'a goalie in basketball': { change: ({ facts }) => (facts['goalies'] = { home: null, away: null }), faults: [/^facts: .*goalies/] },
+  'no facts': { change: (answer) => Object.assign(answer, { facts: undefined }), faults: [/^facts: /] },
+  'a field beside the two': { change: (answer) => Object.assign(answer, { note: 'x' }), faults: [/note/] },
+};
+
+/** Asks with an answer that must not pass: the record is there with each fault, and nothing else is. */
+async function refused(bench: Bench, game: string, body: string, faults: RegExp[]): Promise<void> {
+  const end = await ask(bench, argvOf(game), { ...scored(bench), send: answering(body).send });
+  const file = `answers/records/${SEARCH}.${game}.${STAMP}.json`;
+  assert.deepEqual([end.code, filesUnder(bench)], [1, [file]]);
+  const record = readJson(join(bench.home, file)) as { answer: { came: string }; check: { passed: boolean; faults: string[] } };
+  assert.deepEqual([record.answer.came, record.check.passed, record.check.faults.length], [body, false, faults.length], record.check.faults.join(' / '));
+  for (const [index, fault] of faults.entries()) assert.match(record.check.faults[index] ?? '', fault);
+  assert.deepEqual(end.err, record.check.faults.map((fault) => `The answer is not used: ${fault}.`));
+}
+
+for (const [name, { change, faults }] of Object.entries(BROKEN)) {
+  test(`never a kept answer from an answer that the check did not pass, and every fault is named: ${name}`, () =>
+    Bench.use(async (bench) => {
+      const answer = structuredClone(PISTONS_ANSWER);
+      change(answer);
+      await refused(bench, PISTONS, JSON.stringify(answer), faults);
+    }));
+}
+
+test('never a kept answer from an answer that the check did not pass: one with no JSON, or cut off', () =>
+  Bench.use(async (bench) => {
+    const good = JSON.stringify(PISTONS_ANSWER);
+    for (const [index, body] of ['', 'I would rather not.', good.slice(0, -1), `\`\`\`json\n${good}\n\`\`\``].entries()) {
+      const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), send: answering(body).send });
+      assert.deepEqual([end.code, end.err, filesUnder(bench).length], [1, ['The answer is not used: it is not JSON.'], index + 1]);
+    }
+    for (const body of ['null', '[]', '"x"']) assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), send: answering(body).send })).code, 1);
+    assert.deepEqual(filesUnder(bench).filter((path) => !path.startsWith('answers/records/')), []);
+  }));
+
+/** Answers whose text says a thing twice, where a reader would take the first or the last. */
+const TWICE: Record<string, [string, string]> = {
+  'a market': ['"picks":{', `"picks":{"spread":${JSON.stringify({ ...SPREAD_PICK, side: 'home' })},`],
+  'a side': ['{"side":"away"', '{"side":"home","side":"away"'],
+  'a side, once with an escape in its name': ['{"side":"away"', '{"s\\u0069de":"home","side":"away"'],
+  'the facts': ['{"facts":', `{"facts":${JSON.stringify(FACTS)},"facts":`],
+};
+for (const [name, [once, twice]] of Object.entries(TWICE)) {
+  test(`never a kept answer from an answer that says a thing twice: ${name}`, () =>
+    Bench.use((bench) => refused(bench, PISTONS, JSON.stringify(PISTONS_ANSWER).replace(once, twice), [/^a field is there twice$/])));
+}
+
+test('never a kept answer from an answer that says a thing twice: it is named beside the other faults', () =>
+  Bench.use((bench) => {
+    const body = JSON.stringify(PISTONS_ANSWER).replace('{"side":"away"', '{"side":"home","side":"over"');
+    return refused(bench, PISTONS, body, [/^picks\.spread\.side: /, /^a field is there twice$/]);
+  }));
+
+test('an answer that is nested very deep has its record as any other', () =>
+  Bench.use(async (bench) => {
+    const deep = 100_000;
+    await refused(bench, PISTONS, `${'{"a":'.repeat(deep)}1${'}'.repeat(deep)}`, [/^facts: /, /^picks: /, /"a"/]);
+  }));
+
+test('the control: the same names in a text of the answer, with quotes and a colon, are no field', () =>
+  Bench.use(async (bench) => {
+    const reasons = 'It said "side": "home", then \\"side\\": and {"spread": 1}.';
+    const answer = structuredClone(PISTONS_ANSWER);
+    answer.picks.spread.reasons = reasons;
+    assert.equal((await askAnswered(bench, PISTONS, answer)).code, 0);
+    assert.equal(readJson(join(bench.home, 'answers', `${SEARCH}.769.spread.json`))['reasons'], reasons);
+  }));
+
+test('a fault that quotes the answer is one plain line of a bounded length: no control character of it reaches a terminal', () =>
+  Bench.use(async (bench) => {
+    const answer = structuredClone(PISTONS_ANSWER);
+    Object.assign(answer.picks.spread, { ['\u001b[2J\u0007a\r\nThe answer is used.\u202e']: 1 });
+    Object.assign(answer.picks.total, { ['k'.repeat(5000)]: 1 });
+    const { code, err } = await askAnswered(bench, PISTONS, answer);
+    assert.deepEqual([code, err.length], [1, 2]);
+    for (const line of err) assert.match(line, /^[\x20-\x7e]{1,400}$/);
+  }));
+
+const GOALIES: { goalies: unknown; faults: RegExp[] }[] = [
+  { goalies: undefined, faults: [/^facts\.goalies: /] },
+  { goalies: { home: null }, faults: [/^facts\.goalies\.away: /] },
+];
+for (const { goalies, faults } of GOALIES) {
+  test(`in the NHL an answer names a goalie or null for each team: ${JSON.stringify(goalies)} is not one`, () =>
+    Bench.use((bench) => refused(bench, CANADIENS, JSON.stringify({ ...CANADIENS_ANSWER, facts: { ...FACTS, goalies } }), faults)));
+}
+
+test('the close of a moneyline is an American price: a whole number of 100 or more, or of -100 or less', () =>
+  Bench.use(async (bench) => {
+    const { moneyline, total } = CANADIENS_ANSWER.picks;
+    const over = { ...scored(bench) };
+    let at = CAPTURED_AT_MS;
+    for (const [close, code] of [[100, 0], [-100, 0], [99, 1], [-99, 1], [0, 1], [2.05, 1], [110.5, 1]] as const) {
+      at += 1000;
+      const body = JSON.stringify({ ...CANADIENS_ANSWER, picks: { moneyline: { ...moneyline, close }, total } });
+      const end = await ask(bench, argvOf(CANADIENS, SEARCH, '--trial'), { ...over, clock: () => at, send: answering(body).send });
+      assert.equal(end.code, code, String(close));
+    }
+  }));
+
+/** Every way in which an ask is a trial, with a prompt that is no draft and with one. */
+const TRIALS: { how: string; extra: string[]; isDraft: boolean }[] = [
+  { how: '--trial', extra: ['--trial'], isDraft: false },
+  { how: 'a draft', extra: [], isDraft: true },
+  { how: 'a draft and --trial', extra: ['--trial'], isDraft: true },
+];
+
+for (const { how, extra, isDraft } of TRIALS) {
+  test(`never a file under answers/ from ${how}: all of it is under trials/, each ask has files of its own, and picks finds none`, () =>
+    Bench.use(async (bench) => {
+      const over = { ...(isDraft ? {} : scored(bench)), send: answering(JSON.stringify(PISTONS_ANSWER)).send };
+      const filesOf = (stamp: string): string[] => [
+        `trials/${SEARCH}.769.spread.${stamp}.json`,
+        `trials/${SEARCH}.769.total.${stamp}.json`,
+        `trials/records/${SEARCH}.769.${stamp}.json`,
+      ];
+      assert.equal((await ask(bench, argvOf(PISTONS, SEARCH, ...extra), over)).code, 0);
+      const first = filesOf(STAMP);
+      assert.deepEqual(filesUnder(bench), first);
+      const before = first.map((file) => sha256Of(join(bench.home, file)));
+      assert.equal((await ask(bench, argvOf(PISTONS, SEARCH, ...extra), over)).code, 0);
+      assert.deepEqual(filesUnder(bench), [...first, ...filesOf(STAMP.replace('000Z', '001Z'))].sort());
+      assert.deepEqual(first.map((file) => sha256Of(join(bench.home, file))), before);
+      await bench.pass(argvOf(PISTONS));
+      assert.deepEqual(bench.calls(), []);
+    }));
+}
+
+test('never a second ask for a market that has a kept answer: the other one is asked alone, and with both no model is called', () =>
+  Bench.use(async (bench) => {
+    const over = scored(bench);
+    const spread = join(bench.home, 'answers', `${SEARCH}.769.spread.json`);
+    mkdirSync(dirname(spread));
+    writeFileSync(spread, 'kept before');
+    const { send, requests } = answering(JSON.stringify({ facts: FACTS, picks: { total: TOTAL_PICK } }));
+    assert.equal((await ask(bench, argvOf(PISTONS), { ...over, send })).code, 0);
+    assert.deepEqual(requests.map(({ input }) => Object.keys((JSON.parse(input) as { markets: object }).markets)), [['total']]);
+    const files = filesUnder(bench);
+    const end = await ask(bench, argvOf(PISTONS), { ...over, send });
+    assert.deepEqual([end.code, end.out, requests.length, filesUnder(bench)], [1, [], 1, files]);
+    assert.equal(readFileSync(spread, 'utf8'), 'kept before');
+  }));
+
+test('never a file written over: a kept answer that came while the model was asked stays, and this ask has its record', () =>
+  Bench.use(async (bench) => {
+    const spread = join(bench.home, 'answers', `${SEARCH}.769.spread.json`);
+    const send = async (): Promise<string> => {
+      mkdirSync(dirname(spread), { recursive: true });
+      writeFileSync(spread, 'from another ask');
+      return JSON.stringify(PISTONS_ANSWER);
+    };
+    const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), send });
+    assert.deepEqual([end.code, end.err], [1, ['The spread got a kept answer from another ask, which stays.']]);
+    assert.equal(readFileSync(spread, 'utf8'), 'from another ask');
+    assert.deepEqual(filesUnder(bench), [`answers/${SEARCH}.769.spread.json`, `answers/${SEARCH}.769.total.json`, `answers/records/${SEARCH}.769.${STAMP}.json`]);
+  }));
+
+test('a folder that cannot be made ends the ask with an error, and nothing is kept', { timeout: 20_000 }, () =>
+  Bench.use(async (bench) => {
+    mkdirSync(join(bench.home, 'answers'));
+    writeFileSync(join(bench.home, 'answers', 'records'), 'a file in the place of the folder');
+    await assert.rejects(askAnswered(bench, PISTONS, PISTONS_ANSWER), { code: 'EEXIST' });
+    assert.deepEqual(filesUnder(bench), ['answers/records']);
+  }));
+
+const WRITING = ['mkdirSync', 'openSync', 'writeFileSync', 'fsyncSync', 'closeSync', 'linkSync', 'renameSync', 'rmSync', 'unlinkSync'] as const;
+
+/** Runs something in which the file operation of a number, counted from 1, fails, and a write first writes half. */
+async function stoppedAt(number: number, run: () => Promise<unknown>): Promise<boolean> {
+  const real = Object.fromEntries(WRITING.map((name) => [name, fs[name]])) as Record<string, Function>;
+  let count = 0;
+  for (const [name, call] of Object.entries(real)) {
+    Object.assign(fs, {
+      [name]: (...args: unknown[]): unknown => {
+        count += 1;
+        if (count < number) return Reflect.apply(call, fs, args);
+        if (count === number && name === 'writeFileSync') Reflect.apply(call, fs, [args[0], String(args[1]).slice(0, 50)]);
+        throw new Error('stopped here');
+      },
+    });
+  }
+  syncBuiltinESMExports();
+  try {
+    await run().catch(() => undefined);
+  } finally {
+    Object.assign(fs, real);
+    syncBuiltinESMExports();
+  }
+  return count >= number;
+}
+
+test('a file is written whole or not at all: stopped at each step of its writing, an ask leaves whole files that the next one does not change, and no kept answer without its record', () =>
+  Bench.use(async (bench) => {
+    const { send } = answering(JSON.stringify(PISTONS_ANSWER));
+    const over = { ...scored(bench), send };
+    const next = { ...over, send: answering(JSON.stringify(PISTONS_ANSWER, null, 1)).send };
+    const textsOf = (files: string[]): string[] => files.map((file) => readFileSync(join(bench.home, file), 'utf8'));
+    let steps = 0;
+    let withRecordAlone = 0;
+    for (let number = 1; ; number += 1) {
+      fs.rmSync(join(bench.home, 'answers'), { recursive: true, force: true });
+      if (!(await stoppedAt(number, () => ask(bench, argvOf(PISTONS), over)))) break;
+      steps = number;
+      const files = filesUnder(bench).filter((path) => path.endsWith('.json'));
+      const kept = files.filter((path) => !path.includes('/records/'));
+      const records = files.filter((path) => path.includes('/records/'));
+      for (const file of files) assert.ok(readJson(join(bench.home, file))['version'], `${number}: ${file}`);
+      for (const file of kept) {
+        const { record } = readJson(join(bench.home, file)) as { record: { file: string; sha256: string } };
+        assert.equal(sha256Of(join(bench.home, 'answers', record.file)), record.sha256, `${number}: ${file}`);
+      }
+      if (records.length === 1 && kept.length < 2) withRecordAlone += 1;
+      const texts = textsOf(files);
+      assert.equal((await ask(bench, argvOf(PISTONS), next)).code, kept.length === 0 ? 0 : 1, String(number));
+      assert.deepEqual(textsOf(files), texts, String(number));
+    }
+    assert.ok(steps >= 18, String(steps));
+    assert.ok(withRecordAlone > 0);
+  }));
+
+test("under the agents' home an ask opens the folder that it keeps in and nothing else, and no other than its owner can read there", () =>
+  Bench.use(async (bench) => {
+    for (const extra of [[], ['--trial']]) {
+      const folder = extra.length === 0 ? 'answers' : 'trials';
+      const over = { ...scored(bench), send: answering(JSON.stringify(PISTONS_ANSWER)).send };
+      const used = await pathsUsed(bench.home, () => ask(bench, argvOf(PISTONS, SEARCH, ...extra), over));
+      assert.deepEqual(used.filter((path) => path !== folder && !path.startsWith(`${folder}/`)), []);
+      if (process.platform === 'win32') continue;
+      for (const path of [folder, `${folder}/records`]) assert.equal(statSync(join(bench.home, path)).mode & 0o777, 0o700, path);
+      for (const path of filesUnder(bench)) assert.equal(statSync(join(bench.home, path)).mode & 0o777, 0o600, path);
+    }
+    assert.deepEqual([bench.requests, bench.calls()], [['nba', 'nba'], []]);
+  }));
+
+test('an ask that is no show needs the home folder, a trial too: without one no model is called', () =>
+  Bench.use(async (bench) => {
+    const { send, requests } = answering('{}');
+    bench.environment = { OSPEX_AGENTS_HOME: undefined };
+    for (const extra of [[], ['--trial']]) {
+      const end = await ask(bench, argvOf(PISTONS, SEARCH, ...extra), { send });
+      assert.deepEqual(end, { code: 1, out: [], err: ['OSPEX_AGENTS_HOME must be the full path of a folder that is already there.'] });
+    }
+    assert.deepEqual([requests, bench.requests], [[], []]);
+  }));
+
+/** Every object of a JSON schema, by its path. */
+function objectsIn(schema: unknown, path = 'answer'): [string, Record<string, unknown>][] {
+  if (schema === null || typeof schema !== 'object') return [];
+  const { type, properties } = schema as { type?: unknown; properties?: Record<string, unknown> };
+  if (type !== 'object') return [];
+  return [[path, schema as Record<string, unknown>], ...Object.entries(properties ?? {}).flatMap(([key, child]) => objectsIn(child, `${path}.${key}`))];
+}
+
+test('the form goes out with the request as a JSON schema: the same fields, all of them required, and no other', () =>
+  Bench.use(async (bench) => {
+    const pick = Object.keys(SPREAD_PICK);
+    const teams = ['home', 'away'];
+    for (const [game, expected] of [
+      [PISTONS, { answer: ['facts', 'picks'], 'answer.facts': ['out'], 'answer.facts.out': teams, 'answer.picks': ['spread', 'total'], 'answer.picks.spread': pick, 'answer.picks.total': pick }],
+      [CANADIENS, { answer: ['facts', 'picks'], 'answer.facts': ['out', 'goalies'], 'answer.facts.out': teams, 'answer.facts.goalies': teams, 'answer.picks': ['moneyline', 'total'], 'answer.picks.moneyline': pick, 'answer.picks.total': pick }],
+    ] as const) {
+      const { send, requests } = answering('{}');
+      await ask(bench, argvOf(game), { send });
+      const objects = objectsIn(requests[0]?.schema);
+      assert.deepEqual(Object.fromEntries(objects.map(([path, { required }]) => [path, required])), expected);
+      for (const [path, { additionalProperties }] of objects) assert.equal(additionalProperties, false, path);
+    }
+  }));

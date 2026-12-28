@@ -1,23 +1,31 @@
 import { statSync } from 'node:fs';
+import { relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { agentsHome, answersFolder, HOME_NOT_THERE } from './agentsHome.js';
+import { requestOf, type Ask, type Send } from './ask.js';
+import { keepAsk } from './askKeep.js';
 import { BASELINE_RULES_LEAGUES } from './baselineRules.js';
 import { DEFAULT_OSPEX_API_URL, describeErrorWithStack, envValue } from './config.js';
 import { printError, printLine } from './console.js';
 import { gameInput, NotAsked, type AskedMarket } from './gameInput.js';
+import { checkAnswer } from './modelAnswer.js';
 import { MODELS, type ModelEntrant } from './modelEntrants.js';
 import { GAME_ID, marketsOf, pickPath } from './pickName.js';
-import { readPrompt, type PromptFile } from './promptFile.js';
+import { readPrompt } from './promptFile.js';
 import { offerOf, readGame, type BoardBlock, type BoardGame } from './publicBoard.js';
 
-/** What an ask gets from outside: its two outputs, the time now in milliseconds, the models' entrants and the folder of the prompts. */
+/**
+ * What an ask gets from outside: its two outputs, the time now in milliseconds, the models' entrants, the folder of
+ * the prompts, and the call to a model, or null where there is none.
+ */
 export interface AskWorld {
   out: (line: string) => void;
   err: (line: string) => void;
   clock: () => number;
   models: readonly ModelEntrant[];
   prompts: string;
+  send: Send | null;
 }
 
 const PROMPTS = fileURLToPath(new URL('../prompts/', import.meta.url));
@@ -33,26 +41,38 @@ interface Arguments {
   show: boolean;
 }
 
-/** All that is sent for one game to the model of one entrant, and what it was made from. */
-interface Ask {
-  prompt: PromptFile;
-  input: string;
-}
-
-/** One ask. With `--show` it prints what would be sent, and writes nothing. Its exit code is 0 when it did. */
+/**
+ * One ask. With `--show` it prints what would be sent, and writes nothing. Without it the model is asked, and what it
+ * answered is kept. Its exit code is 0 when that was shown, or when each market that was asked got its kept answer.
+ */
 export async function runAsk(argv: readonly string[], world: AskWorld): Promise<number> {
   try {
     const args = readArguments(argv, world.models);
-    if (!args.show) throw new NotAsked(CALLS_NOBODY);
-    const { prompt, input } = await makeAsk(args, world);
-    world.out(`prompt ${prompt.file}, version ${prompt.version}, SHA-256 ${prompt.sha256}`);
-    world.out(input);
-    return DONE;
+    if (args.show) return show(await makeAsk(args, world), world);
+    if (world.send === null) throw new NotAsked(CALLS_NOBODY);
+    const home = homeFolder();
+    return await sendAndKeep(home, await makeAsk(args, world), world.send, world);
   } catch (error) {
     if (!(error instanceof NotAsked)) throw error;
     world.err(error.message);
     return NOT_DONE;
   }
+}
+
+function show({ prompt, input }: Ask, world: AskWorld): number {
+  world.out(`prompt ${prompt.file}, version ${prompt.version}, SHA-256 ${prompt.sha256}`);
+  world.out(input);
+  return DONE;
+}
+
+async function sendAndKeep(home: string, ask: Ask, send: Send, world: AskWorld): Promise<number> {
+  const body = await send(requestOf(ask));
+  const checked = checkAnswer(body, ask.league, ask.asked.map(({ market }) => market));
+  const { record, answers, answeredBefore } = keepAsk(home, ask, body, checked);
+  for (const file of [record, ...answers]) world.out(relative(home, file));
+  for (const fault of checked.faults) world.err(`The answer is not used: ${fault}.`);
+  for (const market of answeredBefore) world.err(`The ${market} got a kept answer from another ask, which stays.`);
+  return answers.length === ask.asked.length ? DONE : NOT_DONE;
 }
 
 function readArguments(argv: readonly string[], models: readonly ModelEntrant[]): Arguments {
@@ -79,12 +99,15 @@ function readFlags(argv: readonly string[]): { game: string; entrant: string; tr
   throw new NotAsked(USAGE);
 }
 
-async function makeAsk({ game: id, entrant, trial }: Arguments, world: AskWorld): Promise<Ask> {
+async function makeAsk(args: Arguments, world: AskWorld): Promise<Ask> {
+  const { entrant } = args;
   const prompt = readPrompt(world.prompts, entrant.prompt);
-  const answers = trial || prompt.isDraft ? null : answersFolder(homeFolder());
-  const { game, block } = await readBoard(id);
+  const trial = args.trial || prompt.isDraft;
+  const answers = trial ? null : answersFolder(homeFolder());
+  const { game, block } = await readBoard(args.game);
   const asked = marketsToAsk(game, entrant.entrant, answers, world.err);
-  return { prompt, input: gameInput(game, block, asked, world.clock()) };
+  const at = world.clock();
+  return { entrant, game: game.gameId, league: game.league, block, asked, prompt, input: gameInput(game, block, asked, at), at, trial };
 }
 
 function homeFolder(): string {
@@ -117,7 +140,7 @@ const isThere = (path: string): boolean => statSync(path, { throwIfNoEntry: fals
 
 const entry = process.argv[1];
 if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
-  runAsk(process.argv.slice(2), { out: printLine, err: printError, clock: Date.now, models: MODELS, prompts: PROMPTS }).then(
+  runAsk(process.argv.slice(2), { out: printLine, err: printError, clock: Date.now, models: MODELS, prompts: PROMPTS, send: null }).then(
     (code) => {
       process.exitCode = code;
     },

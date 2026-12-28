@@ -4,19 +4,17 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { runAsk, type AskWorld } from './askMain.js';
+import type { AskWorld } from './askMain.js';
 import { PROVIDER_KEY_VARS } from './config.js';
-import { MODELS, type ModelEntrant } from './modelEntrants.js';
+import { MODELS } from './modelEntrants.js';
 import { readPrompt } from './promptFile.js';
 import type { BoardGame } from './publicBoard.js';
+import { ask, PLAIN, PROMPTS, scored, SEARCH, type AskEnd } from './testFixtures/askBench.js';
 import { pathsUsed } from './testFixtures/pathsUsed.js';
-import { Bench, CAPTURED_AT_MS, capturedBoard, changed, ended, gameOf, page, type League, type Listing } from './testFixtures/picksBench.js';
+import { Bench, capturedBoard, changed, ended, gameOf, page, type League, type Listing } from './testFixtures/picksBench.js';
 import { namesIt, reachedFrom } from './testFixtures/sourceReader.js';
 
-const SEARCH = 'claude-opus-5-6-search';
-const PLAIN = 'claude-opus-5-6-plain';
 const SOURCE = dirname(fileURLToPath(import.meta.url));
-const PROMPTS = join(SOURCE, '..', 'prompts');
 
 const BLAZERS_AT_PISTONS = '769';
 const STARS_AT_CANADIENS = '778';
@@ -54,39 +52,11 @@ const CANADIENS_MARKETS = {
   },
 };
 
-interface AskEnd {
-  code: number;
-  out: string[];
-  err: string[];
-}
-
-function ask(bench: Bench, argv: string[], over: Partial<AskWorld> = {}): Promise<AskEnd> {
-  const out: string[] = [];
-  const err: string[] = [];
-  const world: AskWorld = {
-    out: (line) => out.push(line),
-    err: (line) => err.push(line),
-    clock: () => CAPTURED_AT_MS,
-    models: MODELS,
-    prompts: PROMPTS,
-    ...over,
-  };
-  return bench.within(async () => ({ code: await runAsk(argv, world), out, err }));
-}
-
 const show = (bench: Bench, game: string, entrant = SEARCH, over: Partial<AskWorld> = {}): Promise<AskEnd> =>
   ask(bench, ['--game', game, '--entrant', entrant, '--show'], over);
 
 const inputOf = ({ out }: AskEnd): Record<string, unknown> => JSON.parse(out[1] ?? '') as Record<string, unknown>;
 const marketsIn = (end: AskEnd): string[] => Object.keys(inputOf(end).markets as object);
-
-/** The models' entrants as they would be with a prompt that is no draft, and a folder that holds it. */
-function scored(bench: Bench): { models: ModelEntrant[]; prompts: string } {
-  const prompts = join(bench.root, 'prompts');
-  mkdirSync(prompts, { recursive: true });
-  writeFileSync(join(prompts, 'full-v1.txt'), 'A made-up prompt.\n');
-  return { prompts, models: MODELS.map((model) => ({ ...model, prompt: 'full-v1.txt' })) };
-}
 
 function keepAnswer(bench: Bench, name: string, text = '{}'): void {
   mkdirSync(join(bench.home, 'answers'), { recursive: true });
