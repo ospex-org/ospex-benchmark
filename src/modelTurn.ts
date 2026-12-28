@@ -11,7 +11,10 @@ const TEXT = 'text';
 const SEARCH = { type: 'server_tool_use', name: 'web_search' } as const;
 const NO_RESULT = 'no result that can be read';
 const DATA = 'data:';
-const EVENT_END = /(\r?\n\r?\n)/;
+const NAME = 'event:';
+const BYTE_ORDER_MARK = /^\uFEFF/;
+const LINE_END = /\r\n|\n|\r/;
+const EVENT_END = /((?:\r\n|\n|\r(?!\n)){2})/;
 
 const usageForm = z.record(z.string(), z.unknown());
 const errorForm = z.object({ type: z.literal('error'), error: z.object({ type: z.string(), message: z.string() }) });
@@ -94,8 +97,8 @@ interface Stream {
   isWhole: boolean;
 }
 
-function whyUnfinished({ status, body, broken }: Came, { hasEnd, isWhole, stop, error }: Stream, answer: string): string | null {
-  if (status !== null && status !== HTTP_OK) return `the provider answered with HTTP ${status}${errorIn(body)}`;
+function whyUnfinished({ status, broken }: Came, { hasEnd, isWhole, stop, error }: Stream, answer: string): string | null {
+  if (status !== null && status !== HTTP_OK) return `the provider answered with HTTP ${status}${error === null ? '' : `, ${error}`}`;
   if (error !== null) return `the provider ended the turn with ${error}`;
   if (!hasEnd || !isWhole) return broken === null ? 'the answer stopped before the turn ended' : `the call broke off: ${broken}`;
   if (stop !== FINISHED) return `the turn was not finished: ${stop}`;
@@ -105,7 +108,7 @@ function whyUnfinished({ status, body, broken }: Came, { hasEnd, isWhole, stop, 
 function readStream(body: string): Stream {
   const stream: Stream = { id: null, model: null, usage: null, blocks: new Map(), stop: null, error: null, hasEnd: false, isWhole: true };
   let started = {};
-  for (const { data } of eventsIn(body)) {
+  for (const { data } of partsOf(body)) {
     const event = readEvent(data);
     if (event === undefined) continue;
     if (event === null) {
@@ -131,15 +134,35 @@ function readStream(body: string): Stream {
 
 const pieceOf = ({ text, partial_json: json, thinking }: z.infer<typeof pieceForm>): string => text ?? json ?? thinking ?? '';
 
-/**
- * A body in its parts, which together are all of it: each event of a stream as it came, with its data. The data is
- * undefined where an event is cut off, and null in a part that has none.
- */
-export const eventsIn = (body: string): { came: string; data: unknown }[] =>
-  body.split(EVENT_END).map((came) => {
-    const lines = came.split(/\r?\n/).filter((line) => line.startsWith(DATA));
-    return { came, data: lines.length === 0 ? null : jsonOf(lines.map((line) => line.slice(DATA.length)).join('\n')) };
-  });
+/** A part of a body: an event of a stream, the line ends between two events, or a body that is no stream. */
+export interface Part {
+  /** The value that it gives, null where it gives none, and undefined where that cannot be read. */
+  data: unknown;
+  /** The part written out again from what was read of it, or null where not all of it was read. */
+  written: string | null;
+}
+
+/** Reads a body in its parts. One that is JSON as a whole is one part. */
+export function partsOf(body: string): Part[] {
+  const text = body.replace(BYTE_ORDER_MARK, '');
+  const data = jsonOf(text);
+  return data === undefined ? text.split(EVENT_END).map(partOf) : [{ data, written: JSON.stringify(data) }];
+}
+
+function partOf(came: string): Part {
+  const lines = came.split(LINE_END).filter((line) => line !== '');
+  const given = lines.filter((line) => line.startsWith(DATA)).map((line) => line.slice(DATA.length));
+  if (given.length === 0) return { data: null, written: lines.length === 0 ? came : null };
+  const data = jsonOf(given.join('\n'));
+  const isRead = data !== undefined && lines.every((line) => line.startsWith(DATA) || line.startsWith(NAME));
+  return { data, written: isRead ? eventText(data) : null };
+}
+
+/** An event as a stream has it, with the type in its data as its name. */
+function eventText(data: unknown): string {
+  const { type } = (data ?? {}) as { type?: unknown };
+  return `${typeof type === 'string' ? `${NAME} ${type}\n` : ''}${DATA} ${JSON.stringify(data)}`;
+}
 
 /** An event as it is read here, null for one that is cut off or has another form, and undefined for one that is passed over. */
 function readEvent(data: unknown): StreamEvent | null | undefined {
@@ -157,8 +180,3 @@ function jsonOf(text: string): unknown {
 }
 
 const said = ({ type, message }: { type: string; message: string }): string => `${type}: ${message}`;
-
-function errorIn(body: string): string {
-  const { data } = errorForm.safeParse(jsonOf(body));
-  return data === undefined ? '' : `, ${said(data.error)}`;
-}

@@ -144,6 +144,9 @@ export function provider(...answers: (string | Partial<Came>)[]): { call: Call; 
   };
 }
 
+/** Each way in which the lines of a stream can end. */
+export const LINE_ENDS = { LF: '\n', 'CR and LF': '\r\n', CR: '\r' };
+
 /** The files that an ask in this process holds now. */
 const HELD = new Set<string>();
 
