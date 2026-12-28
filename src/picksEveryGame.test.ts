@@ -9,6 +9,7 @@ import {
   CAPTURED_AT_MS,
   changed,
   ended,
+  ENDPOINTS,
   gameOf,
   page,
   until,
@@ -27,11 +28,6 @@ const HOUR = 3600;
 const NOW = CAPTURED_AT_MS / 1000;
 
 const linuxOnly = { skip: process.platform === 'linux' ? false : 'this system has no flock' };
-
-const ENDPOINTS = {
-  POLYGON_RPC_URL: 'https://node.invalid/v2/a-made-up-node-key',
-  OSPEX_COURIER_URL: 'https://courier.invalid/a-made-up-courier-path',
-};
 
 /** A case on a bench of its own, with each setting that a pass over every game needs. */
 const onBench = (body: (bench: Bench) => Promise<void>): Promise<void> =>

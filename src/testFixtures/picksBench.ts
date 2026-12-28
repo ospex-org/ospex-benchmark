@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { PROVIDER_KEY_VARS } from '../config.js';
 import { runPicks, type PassLock } from '../picksMain.js';
 import type { PickFile } from '../pickFile.js';
 import type { BoardBlock, BoardGame } from '../publicBoard.js';
@@ -59,6 +60,7 @@ const WORKER = join(REPO, 'src', 'testFixtures', 'picksPassWorker.ts');
 const LONG_LIMIT_MS = 60_000;
 const POLL_MS = 20;
 const WAIT_MS = 30_000;
+const NO_PROVIDER_KEY = Object.fromEntries(PROVIDER_KEY_VARS.map((name) => [name, undefined]));
 const CLEANUP = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 } as const;
 
 const STAND_IN = `
@@ -141,6 +143,12 @@ export const capturedBoard = (): Record<League, PageAnswer[]> => ({
 
 /** The time of the capture's first block, in milliseconds: before the start of every game in it. */
 export const CAPTURED_AT_MS = Number(captured('nba').block.time) * 1000;
+
+/** Made-up addresses for the two settings that a pass hands on to `take`. */
+export const ENDPOINTS = {
+  POLYGON_RPC_URL: 'https://node.invalid/v2/a-made-up-node-key',
+  OSPEX_COURIER_URL: 'https://courier.invalid/a-made-up-courier-path',
+};
 
 /** One game of a listing, which must be there. */
 export function gameOf(listing: Listing, id: string): ListedGame {
@@ -242,9 +250,10 @@ export class Bench {
     return JSON.parse(this.pickText(decision)) as PickFile;
   }
 
-  /** The environment that a pass of this bench gets, over the one that the tests run in. */
+  /** The environment that a pass of this bench gets, over the one that the tests run in: with no provider's key. */
   settings(): Record<string, string | undefined> {
-    return { OSPEX_AGENTS_HOME: this.home, OSPEX_TAKE_MAIN: this.main, OSPEX_API_URL: this.url, ...this.environment };
+    const own = { OSPEX_AGENTS_HOME: this.home, OSPEX_TAKE_MAIN: this.main, OSPEX_API_URL: this.url };
+    return { ...NO_PROVIDER_KEY, ...own, ...this.environment };
   }
 
   /** One pass in this process. */

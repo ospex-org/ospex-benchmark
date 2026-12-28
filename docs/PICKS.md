@@ -45,6 +45,9 @@ command reads the environment only, and no `.env` file.
 `take` needs `POLYGON_RPC_URL` and `OSPEX_COURIER_URL`. This command hands them on as they are, and `take`
 says so when one is missing. It hands on no other variable of its own environment.
 
+The command does not run while a variable that holds a key of a model's provider is set, such as
+`ANTHROPIC_API_KEY`: it names the variable and ends. What places bets holds no such key.
+
 In `OSPEX_AGENTS_HOME`, for an entrant whose label is `ospex-<entrant>`:
 
 | Path | What it holds | Who writes it |
@@ -53,6 +56,7 @@ In `OSPEX_AGENTS_HOME`, for an entrant whose label is `ospex-<entrant>`:
 | `secrets/<label>.password` | the password of one keystore | a person |
 | `take-<label>/` | what `take` knows of that account's bets | `take` |
 | `picks/` | one file for each pick, the lock, and what failed in the last pass over every open game | this command |
+| `answers/` | the kept answers of the models' entrants | never this command |
 
 The command makes none of these folders. Without `picks/` it says so and runs nothing. Without an account's
 folder, `take` refuses.
@@ -85,7 +89,22 @@ A market is offered only when the board shows it whole: the list of the game's m
 them were read, and exactly one line has a price on both sides. Otherwise there is no bet on that market,
 and the reason is kept.
 
-`--entrant` narrows the pass to one entrant. It does nothing for the other five.
+`--entrant` narrows the pass to one entrant. It does nothing for the others.
+
+## A model's entrant
+
+`--entrant claude-opus-5-6-search` and `--entrant claude-opus-5-6-plain` place picks that a model decided. This
+command asks no model: it reads that entrant's kept answers, `answers/<entrant>.<game>.<market>.json`, for the
+league's side market and the total. A pass that names no model's entrant reads none of them, so a pass over every
+open game places the picks of the six alone.
+
+A kept answer holds `version`, which is `kept-answer-v1`, `entrant`, `game`, `market`, `side`, `lineTicks` and
+`block`: the line in tenths of a point, 0 for a moneyline, and the board's block, both as the model was shown them.
+A `side` of null says that the model gave no pick. Any other field is ignored.
+
+The bet is the answer's side, and only while the board offers the line that the model was shown. With no answer,
+one that cannot be used, or another line there is no bet, and the reason is kept. No line holds back a moneyline
+whose price has moved. A pick that is fixed is asked again from its own file, whatever became of the answer.
 
 ## What the state of a pick means
 
@@ -99,9 +118,14 @@ and the reason is kept.
 Once a run has left a pick fixed, it is never free again. It can stay fixed: no rule here ends one that never
 becomes final.
 
-A pick's file holds what was asked, the board that it was decided from, and how each run ended. What is asked
+A pick's file holds what was asked, the board that it was decided from, and how each run ended. For a model's pick
+the block is the one that the model was shown, and the line is as the board offered it to this command. What is asked
 goes to the disk before `take` starts. So a pass that is cut off leaves its pick fixed. A file that cannot be
 read is for a person: it may hold a bet.
+
+A pick that is asked again for the same side and line keeps one entry for all those asks: the block and the line
+of the first one, and the times of the first and the last. So its board is not always what the last ask was
+decided from: another answer, or another board, may have been read since.
 
 When a pick is for a person because a file of the other side market stands, look at which league the game is
 in. If the file is of that league's side market, there is nothing to do. If it is of the wrong one and its
@@ -137,9 +161,10 @@ settings, the lock or the board.
 
 ## What it never does
 
-- It asks for no bet that the rules did not answer, and gives no pick a second name.
+- It asks for no bet that neither the rules nor a kept answer gave, and gives no pick a second name.
 - It runs no command of by-hand but `take`, and no stake but 0.01.
 - It reads no keystore, key or password file. It gives `take` their paths.
+- It does not run with a provider's key in its environment.
 - It prints and writes neither the node's address nor the courier's, and puts nothing secret in an argument.
 - It writes nothing outside `picks/`.
 

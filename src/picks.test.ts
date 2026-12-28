@@ -857,7 +857,7 @@ const WRONG_ARGUMENTS: string[][] = [
   ['--game', STARS_AT_CANADIENS, 'baseline-home'],
 ];
 
-test('its arguments: anything but one game and at most one of the six entrants is refused', () =>
+test('its arguments: anything but one game and at most one entrant that it knows is refused', () =>
   Bench.use(async (bench) => {
     for (const argv of WRONG_ARGUMENTS) {
       const { code, out, err } = await bench.pass(argv);

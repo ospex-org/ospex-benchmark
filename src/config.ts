@@ -29,15 +29,20 @@ export const NETWORK = 'polygon';
  */
 export const DEPLOYMENT_ROUND = 'R5';
 
-// Every credential this process can hold. A new one belongs here BEFORE the code
-// that uses it: redactSecrets() knows nothing it is not told, so an unenrolled
-// value passes through error messages and records verbatim.
-const SECRET_ENV_VARS = [
+/** The variables that hold a key of a model's provider. */
+export const PROVIDER_KEY_VARS = [
   'OPENAI_API_KEY',
   'ANTHROPIC_API_KEY',
   'GEMINI_API_KEY',
   'GOOGLE_API_KEY',
   'XAI_API_KEY',
+] as const;
+
+// Every credential this process can hold. A new one belongs here BEFORE the code
+// that uses it: redactSecrets() knows nothing it is not told, so an unenrolled
+// value passes through error messages and records verbatim.
+const SECRET_ENV_VARS = [
+  ...PROVIDER_KEY_VARS,
   'SUPABASE_ANON_KEY',
   // The serving publisher's database credentials. Enrolled because that
   // publisher writes to Postgres directly and so does not pass through

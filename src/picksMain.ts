@@ -2,16 +2,18 @@ import { closeSync, openSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { decideBaselines, type BaselineDecision } from './baselinePicks.js';
+import { decideBaselines } from './baselinePicks.js';
 import { BASELINE_RULES_LEAGUES, BASELINE_RULES_PARTICIPANTS, BaselineRulesError } from './baselineRules.js';
-import { DEFAULT_OSPEX_API_URL, describeError, describeErrorWithStack, envValue } from './config.js';
+import { DEFAULT_OSPEX_API_URL, describeError, describeErrorWithStack, envValue, PROVIDER_KEY_VARS } from './config.js';
 import { printError, printLine } from './console.js';
+import { decideFromAnswers } from './keptAnswer.js';
 import { takeKernelGuard } from './kernelGuard.js';
+import { MODEL_ENTRANTS } from './modelEntrants.js';
 import { PassFailures } from './passFailures.js';
-import { decisionOf, isNewEnding, newPick, readPick, withNoBet, type Ask, type PickFile, type PickName } from './pickFile.js';
+import { decisionOf, isNewEnding, newPick, readPick, withNoBet, type Ask, type Decision, type PickFile, type PickName } from './pickFile.js';
 import { now, placePick, saves, standingBeside, type Placement } from './pickPlacement.js';
 import { failureOf, hasChanged, jsonLine, plainLines, type PickReport } from './picksReport.js';
-import { gameName, marketSchema, readGame, readOpenGame, readOpenGames, type BoardBlock, type GameRead } from './publicBoard.js';
+import { gameName, marketSchema, readGame, readOpenGame, readOpenGames, type GameRead } from './publicBoard.js';
 import { HANDED_ON, RUN_LIMIT_MS } from './takeRun.js';
 
 /** The lock of one pass, held until `release` or the end of the process; or why there is none. */
@@ -38,6 +40,8 @@ const LOCK_FILE = 'pass.lock';
 const OWNER_ONLY = 0o600;
 const DONE = 0;
 const NOT_DONE = 1;
+
+const NAMED_ENTRANTS: readonly string[] = [...BASELINE_RULES_PARTICIPANTS, ...MODEL_ENTRANTS];
 
 const GAME_ID = /^[1-9][0-9]*$/;
 /** The form of a decision's name that `take` reads. */
@@ -77,6 +81,7 @@ export async function runPicks(argv: readonly string[], given: PicksWorld): Prom
   let world = given;
   let lock: PassLock | null = null;
   try {
+    refuseProviderKeys();
     const args = readArguments(argv);
     if (args === EVERY_OPEN_GAME) world = withoutValues(given);
     const settings = readSettings();
@@ -91,6 +96,14 @@ export async function runPicks(argv: readonly string[], given: PicksWorld): Prom
   } finally {
     if (lock !== null && typeof lock === 'object') lock.release();
   }
+}
+
+function refuseProviderKeys(): void {
+  const held = PROVIDER_KEY_VARS.filter((name) => envValue(name) !== undefined);
+  if (held.length === 0) return;
+  throw new PassStopped(
+    `picks does not run with a provider's key in its environment. Run it from one without ${held.join(', ')}. ${NOTHING_RUN}`,
+  );
 }
 
 /** The same world, in whose lines each setting's name stands in the place of its value. */
@@ -115,9 +128,9 @@ function readArguments(argv: readonly string[]): OneGame | typeof EVERY_OPEN_GAM
   const flags = readFlags(argv);
   if (flags === EVERY_OPEN_GAME) return flags;
   const { game, entrant } = flags;
-  const entrants = entrant === undefined ? BASELINE_RULES_PARTICIPANTS : BASELINE_RULES_PARTICIPANTS.filter((id) => id === entrant);
+  const entrants = entrant === undefined ? BASELINE_RULES_PARTICIPANTS : NAMED_ENTRANTS.filter((id) => id === entrant);
   if (entrants.length === 0) {
-    throw new PassStopped(`--entrant must be one of: ${BASELINE_RULES_PARTICIPANTS.join(', ')}. ${NOTHING_RUN}`);
+    throw new PassStopped(`--entrant must be one of: ${NAMED_ENTRANTS.join(', ')}. ${NOTHING_RUN}`);
   }
   if (!canBeNamed({ game, entrants })) {
     throw new PassStopped(`--game must be a game's number: digits with no leading zero, and short enough for a decision's name. ${NOTHING_RUN}`);
@@ -297,21 +310,22 @@ async function passOver(
 
   const read = await readBoard();
   if (read.kind === 'absent') return say(`Game ${args.game} is not on the board, which was read to its end. No free pick was decided.`);
-  for (const decision of decisionsFrom(read)) {
+  for (const decision of decisionsFrom(read, args.entrants, settings.home)) {
     const pick: PickName = { entrant: decision.entrant, game: args.game, market: decision.market };
-    if (!args.entrants.includes(decision.entrant) || settled.has(decisionOf(pick))) continue;
+    if (settled.has(decisionOf(pick))) continue;
     await attempt(pick, () => settle(placement, pick, known.get(decisionOf(pick)) ?? null, decision, tell));
   }
 }
 
 const nameOf = ({ entrant, game, market }: PickFile): PickName => ({ entrant, game, market });
 
-type DecisionAt = BaselineDecision & { block: BoardBlock };
-
-function decisionsFrom(read: Exclude<GameRead, { kind: 'absent' }>): DecisionAt[] {
+function decisionsFrom(read: Exclude<GameRead, { kind: 'absent' }>, entrants: readonly string[], home: string): Decision[] {
   if (read.kind === 'not read') throw notRead(read.why);
+  const { game, block } = read;
+  const model = MODEL_ENTRANTS.find((entrant) => entrants.includes(entrant));
   try {
-    return decideBaselines(read.game).map((decision) => ({ ...decision, block: read.block }));
+    if (model !== undefined) return decideFromAnswers(home, model, game, block);
+    return decideBaselines(game, block).filter(({ entrant }) => entrants.includes(entrant));
   } catch (error) {
     if (error instanceof BaselineRulesError) throw notRead(`the rules refused its lines (${error.message})`);
     throw error;
@@ -324,7 +338,7 @@ async function settle(
   placement: Placement,
   pick: PickName,
   file: PickFile | null,
-  decision: DecisionAt,
+  decision: Decision,
   tell: (report: PickReport) => void,
 ): Promise<void> {
   const standing = standingBeside(placement.picks, pick);
