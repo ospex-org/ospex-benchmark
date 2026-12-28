@@ -475,6 +475,28 @@ test("never a provider's key written to a file: one of digits alone that an answ
     }
   }));
 
+/** Ways in which the provider's own count of a turn can hold a made-up key, and what is kept of that count. */
+const COUNTED: Record<string, { key: string; written: string; used: unknown }> = {
+  'the name of a field': { key: 'a-made-up-key', written: '"server_tool_use":{"a-made-up-key":1}', used: { ...USED, server_tool_use: STRUCK_OUT } },
+  'the name of a field, under escapes': { key: 'a-made-up-key', written: `"server_tool_use":{"${escaped('a-made-up-key')}":1}`, used: { ...USED, server_tool_use: STRUCK_OUT } },
+  'a number': { key: DIGITS, written: `"server_tool_use":{"web_search_requests":${DIGITS}}`, used: { ...USED, server_tool_use: { web_search_requests: STRUCK_OUT } } },
+};
+for (const [name, { key, written, used }] of Object.entries(COUNTED)) {
+  test(`never a provider's key written to a file: one that the provider's own count of a turn says back: ${name}`, () =>
+    Bench.use(async (bench) => {
+      bench.environment = { BENCHMARK_WRITER: key };
+      const counted = JSON.stringify({ server_tool_use: USED.server_tool_use }).slice(1, -1);
+      const body = streamOf(JSON.stringify(PISTONS_ANSWER)).replace(counted, () => written);
+      assert.ok(body.includes(written));
+      const { call } = provider({ body });
+      assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), call })).code, 0);
+      const { tries } = readJson(join(bench.home, 'answers', 'records', `${SEARCH}.769.${STAMP}.json`)) as { tries: { used: unknown }[] };
+      assert.deepEqual(tries.map((each) => each.used), [{ service_tier: 'standard', ...(used as object) }]);
+      const said = filesUnder(bench).map((file) => readFileSync(join(bench.home, file), 'utf8')).join('\n');
+      assert.ok(!plainly(said).includes(key));
+    }));
+}
+
 test('the control: with a key of digits alone set, the numbers of an answer that does not say it are kept as numbers, and each file has the bytes that it has without one', () =>
   Bench.use(async (bench) => {
     const textsWith = async (environment: Record<string, string>): Promise<string[]> => {

@@ -98,7 +98,7 @@ const tryRecord = ({ at, seconds, request, came, turn, checked }: Try) => ({
   sent: { to: `https://${PROVIDER.host}${PROVIDER.path}`, version: PROVIDER.version, body: request },
   call: came.id,
   status: came.status,
-  came: turn.texts.every((text) => redactSecretsInJson(text) === text) ? came.body : REDACTED,
+  came: turn.texts.every(isClean) ? came.body : REDACTED,
   broken: came.broken,
   turn: turn.id,
   model: turn.model,
@@ -116,13 +116,17 @@ function answerText({ entrant, game, block }: Ask, { market, line }: AskedMarket
 /** The text of a file, with any secret of this process struck out of each value in it. */
 const textOf = (value: object): string => `${JSON.stringify(value, withoutSecrets, INDENT)}\n`;
 
-/** A value as a file holds it. One that is no text goes by its spelling: where that holds a secret, the mark stands in its place. */
+/**
+ * A value as a file holds it. One that is no text goes by its spelling, and an object by the names of its fields: where
+ * that holds a secret, the mark stands in the place of the whole value.
+ */
 function withoutSecrets(_: string, value: unknown): unknown {
   if (typeof value === 'string') return redactSecretsInJson(value);
-  if (typeof value === 'object') return value;
-  const spelling = String(value);
-  return redactSecretsInJson(spelling) === spelling ? value : REDACTED;
+  const spelled = typeof value === 'object' ? Object.keys(value ?? {}) : [String(value)];
+  return spelled.every(isClean) ? value : REDACTED;
 }
+
+const isClean = (text: string): boolean => redactSecretsInJson(text) === text;
 
 /** A time as a part of a file's name, in UTC to the millisecond. */
 const stampOf = (at: number): string => new Date(at).toISOString().replace(/[-:.]/g, '');

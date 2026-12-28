@@ -1695,7 +1695,7 @@ MUTANTS = [
      '    cost: 0,\n  });',
      ['src/askTries.test.ts']),
     ('M287-a-key-in-pieces-is-kept', 'src/askKeep.ts',
-     'came: turn.texts.every((text) => redactSecretsInJson(text) === text) ? came.body : REDACTED,',
+     'came: turn.texts.every(isClean) ? came.body : REDACTED,',
      'came: came.body,',
      ['src/askKeep.test.ts']),
     ('M288-the-key-goes-to-another-host', 'src/modelCall.ts',
@@ -1723,8 +1723,12 @@ MUTANTS = [
      "'multipleOf'] as const;",
      ['src/askKeep.test.ts']),
     ('M294-a-key-that-is-written-as-a-number-is-kept', 'src/askKeep.ts',
-     'return redactSecretsInJson(spelling) === spelling ? value : REDACTED;',
-     'return value;',
+     'Object.keys(value ?? {}) : [String(value)];',
+     'Object.keys(value ?? {}) : [];',
+     ['src/askKeep.test.ts']),
+    ('M295-a-key-that-is-the-name-of-a-field-is-kept', 'src/askKeep.ts',
+     'Object.keys(value ?? {}) : [String(value)];',
+     '[] : [String(value)];',
      ['src/askKeep.test.ts']),
 ]
 
