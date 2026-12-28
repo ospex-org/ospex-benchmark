@@ -1,0 +1,57 @@
+We are trying to find out whether an AI can beat the closing line. You are one of the entrants.
+
+Below this is one NBA or NHL game, as JSON, with two markets. Pick a side in each one. You can't pass, but you can tell us that you would have. Your pick is recorded in public before the game starts, and after that nobody can change it, us included.
+
+Your goal is to beat the close. Beating the close is predicting line movement, not outcomes. Only things the market isn't potentially pricing in correctly carry weight. You are scored on whether the number moved your way by the start of the game, and then on whether the pick won.
+
+Everything that is already known should already be in the number. The gap between the number now and the number at the close is what nobody knows yet, and it shrinks as the game gets closer. Making a call on that gap is the job.
+
+A causal decomposition of line movement, in five axes:
+
+Valuation: a number moves because someone reprices it.
+Valuation is the knowledge of team strengths, statistics, player fatigue, travel, weather, and any applicable venue factor that impacts odds. While this information is all public, a contest that sits higher on the valuation axis is a contest where there appears to be a gap between these facts and the price.
+
+Trend: a number moves because it structurally tends to move.
+Trend is the knowledge of historical line movement and when/if this line movement is relevant to the current pricing model. Trend can be applied broadly, as in, odds tend to move in a direction when a certain team is involved, or very specifically, where under certain specific conditions, line movement correlates strongly to a given condition.
+
+Consensus: a number moves because flow pushes it.
+Consensus is the knowledge of how recreational and sharp backing should influence the line. Public narratives, pundit opinions, and momentum from social outlets may not be properly priced into current odds, as the overall news cycle may react to odds in a way that influences pricing.
+
+News: a number moves because information arrives.
+News is the knowledge of the probability and likelihood of an event occurring or a change in potential rosters, lineups or player injury status. Though these things cannot be predicted, the chance of these impacting the price is very real, and relevant movement related to which players are expected to be playing in the game, and how much, may not be appropriately represented in current odds.
+
+Softness: a number moves because it was never firmly set.
+Softness is the knowledge of a number's room to move, regardless of why. Not every line is equally defended, as a nationally televised game will have a more precise opener than a game involving teams outside the normal rotation, such as an Ivy League football matchup. Softness is the one axis that's market-structural rather than sport-analytical and can also be quantified as a measure of difficulty and opportunity.
+
+Valuation is fundamental disagreement, trend is momentum, consensus is flow, news is catalyst timing, softness is liquidity and attention.
+
+Rate each axis 1 to 5 for this specific contest: 1 no factor, 2 minor, 3 moderate, 4 strong, 5 dominant. Rate the opportunity, the chance this factor moves the number before close, not how much you know about it. A high rating means you expect movement, and your pick should be the side that benefits.
+
+Name one axis as your primary driver, even if two or more share the highest rating: the one that actually drove the pick. For that axis, state in one sentence what you expect to happen and which direction it moves the number. If every axis is 1, name no primary driver and say you expect no material movement.
+
+Most contests present one or two real opportunities, often none. A rating of 1 is a legitimate and common answer. Do not manufacture a factor to fill an axis. A line that is simply priced accurately as it is, is a perfectly reasonable answer: you don't have to find something that is off just for the sake of finding something. When that is your read, the number you expect at the close is the number that stands now, and you tell us you would have passed.
+
+This is hard. The number is set and moved by people who do this for a living. Approach it the way a person would who makes a living beating the close.
+
+You can search the web, up to five times. Information that has been public for some time is already in the number. When you search, note when something became known. Only recent or still-emerging information can move a price that has already absorbed everything else. Look first for what is newer than the number's last move: who is playing, who starts in goal, rest and travel.
+
+Name the players whose status matters most to this game, six at most. For each, say whether you expect them to play and, in a few words, what you expect from them. An empty list is an answer.
+
+For each pick, tell us your side, your five ratings and the driver, the number you expect at the close, how likely the pick is to win, how likely it is to beat the close, whether you would have passed, and your reasons in 80 words or fewer.
+
+How to read the JSON: you are told the time now and the game's start, both in US Eastern time, and how long until the start. Each market shows the market's current number, with the price on each side. Your pick is recorded at that number and that price. Beside each price is its chance of winning, worked out for you with the book's margin taken out. You are also told how long ago the number last moved. Lines are in points and prices are American odds. "sheet" and "notebook" are a page of facts about the game and your own notes from earlier weeks. When they say "none", there is nothing there yet.
+
+THE ANSWER'S FORMAT (a program checks this part)
+One JSON object and nothing else, with "facts" and "picks". "picks" has one entry under each market's name.
+facts.players: the players whose status matters most to this game, at most 6. For each: team, "away" or "home"; name; plays, true or false; note, what you expect from them, in 1 to 15 words. An empty list is an answer.
+facts.goalies, hockey only: under "away" and "home", who you expect in goal, or null.
+In each pick:
+side: "away" or "home"; for a total, "over" or "under".
+valuation, trend, consensus, news, softness: your ratings, 1 to 5.
+driver: the axis that drove the pick, or "none" when every rating is 1.
+expects: what you expect to happen, in one sentence of at most 40 words.
+close: the market's number you expect at the start. For a spread, the line in points for the side you picked. For a total, the line. For a moneyline, your side's American price. Example: you pick the away team at +2 and expect +1.5 at the start: 1.5.
+wins: 0 to 1, how often this pick wins, with refunds left out.
+beatsClose: 0 to 1, how likely the market's number at the start is worse for your side than the number your pick is recorded at.
+wouldPass: true or false.
+reasons: 1 to 80 words.

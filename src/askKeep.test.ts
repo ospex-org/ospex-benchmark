@@ -75,7 +75,7 @@ test('what is sent: the bytes of the prompt, the input that --show prints, the m
       const shown = await ask(bench, argvOf(PISTONS, entrant, '--show'), { models, prompts });
       await ask(bench, argvOf(PISTONS, entrant), { models, prompts, send });
       await ask(bench, argvOf(PISTONS, entrant), { send });
-      const drafted = entrant === SEARCH ? 'full-draft-1.txt' : 'plain-draft-1.txt';
+      const drafted = entrant === SEARCH ? 'full-draft-2.txt' : 'plain-draft-2.txt';
       const files = [join(prompts, 'full-v1.txt'), join(PROMPTS, drafted)];
       assert.deepEqual(
         requests.map(({ schema: _, prompt, ...rest }) => [Buffer.from(prompt, 'utf8').toString('hex'), rest]),
@@ -102,58 +102,73 @@ test('what is kept of an ask: its record, whole', () =>
       block: BLOCK,
       prompt: { file: 'full-v1.txt', version: 'v1', sha256: sha256Of(join(over.prompts, 'full-v1.txt')) },
       given: { search: { on: true, most: 5 }, sheet: 'none', notebook: 'none' },
-      input: { version: 'game-input-v1', sent: shown.out[1] },
+      input: { version: 'game-input-v2', sent: shown.out[1] },
       answer: { version: 'answer-v1', came: body },
       check: { passed: true, faults: [] },
       cost: 'not known',
     });
   }));
 
-test('what is kept of an ask: for each market the answer that picks reads, what was said of it, and its record by name and SHA-256', () =>
+/** What each side of a game is recorded at: the line in tenths of a point, and the market's price for that side. */
+const RECORDED_AT = [
+  [PISTONS, PISTONS_ANSWER, { spread: [-20, { away: -108, home: -111 }], total: [2180, { over: -110, under: -110 }] }],
+  [CANADIENS, CANADIENS_ANSWER, { moneyline: [0, { away: -122, home: 106 }], total: [55, { over: 103, under: -121 }] }],
+] as const;
+
+test("what is kept of an ask: for each market what the pick is recorded at, the market's line and the price of the side that was picked, with what was said of it and its record", () =>
   Bench.use(async (bench) => {
-    for (const [game, answer, lines] of [
-      [PISTONS, PISTONS_ANSWER, { spread: -20, total: 2180 }],
-      [CANADIENS, CANADIENS_ANSWER, { moneyline: 0, total: 55 }],
-    ] as const) {
-      assert.equal((await askAnswered(bench, game, answer)).code, 0);
-      const file = `records/${SEARCH}.${game}.${STAMP}.json`;
-      const record = { file, sha256: sha256Of(join(bench.home, 'answers', file)) };
-      const { block } = readJson(join(bench.home, 'answers', file));
-      for (const [market, lineTicks] of Object.entries(lines)) {
-        const said = Object.entries(answer.picks).find(([name]) => name === market)?.[1];
-        assert.deepEqual(readJson(join(bench.home, 'answers', `${SEARCH}.${game}.${market}.json`)), {
-          version: 'kept-answer-v1', entrant: SEARCH, game, market, lineTicks, block, ...said, record,
-        });
+    for (const [game, answer, markets] of RECORDED_AT) {
+      for (const pickOf of [0, 1]) {
+        fs.rmSync(join(bench.home, 'answers'), { recursive: true, force: true });
+        const picks = Object.fromEntries(
+          Object.entries(markets).map(([market, [, prices]], at) => [market, { ...Object.values(answer.picks)[at], side: Object.keys(prices)[pickOf] }]),
+        );
+        assert.equal((await askAnswered(bench, game, { ...answer, picks })).code, 0);
+        const file = `records/${SEARCH}.${game}.${STAMP}.json`;
+        const record = { file, sha256: sha256Of(join(bench.home, 'answers', file)) };
+        const { block } = readJson(join(bench.home, 'answers', file));
+        for (const [market, [lineTicks, prices]] of Object.entries(markets)) {
+          const price = Object.values(prices)[pickOf];
+          assert.deepEqual(readJson(join(bench.home, 'answers', `${SEARCH}.${game}.${market}.json`)), {
+            version: 'kept-answer-v2', entrant: SEARCH, game, market, lineTicks, price, block, ...picks[market], record,
+          });
+        }
       }
     }
   }));
 
-test('what picks makes of it: both kept answers are placed, at the side that was answered and the line that was shown', () =>
+test('never a bet placed from a kept answer of the new version: picks says why for each, and the same files as the first version are placed', () =>
   Bench.use(async (bench) => {
     await askAnswered(bench, PISTONS, PISTONS_ANSWER);
-    const { code } = await bench.pass(argvOf(PISTONS));
+    const files = ['spread', 'total'].map((market) => join(bench.home, 'answers', `${SEARCH}.769.${market}.json`));
+    const { code, out } = await bench.pass(argvOf(PISTONS));
+    const reason = 'its kept answer cannot be read, or does not fit its name or its market';
+    assert.deepEqual([code, bench.calls()], [0, []]);
+    assert.deepEqual(out.map(({ pick, done, reason: why }) => [pick, done, why]), [
+      [`${SEARCH}.769.spread`, 'no bet', reason],
+      [`${SEARCH}.769.total`, 'no bet', reason],
+    ]);
+    for (const file of files) writeFileSync(file, JSON.stringify({ ...readJson(file), version: 'kept-answer-v1' }));
+    assert.equal((await bench.pass(argvOf(PISTONS))).code, 0);
     const asked = bench.calls().map(({ argv }) => ['--market', '--side', '--line-ticks'].map((flag) => argv[argv.indexOf(flag) + 1]));
-    assert.deepEqual([code, asked], [0, [['spread', 'away', '-20'], ['total', 'under', '2180']]]);
+    assert.deepEqual(asked, [['spread', 'away', '-20'], ['total', 'under', '2180']]);
     assert.deepEqual(bench.pick(`${SEARCH}.769.spread`).asked[0]?.board.block, BLOCK);
   }));
 
-test('a pick with no driver is kept and placed as one that has a driver: the same side, line, block and record, and the same calls of picks', () =>
+test('a pick with no driver is kept as one that has a driver: the same side, line, price, block and record', () =>
   Bench.use(async (bench) => {
     const { spread, total } = PISTONS_ANSWER.picks;
     const still = { facts: { players: [] }, picks: { spread: { ...spread, ...NOTHING_MOVES }, total: { ...total, ...NOTHING_MOVES } } };
     const drivers: unknown[] = [];
     const left: unknown[] = [];
     for (const answer of [PISTONS_ANSWER, still]) {
-      fs.rmSync(bench.home, { recursive: true });
-      mkdirSync(bench.picks, { recursive: true });
-      const before = bench.calls().length;
+      fs.rmSync(join(bench.home, 'answers'), { recursive: true, force: true });
       assert.equal((await askAnswered(bench, PISTONS, answer)).code, 0);
       const kept = ['spread', 'total'].map((market) => readJson(join(bench.home, 'answers', `${SEARCH}.769.${market}.json`)));
       const record = `records/${SEARCH}.769.${STAMP}.json`;
       for (const one of kept) assert.deepEqual(one['record'], { file: record, sha256: sha256Of(join(bench.home, 'answers', record)) });
-      assert.equal(await bench.pass(argvOf(PISTONS)).then(({ code }) => code), 0);
       drivers.push(kept.map(({ driver }) => driver));
-      left.push([kept.map(({ side, lineTicks, block }) => ({ side, lineTicks, block })), bench.calls().slice(before).map(({ argv }) => argv)]);
+      left.push(kept.map(({ version, side, lineTicks, price, block }) => ({ version, side, lineTicks, price, block })));
     }
     assert.deepEqual(drivers, [['news', 'trend'], ['none', 'none']]);
     assert.deepEqual(left[1], left[0]);
@@ -167,18 +182,33 @@ const withPlayers = (...players: Record<string, unknown>[]): Change => ({ facts 
 const withFacts = (fields: Record<string, unknown>): Change => ({ facts }) => Object.assign(facts, fields);
 const DRIVER_FAULT = /^picks\.spread\.driver: it is "none" exactly when every rating is 1$/;
 
+/** The four texts of an answer in the order of their faults, each made from the most characters that it can have. */
+const inEachText = (textOf: (most: number) => string): Change => (answer) => {
+  withPlayers({ name: textOf(60), note: textOf(160) })(answer);
+  inSpread({ expects: textOf(400), reasons: textOf(800) })(answer);
+};
+const faultInEachText = (fault: (most: number) => string): RegExp[] =>
+  Object.entries({ 'facts.players.0.name': 60, 'facts.players.0.note': 160, 'picks.spread.expects': 400, 'picks.spread.reasons': 800 }).map(
+    ([path, most]) => new RegExp(`^${path.replaceAll('.', '\\.')}: ${fault(most)}$`),
+  );
+const UNSEEN_FAULT = 'it holds a character that cannot be seen';
+/** Characters that cannot be seen: marks that turn the reading direction, a joiner, a soft hyphen, a tab, a null, and three line breaks. */
+const UNSEEN = ['\u200f', '\u202e', '\u2066', '\u200d', '\u00ad', '\t', '\u0000', '\u0085', '\u2028', '\u2029'];
+
 /** Changes to a good answer to an NBA game that leave it good, each at an edge of the form. */
 const STILL_GOOD: Record<string, Change> = {
   'the lowest and the highest rating': inSpread({ valuation: 1, news: 5 }),
   'a chance of 0 and of 1': inSpread({ wins: 0, beatsClose: 1 }),
-  '40 words in one and 80 in the other': inSpread({ expects: words(40), reasons: ` ${words(80)} \n` }),
+  '40 words in one and 80 in the other': inSpread({ expects: words(40), reasons: ` ${words(80)} ` }),
   'one word each': inSpread({ expects: 'Nothing.', reasons: 'None.' }),
   'a close in half points, and one of 0': ({ picks }) => {
     Object.assign(picks['spread'] ?? {}, { close: 0 });
     Object.assign(picks['total'] ?? {}, { close: 0.5 });
   },
   'no player': withPlayers(),
-  'six players of one team, a note of one word and one of 15': withPlayers({ note: 'Out.' }, { note: ` ${words(15)}\n` }, {}, {}, {}, {}),
+  'six players of one team, a note of one word and one of 15': withPlayers({ note: 'Out.' }, { note: ` ${words(15)} ` }, {}, {}, {}, {}),
+  'each text at its most characters': inEachText((most) => 'a'.repeat(most)),
+  'names with letters beyond ASCII': withPlayers({ name: "Žan Ćirić-Ødegård O'Néill" }, { name: 'Имя Фамилия' }, { name: '山田 太郎' }, { name: 'محمد' }),
   'a player of each team, one who plays and one who does not': withPlayers({ team: 'home', plays: true }, { team: 'away', plays: false }),
   'no driver, with every rating at 1': inSpread(NOTHING_MOVES),
   ...Object.fromEntries(RATINGS.map((driver) => [`${driver} for a driver, and it alone above 1`, inSpread({ ...NOTHING_MOVES, [driver]: 2, driver })])),
@@ -210,7 +240,19 @@ const BROKEN: Record<string, { change: Change; faults: RegExp[] }> = {
     change: inSpread({ expects: words(41), reasons: words(81) }),
     faults: [/^picks\.spread\.expects: 1 to 40 words$/, /^picks\.spread\.reasons: 1 to 80 words$/],
   },
-  'no word at all': { change: inSpread({ expects: '', reasons: ' \n' }), faults: [/^picks\.spread\.expects: /, /^picks\.spread\.reasons: /] },
+  'each text one character past its most': { change: inEachText((most) => 'a'.repeat(most + 1)), faults: faultInEachText((most) => `at most ${most} characters`) },
+  'a line break in each text': { change: inEachText(() => 'Made\nup.'), faults: faultInEachText(() => UNSEEN_FAULT) },
+  ...Object.fromEntries(
+    UNSEEN.map((letter) => [
+      `a name with U+${letter.charCodeAt(0).toString(16).padStart(4, '0')} in it`,
+      { change: withPlayers({}, { name: `Made-up${letter} Player` }), faults: [new RegExp(`^facts\\.players\\.1\\.name: ${UNSEEN_FAULT}$`)] },
+    ]),
+  ),
+  'reasons that are too long, on two lines and of 81 words': {
+    change: inSpread({ reasons: `${words(81)}\n${' '.repeat(500)}` }),
+    faults: [/^picks\.spread\.reasons: at most 800 characters$/, /^picks\.spread\.reasons: it holds /, /^picks\.spread\.reasons: 1 to 80 words$/],
+  },
+  'no word at all': { change: inSpread({ expects: '', reasons: '  ' }), faults: [/^picks\.spread\.expects: /, /^picks\.spread\.reasons: /] },
   'chances below 0 and above 1': { change: inSpread({ wins: -0.01, beatsClose: 52 }), faults: [/^picks\.spread\.wins: /, /^picks\.spread\.beatsClose: /] },
   'a close that no line shows': {
     change: ({ picks }) => {
@@ -239,7 +281,7 @@ const BROKEN: Record<string, { change: Change; faults: RegExp[] }> = {
   'seven players': { change: withPlayers({}, {}, {}, {}, {}, {}, {}), faults: [/^facts\.players: /] },
   'players with no name': { change: withPlayers({ name: '' }, { name: ' ' }), faults: [/^facts\.players\.0\.name: a name is not empty$/, /^facts\.players\.1\.name: /] },
   'players of neither side': { change: withPlayers({ team: 'Detroit Pistons' }, { team: 'over' }), faults: [/^facts\.players\.0\.team: /, /^facts\.players\.1\.team: /] },
-  'notes of no word': { change: withPlayers({ note: '' }, { note: ' \n' }), faults: [/^facts\.players\.0\.note: 1 to 15 words$/, /^facts\.players\.1\.note: /] },
+  'notes of no word': { change: withPlayers({ note: '' }, { note: '  ' }), faults: [/^facts\.players\.0\.note: 1 to 15 words$/, /^facts\.players\.1\.note: /] },
   'a note of 16 words': { change: withPlayers({ note: words(16) }), faults: [/^facts\.players\.0\.note: 1 to 15 words$/] },
   'a player who may play': { change: withPlayers({ plays: 'doubtful' }), faults: [/^facts\.players\.0\.plays: /] },
   'a field more of a player': { change: withPlayers({ minutes: 30 }), faults: [/^facts\.players\.0: .*minutes/] },
@@ -328,6 +370,7 @@ test('a fault that quotes the answer is one plain line of a bounded length: no c
 const GOALIES: { goalies: unknown; faults: RegExp[] }[] = [
   { goalies: undefined, faults: [/^facts\.goalies: /] },
   { goalies: { home: null }, faults: [/^facts\.goalies\.away: /] },
+  { goalies: { home: 'a'.repeat(61), away: 'Made-up\nGoalie' }, faults: [/^facts\.goalies\.home: at most 60 characters$/, /^facts\.goalies\.away: it holds /] },
 ];
 for (const { goalies, faults } of GOALIES) {
   test(`in the NHL an answer names a goalie or null for each team: ${JSON.stringify(goalies)} is not one`, () =>
@@ -456,13 +499,16 @@ for (const [name, spell] of Object.entries(SPELLED)) {
   test(`never a provider's key written to a file: an answer that says each back under escapes is kept as struck out, and its picks are kept: ${name}`, () =>
     Bench.use(async (bench) => {
       bench.environment = KEYS;
-      const answer = structuredClone(PISTONS_ANSWER);
-      answer.picks.spread.reasons = JSON.stringify({ said: EVERY_KEY });
-      const body = JSON.stringify(answer).replace(EVERY_KEY, () => spell(EVERY_KEY));
-      assert.equal(saidIn(body), EVERY_KEY);
-      const { code, files, said, came } = await leftBy(bench, body);
-      assert.deepEqual([code, files.length, came], [0, 3, STRUCK_OUT]);
-      assert.doesNotMatch(plainly(said), PART_OF_A_KEY);
+      for (const key of Object.values(KEYS)) {
+        fs.rmSync(join(bench.home, 'answers'), { recursive: true, force: true });
+        const answer = structuredClone(PISTONS_ANSWER);
+        answer.picks.spread.reasons = JSON.stringify({ said: key });
+        const body = JSON.stringify(answer).replace(key, () => spell(key));
+        assert.equal(saidIn(body), key);
+        const { code, files, said, came } = await leftBy(bench, body);
+        assert.deepEqual([code, files.length, came], [0, 3, STRUCK_OUT], key);
+        assert.doesNotMatch(plainly(said), PART_OF_A_KEY);
+      }
     }));
 }
 

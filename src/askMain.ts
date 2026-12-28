@@ -9,11 +9,12 @@ import { BASELINE_RULES_LEAGUES } from './baselineRules.js';
 import { DEFAULT_OSPEX_API_URL, describeErrorWithStack, envValue, redactSecretsInJson } from './config.js';
 import { printError, printLine } from './console.js';
 import { gameInput, NotAsked, type AskedMarket } from './gameInput.js';
+import { marketNumber } from './marketNumber.js';
 import { checkAnswer } from './modelAnswer.js';
 import { MODELS, type ModelEntrant } from './modelEntrants.js';
 import { GAME_ID, marketsOf, pickPath } from './pickName.js';
 import { readPrompt } from './promptFile.js';
-import { offerOf, readGame, type BoardBlock, type BoardGame } from './publicBoard.js';
+import { readGame, type BoardBlock, type BoardGame } from './publicBoard.js';
 
 /**
  * What an ask gets from outside: its two outputs, the time now in milliseconds, the models' entrants, the folder of
@@ -123,14 +124,14 @@ async function readBoard(id: string): Promise<{ game: BoardGame; block: BoardBlo
   throw new NotAsked(`Game ${id} is not on the board, which was read to its end for ${BASELINE_RULES_LEAGUES.join(' and ')}.`);
 }
 
-/** The league's two markets, without those that are not offered whole and those that have a kept answer in `answers`. */
+/** The league's two markets, without those whose number is not whole and those that have a kept answer in `answers`. */
 function marketsToAsk(game: BoardGame, entrant: string, answers: string | null, say: (line: string) => void): AskedMarket[] {
   const asked: AskedMarket[] = [];
   for (const market of marketsOf(game.league)) {
-    const offer = offerOf(game, market);
-    if (!offer.offered) say(`The ${market} is not asked: ${offer.reason}.`);
+    const number = marketNumber(game, market);
+    if (typeof number === 'string') say(`The ${market} is not asked: ${number}.`);
     else if (answers !== null && isThere(pickPath(answers, { entrant, game: game.gameId, market }))) say(`The ${market} is not asked: it has a kept answer.`);
-    else asked.push({ market, line: offer.line });
+    else asked.push({ market, number });
   }
   if (asked.length === 0) throw new NotAsked(`No market of game ${game.gameId} is left to ask.`);
   return asked;

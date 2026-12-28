@@ -5,7 +5,7 @@ import { sha256Hex } from './canonical.js';
 import { redactSecretsInJson } from './config.js';
 import { createFile } from './durableFile.js';
 import { GAME_INPUT_VERSION, NOT_GIVEN, type AskedMarket } from './gameInput.js';
-import { KEPT_ANSWER_VERSION, type KeptAnswer } from './keptAnswerForm.js';
+import { KEPT_ANSWER_V2, type KeptAnswerV2 } from './keptAnswerForm.js';
 import { ANSWER_VERSION, type Checked, type ModelPick } from './modelAnswer.js';
 import { decisionOf, pickPath } from './pickName.js';
 
@@ -73,10 +73,12 @@ const recordText = ({ entrant, game, block, asked, prompt, input }: Ask, at: num
     cost: COST_NOT_KNOWN,
   });
 
-function answerText({ entrant, game, block }: Ask, { market, line }: AskedMarket, pick: ModelPick, record: RecordName): string {
+function answerText({ entrant, game, block }: Ask, { market, number }: AskedMarket, pick: ModelPick, record: RecordName): string {
   const { side, ...said } = pick;
-  const read: KeptAnswer = { version: KEPT_ANSWER_VERSION, entrant: entrant.entrant, game, market, side, lineTicks: line.lineTicks, block };
-  return textOf({ ...read, ...said, record });
+  const { lineTicks, sides: [first, second] } = number;
+  const { price } = first.side === side ? first : second;
+  const kept: KeptAnswerV2 = { version: KEPT_ANSWER_V2, entrant: entrant.entrant, game, market, side, lineTicks, price, block };
+  return textOf({ ...kept, ...said, record });
 }
 
 /** The text of a file, with any secret of this process struck out of each text in it. */
