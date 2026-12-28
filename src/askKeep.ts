@@ -2,7 +2,7 @@ import { basename, dirname, join } from 'node:path';
 import { answersFolder, recordsFolder, trialsFolder } from './agentsHome.js';
 import type { Ask } from './ask.js';
 import { sha256Hex } from './canonical.js';
-import { redactSecretsInJson } from './config.js';
+import { REDACTED, redactSecretsInJson } from './config.js';
 import { createFile } from './durableFile.js';
 import { GAME_INPUT_VERSION, NOT_GIVEN, type AskedMarket } from './gameInput.js';
 import { KEPT_ANSWER_VERSION, type KeptAnswer } from './keptAnswerForm.js';
@@ -79,10 +79,16 @@ function answerText({ entrant, game, block }: Ask, { market, line }: AskedMarket
   return textOf({ ...read, ...said, record });
 }
 
-/** The text of a file, with any secret of this process struck out of each text in it. */
+/** The text of a file, with any secret of this process struck out of each value in it. */
 const textOf = (value: object): string => `${JSON.stringify(value, withoutSecrets, INDENT)}\n`;
 
-const withoutSecrets = (_: string, value: unknown): unknown => (typeof value === 'string' ? redactSecretsInJson(value) : value);
+/** A value as a file holds it. One that is no text goes by its spelling: where that holds a secret, the mark stands in its place. */
+function withoutSecrets(_: string, value: unknown): unknown {
+  if (typeof value === 'string') return redactSecretsInJson(value);
+  if (typeof value === 'object') return value;
+  const spelling = String(value);
+  return redactSecretsInJson(spelling) === spelling ? value : REDACTED;
+}
 
 /** A time as a part of a file's name, in UTC to the millisecond. */
 const stampOf = (at: number): string => new Date(at).toISOString().replace(/[-:.]/g, '');
