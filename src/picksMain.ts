@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { decideBaselines } from './baselinePicks.js';
 import { BASELINE_RULES_LEAGUES, BASELINE_RULES_PARTICIPANTS, BaselineRulesError } from './baselineRules.js';
-import { DEFAULT_OSPEX_API_URL, describeErrorWithStack, envValue } from './config.js';
+import { DEFAULT_OSPEX_API_URL, describeErrorWithStack, envValue, PROVIDER_KEY_VARS } from './config.js';
 import { printError, printLine } from './console.js';
 import { decideFromAnswers } from './keptAnswer.js';
 import { takeKernelGuard } from './kernelGuard.js';
@@ -66,6 +66,7 @@ class PassStopped extends Error {}
 export async function runPicks(argv: readonly string[], world: PicksWorld): Promise<number> {
   let lock: PassLock | null = null;
   try {
+    refuseProviderKeys();
     const args = readArguments(argv);
     const settings = readSettings();
     lock = openLock(world, settings.picks);
@@ -78,6 +79,14 @@ export async function runPicks(argv: readonly string[], world: PicksWorld): Prom
   } finally {
     if (lock !== null && typeof lock === 'object') lock.release();
   }
+}
+
+function refuseProviderKeys(): void {
+  const held = PROVIDER_KEY_VARS.filter((name) => envValue(name) !== undefined);
+  if (held.length === 0) return;
+  throw new PassStopped(
+    `picks does not run with a provider's key in its environment. Run it from one without ${held.join(', ')}. ${NOTHING_RUN}`,
+  );
 }
 
 function readArguments(argv: readonly string[]): Arguments {

@@ -33,6 +33,9 @@ command reads the environment only, and no `.env` file.
 `take` needs `POLYGON_RPC_URL` and `OSPEX_COURIER_URL`. This command hands them on as they are, and `take`
 says so when one is missing. It hands on no other variable of its own environment.
 
+The command does not run while a variable that holds a key of a model's provider is set, such as
+`ANTHROPIC_API_KEY`: it names the variable and ends. What places bets holds no such key.
+
 In `OSPEX_AGENTS_HOME`, for an entrant whose label is `ospex-<entrant>`:
 
 | Path | What it holds | Who writes it |
@@ -138,6 +141,7 @@ after every page was read.
 - It asks for no bet that neither the rules nor a kept answer gave, and gives no pick a second name.
 - It runs no command of by-hand but `take`, and no stake but 0.01.
 - It reads no keystore, key or password file. It gives `take` their paths.
+- It does not run with a provider's key in its environment.
 - It prints and writes neither the node's address nor the courier's, and puts nothing secret in an argument.
 - It writes nothing outside `picks/`.
 

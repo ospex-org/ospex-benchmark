@@ -1429,6 +1429,14 @@ MUTANTS = [
      'read.success && decisionOf(read.data) === decisionOf(pick)',
      'read.success',
      ['src/picksFromAnswers.test.ts']),
+    ('M224-a-providers-key-does-not-stop-picks', 'src/picksMain.ts',
+     '    refuseProviderKeys();\n',
+     '',
+     ['src/picksFromAnswers.test.ts']),
+    ('M225-a-providers-key-is-in-the-refusal', 'src/picksMain.ts',
+     "${held.join(', ')}",
+     "${held.map(envValue).join(', ')}",
+     ['src/picksFromAnswers.test.ts']),
 ]
 
 

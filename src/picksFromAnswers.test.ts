@@ -4,11 +4,16 @@ import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { PROVIDER_KEY_VARS } from './config.js';
+import type { PassLock } from './picksMain.js';
+import { ARMS } from './providers/index.js';
 import type { BoardGame } from './publicBoard.js';
 import {
   Bench,
   capturedBoard,
   changed,
+  ended,
+  fileLock,
   gameOf,
   page,
   type Call,
@@ -412,20 +417,81 @@ test('never written: the kept answers are the same files with the same bytes aft
 
 const PROVIDER_KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'XAI_API_KEY'];
 
-test("never a provider's key: with each one set, none reaches take, an output or a file, and take is all that runs", () =>
+const KEY_MARK = 'a-made-up-key';
+const madeUpKeys = (names: string[]): Record<string, string> => Object.fromEntries(names.map((name) => [name, `${KEY_MARK}-${name}`]));
+const keyRefusal = (names: string[]): string =>
+  `picks does not run with a provider's key in its environment. Run it from one without ${names.join(', ')}. Nothing was run.`;
+const notToBeLocked = (): PassLock => {
+  throw new Error('the lock was asked for');
+};
+
+const EACH_RUN = [
+  { how: 'a plain run', named: [], bets: 6 },
+  { how: 'a run for one of the six', named: ['--entrant', 'baseline-home'], bets: 1 },
+  { how: "a run for a model's entrant", named: ['--entrant', SEARCH], bets: 2 },
+];
+
+for (const { how, named, bets } of EACH_RUN) {
+  test(`never with a provider's key: ${how} ends with the key's name and touches nothing, and the control: without one it asks`, () =>
+    Bench.use(async (bench) => {
+      const argv = ['--game', BLAZERS_AT_PISTONS, ...named];
+      const state = (): unknown[] => [
+        [...bench.requests],
+        namesAsked(bench),
+        readdirSync(bench.picks).map((name) => [name, readFileSync(join(bench.picks, name), 'utf8')]),
+      ];
+      bench.answers(NOT_KNOWN);
+      keep(bench, ...pistonsAnswers(SEARCH));
+      await bench.pass(argv);
+      const asked = namesAsked(bench);
+      assert.equal(asked.length, bets);
+      const before = state();
+      for (const name of PROVIDER_KEYS) {
+        bench.environment = madeUpKeys([name]);
+        assert.deepEqual(await bench.pass(argv, { lock: notToBeLocked }), { code: 1, out: [], err: [keyRefusal([name])] });
+        assert.deepEqual(state(), before);
+      }
+      bench.environment = Object.fromEntries(PROVIDER_KEYS.map((name) => [name, ' ']));
+      assert.equal((await bench.pass(argv)).code, 0);
+      assert.deepEqual(namesAsked(bench), [...asked, ...asked]);
+    }));
+}
+
+test("never with a provider's key: a process of its own ends the same way and names each key, and the control: without them it asks", () =>
   Bench.use(async (bench) => {
-    const mark = 'a-made-up-key';
-    bench.environment = Object.fromEntries(PROVIDER_KEYS.map((name) => [name, `${mark}-${name}`]));
+    const argv = ['--game', BLAZERS_AT_PISTONS, '--entrant', SEARCH];
     keep(bench, ...pistonsAnswers(SEARCH));
-    const { out, err } = await passOf(bench, SEARCH, BLAZERS_AT_PISTONS);
+    const names = ['ANTHROPIC_API_KEY', 'XAI_API_KEY'];
+    bench.environment = madeUpKeys(names);
+    assert.deepEqual(await ended(bench.realRun(argv)), { code: 1, out: '', err: `${keyRefusal(names)}\n` });
+    assert.deepEqual([bench.requests, bench.calls(), readdirSync(bench.picks)], [[], [], []]);
+    bench.environment = {};
+    const { code, err } = await ended(bench.realRun(argv));
+    assert.equal(code, 0, err);
+    assert.equal(bench.calls().length, 2);
+  }));
+
+test("never with a provider's key: each key that a model of this repo is called with is one that stops picks", () => {
+  assert.deepEqual([...PROVIDER_KEY_VARS].sort(), [...PROVIDER_KEYS].sort());
+  assert.deepEqual(ARMS.map(({ credentialEnvVar }) => credentialEnvVar).filter((name) => !PROVIDER_KEYS.includes(name)), []);
+});
+
+test("never a provider's key: with each one set once a pass has begun, none reaches take, an output or a file, and take is all that runs", () =>
+  Bench.use(async (bench) => {
+    const lock = (path: string): PassLock => {
+      Object.assign(process.env, madeUpKeys(PROVIDER_KEYS));
+      return fileLock(path);
+    };
+    keep(bench, ...pistonsAnswers(SEARCH));
+    const { out, err } = await bench.pass(['--game', BLAZERS_AT_PISTONS, '--entrant', SEARCH], { lock });
     const calls: Call[] = bench.calls();
     assert.deepEqual(calls.map(({ argv }) => argv[0]), ['take', 'take']);
     assert.deepEqual(calls.flatMap(({ env }) => PROVIDER_KEYS.filter((name) => name in env)), []);
     const texts = readdirSync(bench.picks).map((name) => readFileSync(join(bench.picks, name), 'utf8'));
-    assert.equal([JSON.stringify(out), JSON.stringify(calls), ...err, ...texts].join('\n').includes(mark), false);
+    assert.equal([JSON.stringify(out), JSON.stringify(calls), ...err, ...texts].join('\n').includes(KEY_MARK), false);
   }));
 
-test("never a provider: by the source, picks brings in nothing that calls one, and names its keys only to strike them out", () => {
+test("never a provider: by the source, picks brings in nothing that calls one, and names its keys in one list alone", () => {
   const source = dirname(fileURLToPath(import.meta.url));
   const reached = reachedFrom('picksMain.ts', (file) => readFileSync(join(source, file), 'utf8'));
   assert.deepEqual([...reached.keys()].filter((file) => file.startsWith('providers/')), []);
