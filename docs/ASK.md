@@ -44,7 +44,8 @@ another control or format character, such as a mark that turns the reading direc
   SHA-256, the input as it was sent, the answer as it came, each fault that the check found, and the cost, not known yet.
   A key of the program that an answer says back is struck out where it is written plainly. A text that holds one under
   JSON escapes, up to eight layers of them, or that has more layers than that, is kept as `[REDACTED]` and nothing else.
-  A key in another coding, or split over two fields, is not found;
+  This holds for every value that is written, a number included. A key in another coding, or split over two fields, is
+  not found;
 - `answers/`: for each market of an answer with no fault, a kept answer (`kept-answer-v2`). It holds what the pick is
   recorded at: `lineTicks`, the market's line in tenths of a point, for a spread the home team's and for a moneyline 0;
   the market's `price` for the side that was picked; and the board's `block`. The pick's other fields stand beside them,
