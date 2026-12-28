@@ -201,6 +201,7 @@ test("never a market that is not the league's: a spread is not asked in the NHL,
 
 const NOT_A_PRICE = 'it is not an American price';
 const NOT_IN_TENTHS = 'it is not a whole number of tenths';
+const NOT_ABOVE_ZERO = 'a total is above 0';
 const NOT_MIRRORED = 'its two lines do not mirror each other';
 const NO_NUMBER = 'Expected number, received null';
 
@@ -234,6 +235,8 @@ const NOT_WHOLE: [Market, Numbers, string][] = [
   ['total', { underOddsAmerican: -5 }, `underOddsAmerican: ${NOT_A_PRICE}`],
   ['total', { line: null }, `line: ${NO_NUMBER}`],
   ['total', { line: 218.25 }, `line: ${NOT_IN_TENTHS}`],
+  ['total', { line: 0 }, `line: ${NOT_ABOVE_ZERO}`],
+  ['total', { line: -218 }, `line: ${NOT_ABOVE_ZERO}`],
   ['total', { line: 1e300 }, 'line: Number must be less than or equal to 9007199254740991'],
 ];
 
@@ -278,6 +281,7 @@ const STILL_WHOLE: [Market, Numbers, unknown][] = [
   ['spread', { awayOddsAmerican: 100, homeOddsAmerican: -100 }, { line: { away: 2, home: -2 }, price: { away: 100, home: -100 } }],
   ['moneyline', { awayOddsAmerican: 2500, homeOddsAmerican: -10000 }, { price: { away: 2500, home: -10000 } }],
   ['total', { line: 218.1 }, { line: 218.1, price: { over: -110, under: -110 } }],
+  ['total', { line: 0.1 }, { line: 0.1, price: { over: -110, under: -110 } }],
 ];
 
 for (const [market, change, expected] of STILL_WHOLE) {

@@ -1798,6 +1798,10 @@ MUTANTS = [
      'z.array(z.unknown()).max(MOST_PLAYERS, { abort: true }).pipe(z.array(playerForm))',
      'z.array(playerForm).max(MOST_PLAYERS)',
      ['src/askKeep.test.ts']),
+    ('M347-a-total-that-is-not-above-0-is-whole', 'src/marketNumber.ts',
+     "line: lineForm.refine((line) => line > 0, 'a total is above 0')",
+     'line: lineForm',
+     ['src/ask.test.ts']),
 ]
 
 

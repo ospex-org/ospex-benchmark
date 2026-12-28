@@ -25,8 +25,8 @@ same read of the public board. No number of our own book is in it, and no time i
 
 A market is asked when its number is whole and it has no kept answer yet; in a trial, whenever its number is whole. It is
 whole when the board shows both prices, each a whole number at or beyond 100 either way, when it last changed, and the
-line in whole tenths of a point, which for a spread is two lines that mirror each other. What our own book holds plays no
-part. A game that has started is not asked. Whatever is left out is said with its reason.
+line in whole tenths of a point: for a spread two lines that mirror each other, and for a total one above 0. What our own
+book holds plays no part. A game that has started is not asked. Whatever is left out is said with its reason.
 
 **The answer** (`answer-v1`) is one JSON object with nothing beside these fields. The same form goes out as a JSON schema.
 - `facts`: `players`, up to 6 for the game, each with its `team` (`home` or `away`), its `name`, `plays` (whether the

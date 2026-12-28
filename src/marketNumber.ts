@@ -46,7 +46,7 @@ const NUMBER_FORMS: Record<MarketKey, z.ZodType<MarketNumber, z.ZodTypeDef, unkn
     .refine(({ awayLine, homeLine }) => awayLine + homeLine === 0, 'its two lines do not mirror each other')
     .transform((read) => ({ lineTicks: ticksOf(read.homeLine), sides: teamSides(read), changedAt: read.changedAt })),
   total: z
-    .object({ line: lineForm, overOddsAmerican: priceForm, underOddsAmerican: priceForm, changedAt })
+    .object({ line: lineForm.refine((line) => line > 0, 'a total is above 0'), overOddsAmerican: priceForm, underOddsAmerican: priceForm, changedAt })
     .transform((read) => ({
       lineTicks: ticksOf(read.line),
       sides: [
