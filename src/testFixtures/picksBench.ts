@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PROVIDER_KEY_VARS } from '../config.js';
-import { runPicks, type PassLock } from '../picksMain.js';
+import type { FileLock } from '../kernelGuard.js';
+import { runPicks } from '../picksMain.js';
 import type { PickFile } from '../pickFile.js';
 import type { BoardBlock, BoardGame } from '../publicBoard.js';
 
@@ -57,6 +58,7 @@ export type League = 'nba' | 'nhl';
 
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
 const WORKER = join(REPO, 'src', 'testFixtures', 'picksPassWorker.ts');
+const ASK_WORKER = join(REPO, 'src', 'testFixtures', 'askWorker.ts');
 const LONG_LIMIT_MS = 60_000;
 const POLL_MS = 20;
 const WAIT_MS = 30_000;
@@ -158,7 +160,7 @@ export function gameOf(listing: Listing, id: string): ListedGame {
 }
 
 /** The tests' own lock: a file that is there while the lock is held. A process that is killed leaves it. */
-export function fileLock(path: string): PassLock {
+export function fileLock(path: string): FileLock {
   const held = `${path}.held`;
   let fd: number;
   try {
@@ -269,7 +271,7 @@ export class Bench {
   }
 
   /** One pass in this process. */
-  async pass(argv: string[], over: { lock?: (path: string) => PassLock; runLimitMs?: number } = {}): Promise<PassEnd> {
+  async pass(argv: string[], over: { lock?: (path: string) => FileLock; runLimitMs?: number } = {}): Promise<PassEnd> {
     const out: string[] = [];
     const err: string[] = [];
     const code = await this.within(() =>
@@ -294,9 +296,16 @@ export class Bench {
     return this.start(join(REPO, 'src', 'picksMain.ts'), argv);
   }
 
-  /** The command `ask`, in a process of its own. */
+  /** The command `ask`, in a process of its own. It has the call to the provider itself, so it is started with `--show` or with no key. */
   askCommand(argv: string[]): ChildProcess {
+    const settings = this.settings();
+    if (!argv.includes('--show') && PROVIDER_KEY_VARS.some((name) => settings[name] !== undefined)) throw new Error('this would call a model');
     return this.start(join(REPO, 'src', 'askMain.ts'), argv);
+  }
+
+  /** An ask in a process of its own whose model never answers. The file `called` in this bench's folder says that it was called. */
+  askWithNoEnd(argv: string[]): ChildProcess {
+    return this.start(ASK_WORKER, [join(this.root, 'called'), ...argv]);
   }
 
   /** The command itself, or on a system without its lock a pass in a process of its own. Both hand on the real limit. */

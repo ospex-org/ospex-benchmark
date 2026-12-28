@@ -1,5 +1,5 @@
 import { z } from 'zod/v4';
-import { redactSecretsInJson } from './config.js';
+import { plainLine } from './console.js';
 import { SIDES_OF_MARKET } from './publicBoard.js';
 import type { MarketKey } from './types.js';
 
@@ -11,10 +11,8 @@ const HOCKEY = 'nhl';
 const MOST_OUT = 8;
 const EXPECTS_WORDS = 40;
 const REASONS_WORDS = 80;
-const HIGHEST_RATING = 5;
 const HALF_POINT = 0.5;
 const EVEN_MONEY = 100;
-const FAULT_LENGTH = 300;
 
 /** Every string of a JSON text, whole, with its colon when it is the name of a field. */
 const STRINGS = /"[^"\\]*(?:\\.[^"\\]*)*"(\s*:)?/g;
@@ -23,7 +21,7 @@ const RATINGS = ['valuation', 'trend', 'consensus', 'news', 'softness'] as const
 
 const nameForm = z.string().refine((name) => name.trim() !== '', 'a name is not empty');
 const chanceForm = z.number().min(0).max(1);
-const ratingForm = z.int().min(1).max(HIGHEST_RATING);
+const ratingForm = z.literal([1, 2, 3, 4, 5]);
 const wordsForm = (most: number) => z.string().refine((text) => isWithin(wordsOf(text), most), `1 to ${most} words`);
 
 /** What a market's outside number can be: a line in half points, or an American price. */
@@ -72,8 +70,21 @@ export type ModelPick = z.infer<ReturnType<typeof pickForm>>;
 /** An answer's picks by their markets, when it has no fault; or every fault that it has. */
 export type Checked = { faults: []; picks: Record<string, ModelPick> } | { faults: string[]; picks: null };
 
-/** The same form as a JSON schema. It cannot say how many words a text may have, nor what an American price is. */
-export const answerSchema = (league: string, markets: readonly MarketKey[]) => z.toJSONSchema(answerForm(league, markets));
+/** The limits of a JSON schema that the models' provider refuses. */
+const REFUSED_LIMITS = ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'maxItems'] as const;
+
+/**
+ * The same form as a JSON schema that the models' provider takes. It leaves out the limits of a number and of a list,
+ * how many words a text may have and what an American price is: the check alone holds an answer to those.
+ */
+export function answerSchema(league: string, markets: readonly MarketKey[]) {
+  const { $schema: _, ...schema } = z.toJSONSchema(answerForm(league, markets), {
+    override: ({ jsonSchema }) => {
+      for (const limit of REFUSED_LIMITS) delete jsonSchema[limit];
+    },
+  });
+  return schema;
+}
 
 /** Checks an answer as it came against the form. */
 export function checkAnswer(body: string, league: string, markets: readonly MarketKey[]): Checked {
@@ -89,9 +100,8 @@ export function checkAnswer(body: string, league: string, markets: readonly Mark
   return read.success && faults.length === 0 ? { faults: [], picks: read.data.picks } : { faults, picks: null };
 }
 
-/** A fault as one line, whatever text of the answer it quotes. A secret in it is struck out while it is whole. */
-const faultOf = (path: string, message: string): string =>
-  redactSecretsInJson(`${path === '' ? '' : `${path}: `}${message}`).replace(/[^\x20-\x7e]+/g, ' ').slice(0, FAULT_LENGTH);
+/** A fault as one line, whatever text of the answer it quotes. */
+const faultOf = (path: string, message: string): string => plainLine(`${path === '' ? '' : `${path}: `}${message}`);
 
 const fieldsWritten = (json: string): number => [...json.matchAll(STRINGS)].filter(([, colon]) => colon !== undefined).length;
 

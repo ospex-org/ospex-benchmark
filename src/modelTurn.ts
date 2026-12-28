@@ -1,0 +1,126 @@
+import { z } from 'zod/v4';
+import { plainLine } from './console.js';
+import type { Came } from './modelCall.js';
+
+const HTTP_OK = 200;
+
+/** How a turn ends that its model finished. Any other end is one that was cut off, paused or refused. */
+const FINISHED = 'end_turn';
+
+const TEXT = 'text';
+const DATA = 'data:';
+
+const usageForm = z.record(z.string(), z.unknown());
+const errorForm = z.object({ type: z.literal('error'), error: z.object({ type: z.string(), message: z.string() }) });
+const pieceForm = z.object({ text: z.string().optional(), partial_json: z.string().optional(), thinking: z.string().optional() });
+
+/** What is read of a stream. Each event of another type is passed over, as the provider asks. */
+const eventForm = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('message_start'), message: z.object({ id: z.string(), model: z.string(), usage: usageForm }) }),
+  z.object({ type: z.literal('content_block_start'), index: z.int(), content_block: pieceForm.extend({ type: z.string() }) }),
+  z.object({ type: z.literal('content_block_delta'), index: z.int(), delta: pieceForm }),
+  z.object({ type: z.literal('message_delta'), delta: z.object({ stop_reason: z.string().nullable() }), usage: usageForm }),
+  z.object({ type: z.literal('message_stop') }),
+  errorForm,
+]);
+type StreamEvent = z.infer<typeof eventForm>;
+
+const READ_TYPES: ReadonlySet<unknown> = new Set(eventForm.options.map(({ shape }) => shape.type.value));
+
+/** What one call to a model gave. */
+export interface Turn {
+  /** The provider's id of the turn, and the model that it names. */
+  id: string | null;
+  model: string | null;
+  /** The provider's own count of what the turn used, or null when the turn had no end. */
+  usage: Record<string, unknown> | null;
+  /** All that the model wrote, each text whole. The body has them in pieces. */
+  texts: string[];
+  /** The last text of a finished turn, or null. */
+  answer: string | null;
+  /** Why there is no finished answer, or null. */
+  why: string | null;
+}
+
+/** Reads what came back of a call. Only a turn that the model finished gives an answer. */
+export function readTurn(came: Came): Turn {
+  const stream = readStream(came.body);
+  const { id, model, usage } = stream;
+  const blocks = [...stream.blocks.values()];
+  const answer = blocks.filter(({ type }) => type === TEXT).at(-1)?.text ?? '';
+  const why = whyUnfinished(came, stream, answer);
+  return { id, model, usage, texts: blocks.map(({ text }) => text), answer: why === null ? answer : null, why: why === null ? null : plainLine(why) };
+}
+
+interface Stream {
+  id: string | null;
+  model: string | null;
+  usage: Record<string, unknown> | null;
+  blocks: Map<number, { type: string; text: string }>;
+  stop: string | null;
+  error: string | null;
+  hasEnd: boolean;
+  isWhole: boolean;
+}
+
+function whyUnfinished({ status, body, broken }: Came, { hasEnd, isWhole, stop, error }: Stream, answer: string): string | null {
+  if (status !== null && status !== HTTP_OK) return `the provider answered with HTTP ${status}${errorIn(body)}`;
+  if (error !== null) return `the provider ended the turn with ${error}`;
+  if (!hasEnd || !isWhole) return broken === null ? 'the answer stopped before the turn ended' : `the call broke off: ${broken}`;
+  if (stop !== FINISHED) return `the turn was not finished: ${stop}`;
+  return answer.trim() === '' ? 'the turn has no text' : null;
+}
+
+function readStream(body: string): Stream {
+  const stream: Stream = { id: null, model: null, usage: null, blocks: new Map(), stop: null, error: null, hasEnd: false, isWhole: true };
+  let started = {};
+  for (const event of eventsIn(body)) {
+    if (event === null) {
+      stream.isWhole = false;
+    } else if (event.type === 'message_start') {
+      ({ id: stream.id, model: stream.model, usage: started } = event.message);
+    } else if (event.type === 'content_block_start') {
+      stream.blocks.set(event.index, { type: event.content_block.type, text: pieceOf(event.content_block) });
+    } else if (event.type === 'content_block_delta') {
+      const { type, text } = stream.blocks.get(event.index) ?? { type: '', text: '' };
+      stream.blocks.set(event.index, { type, text: `${text}${pieceOf(event.delta)}` });
+    } else if (event.type === 'message_delta') {
+      stream.stop = event.delta.stop_reason;
+      stream.usage = { ...started, ...event.usage };
+    } else if (event.type === 'message_stop') {
+      stream.hasEnd = true;
+    } else {
+      stream.error = said(event.error);
+    }
+  }
+  return stream;
+}
+
+const pieceOf = ({ text, partial_json: json, thinking }: z.infer<typeof pieceForm>): string => text ?? json ?? thinking ?? '';
+
+/** The events of a stream that are read here, in their order, and null for one that is cut off or has another form. */
+function* eventsIn(body: string): Generator<StreamEvent | null> {
+  for (const event of body.split(/\r?\n\r?\n/)) {
+    const lines = event.split(/\r?\n/).filter((line) => line.startsWith(DATA));
+    if (lines.length === 0) continue;
+    const data = jsonOf(lines.map((line) => line.slice(DATA.length)).join('\n'));
+    const { type } = (data ?? {}) as { type?: unknown };
+    if (data === undefined || READ_TYPES.has(type)) yield eventForm.safeParse(data).data ?? null;
+  }
+}
+
+/** A text read as JSON, or undefined when it is none. */
+function jsonOf(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+const said = ({ type, message }: { type: string; message: string }): string => `${type}: ${message}`;
+
+function errorIn(body: string): string {
+  const { data } = errorForm.safeParse(jsonOf(body));
+  return data === undefined ? '' : `, ${said(data.error)}`;
+}

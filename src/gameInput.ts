@@ -41,29 +41,37 @@ export interface AskedMarket {
 }
 
 /**
- * What a model is shown of a game, as it is sent. It is made of the board's read and of the markets alone, so it
- * is the same text for every entrant that is asked the same markets from the same read.
+ * What a model is shown of a game, as it is sent, and the start of the game in milliseconds. The text is made of the
+ * board's read and of the markets alone, so it is the same for every entrant that is asked the same markets from the
+ * same read.
  *
  * @throws {NotAsked} for a game that has started, or whose entry cannot be read.
  */
-export function gameInput(game: BoardGame, block: BoardBlock, asked: readonly AskedMarket[], now: number): string {
+export function gameInput(game: BoardGame, block: BoardBlock, asked: readonly AskedMarket[], now: number): { input: string; start: number } {
   const read = entrySchema.safeParse(game);
   if (!read.success) throw new NotAsked(`The board's entry of game ${game.gameId} has another form (${faultsOf(read.error)}).`);
-  const { start, identity, reference } = read.data;
-  if (Number(start) * MS_PER_SECOND <= now) throw new NotAsked(`Game ${game.gameId} has started.`);
+  const { identity, reference } = read.data;
+  const start = Number(read.data.start) * MS_PER_SECOND;
+  if (hasStarted(start, now)) throw new NotAsked(startedWords(game.gameId));
   if (!identity.shown) throw new NotAsked(`The board does not show the teams of game ${game.gameId} (${identity.why}).`);
   const input = {
     league: game.league,
     home: identity.value.home,
     away: identity.value.away,
-    start: utc(Number(start) * MS_PER_SECOND),
+    start: utc(start),
     read: { time: utc(Number(block.time) * MS_PER_SECOND), block: block.number },
     markets: Object.fromEntries(asked.map(({ market, line }) => [market, { ours: ourNumbers(market, line), outside: outsideNumbers(market, reference) }])),
     notebook: { version: NOT_GIVEN },
     sheet: { version: NOT_GIVEN },
   };
-  return JSON.stringify(input, null, INDENT);
+  return { input: JSON.stringify(input, null, INDENT), start };
 }
+
+/** Whether a game that starts at a time has started, both in milliseconds. */
+export const hasStarted = (start: number, now: number): boolean => start <= now;
+
+/** What is said of a game that is not asked because it has started. */
+export const startedWords = (game: string): string => `Game ${game} has started.`;
 
 function ourNumbers(market: MarketKey, { lineTicks, prices }: BoardLine) {
   const price = Object.fromEntries(SIDES_OF_MARKET[market].map((side) => [side, american(prices[side]?.priceAmerican)]));

@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { AskWorld } from './askMain.js';
 import { PROVIDER_KEY_VARS } from './config.js';
+import { PROVIDER } from './modelCall.js';
 import { MODELS } from './modelEntrants.js';
 import { readPrompt } from './promptFile.js';
 import type { BoardGame } from './publicBoard.js';
@@ -56,7 +57,7 @@ const CANADIENS_MARKETS = {
 const show = (bench: Bench, game: string, entrant = SEARCH, over: Partial<AskWorld> = {}): Promise<AskEnd> =>
   ask(bench, ['--game', game, '--entrant', entrant, '--show'], over);
 
-const inputOf = ({ out }: AskEnd): Record<string, unknown> => JSON.parse(out[1] ?? '') as Record<string, unknown>;
+const inputOf = ({ out }: AskEnd): Record<string, unknown> => JSON.parse(out.at(-1) ?? '') as Record<string, unknown>;
 const marketsIn = (end: AskEnd): string[] => Object.keys(inputOf(end).markets as object);
 
 function keepAnswer(bench: Bench, name: string, text = '{}'): void {
@@ -69,12 +70,16 @@ function changeGame(bench: Bench, league: League, id: string, change: (game: Boa
   bench.board[league][0] = page(changed(league, (listing) => change(gameOf(listing, id))));
 }
 
-test('what is sent: the prompt by its name, version and SHA-256, and the input of an NBA game, whole', () =>
+test('what is sent: the prompt by its name, version and SHA-256, the settings of the call, and the input of an NBA game, whole', () =>
   Bench.use(async (bench) => {
     const end = await show(bench, BLAZERS_AT_PISTONS);
     const sha256 = createHash('sha256').update(readFileSync(join(PROMPTS, 'full-draft-1.txt'))).digest('hex');
     assert.deepEqual([end.code, end.err], [0, []]);
-    assert.deepEqual(end.out, [`prompt full-draft-1.txt, version draft-1, SHA-256 ${sha256}`, JSON.stringify(PISTONS_INPUT, null, 2)]);
+    assert.deepEqual(end.out, [
+      `prompt full-draft-1.txt, version draft-1, SHA-256 ${sha256}`,
+      'model claude-opus-5-6, effort medium, at most 32000 tokens out, search on, at most 5 times',
+      JSON.stringify(PISTONS_INPUT, null, 2),
+    ]);
   }));
 
 test('what is sent: an NHL game with its moneyline, which has a price and no line, and its total', () =>
@@ -109,8 +114,8 @@ test('never a field beyond those named, and never another input for the other wa
       const withSearch = await show(bench, game, SEARCH);
       const plain = await show(bench, game, PLAIN);
       assert.deepEqual([withSearch.code, plain.code], [0, 0], game);
-      assert.equal(plain.out[1], withSearch.out[1], game);
-      assert.notEqual(plain.out[0], withSearch.out[0], game);
+      assert.equal(plain.out[2], withSearch.out[2], game);
+      for (const line of [0, 1]) assert.notEqual(plain.out[line], withSearch.out[line], game);
       assert.deepEqual(pathsIn(inputOf(withSearch)), LEAGUE_PATHS[league], game);
     }
   }));
@@ -354,11 +359,12 @@ test('the two drafts: at most 450 words, plain lines, the same words but for sea
   assert.deepEqual([linesOnlyIn(full.text, plain.text), linesOnlyIn(plain.text, full.text)], [2, 2]);
 });
 
-test('without --show it calls no model, says so in one line, and reads nothing', () =>
+test("without --show it needs the key of the model's provider: with none it calls no model, says so in one line, and reads nothing", () =>
   Bench.use(async (bench) => {
+    bench.environment = { ANTHROPIC_API_KEY: undefined };
     for (const extra of [[], ['--trial']]) {
       const end = await ask(bench, ['--game', BLAZERS_AT_PISTONS, '--entrant', SEARCH, ...extra]);
-      assert.deepEqual(end, { code: 1, out: [], err: ['This version of ask calls no model. With --show it prints what would be sent.'] });
+      assert.deepEqual(end, { code: 1, out: [], err: ['ANTHROPIC_API_KEY is not set, and no model is asked without it. With --show ask prints what would be sent.'] });
     }
     assert.deepEqual(bench.requests, []);
   }));
@@ -391,8 +397,9 @@ test('the command itself, with no setting but the board: it prints the prompt an
     bench.environment = { OSPEX_AGENTS_HOME: undefined, OSPEX_TAKE_MAIN: undefined };
     const { code, out, err } = await ended(bench.askCommand(['--game', BLAZERS_AT_PISTONS, '--entrant', PLAIN, '--show']));
     assert.deepEqual([code, err], [0, '']);
-    const [first, ...rest] = out.split('\n');
+    const [first, second, ...rest] = out.split('\n');
     assert.match(first ?? '', /^prompt plain-draft-1\.txt, version draft-1, SHA-256 [0-9a-f]{64}$/);
+    assert.equal(second, 'model claude-opus-5-6, effort medium, at most 32000 tokens out, search off');
     assert.deepEqual(JSON.parse(rest.join('\n')), { ...PISTONS_INPUT, start: '2100-01-01T00:00:00Z' });
   }));
 
@@ -408,14 +415,14 @@ const openWithHome = (bench: Bench, home: string): void =>
 test("never a provider's key printed or sent: with each one set, the command prints what it prints without them, and what would be sent holds no part of one", () =>
   Bench.use(async (bench) => {
     openWithHome(bench, PISTONS_INPUT.home);
-    const [shown, notShown] = [await runOf(bench, '--show'), await runOf(bench)];
-    assert.deepEqual([shown.code, notShown.code], [0, 1], shown.err);
+    const shown = await runOf(bench, '--show');
+    assert.equal(shown.code, 0, shown.err);
     bench.environment = KEYS;
-    assert.deepEqual([await runOf(bench, '--show'), await runOf(bench)], [shown, notShown]);
+    assert.deepEqual(await runOf(bench, '--show'), shown);
     const beforeScrubbing = await show(bench, BLAZERS_AT_PISTONS, PLAIN);
     assert.equal(`${beforeScrubbing.out.join('\n')}\n`, shown.out);
     const prompts = MODELS.map(({ prompt }) => readPrompt(PROMPTS, prompt).text);
-    assert.doesNotMatch([...prompts, ...Object.values(shown), ...Object.values(notShown)].join('\n'), PART_OF_A_KEY);
+    assert.doesNotMatch([...prompts, ...Object.values(shown)].join('\n'), PART_OF_A_KEY);
   }));
 
 test("never a provider's key printed: with each one set, a board that says them back has each struck out, on both streams", () =>
@@ -424,7 +431,7 @@ test("never a provider's key printed: with each one set, a board that says them 
     openWithHome(bench, EVERY_KEY);
     const shown = await runOf(bench, '--show');
     assert.deepEqual([shown.code, shown.err], [0, '']);
-    assert.equal((JSON.parse(shown.out.slice(shown.out.indexOf('\n'))) as { home: string }).home, EACH_STRUCK_OUT);
+    assert.equal((JSON.parse(shown.out.slice(shown.out.indexOf('\n{'))) as { home: string }).home, EACH_STRUCK_OUT);
     bench.board = { ...capturedBoard(), nba: [{ status: 200, body: { shown: false, why: EVERY_KEY } }] };
     const unread = await runOf(bench, '--show');
     assert.deepEqual(unread, { code: 1, out: '', err: `The board was not read: nba: an answer was not shown (${EACH_STRUCK_OUT}).\n` });
@@ -436,17 +443,20 @@ test("never a provider's key printed: a board that says them back under escapes 
     bench.environment = KEYS;
     openWithHome(bench, escaped(EVERY_KEY));
     const shown = await runOf(bench, '--show');
-    assert.deepEqual([shown.code, shown.err, shown.out.split('\n').slice(1)], [0, '', [STRUCK_OUT, '']]);
+    assert.deepEqual([shown.code, shown.err, shown.out.split('\n').slice(2)], [0, '', [STRUCK_OUT, '']]);
     bench.board = { ...capturedBoard(), nba: [{ status: 200, body: { shown: false, why: escaped('a-made-up-key').slice(0, 6) + EVERY_KEY.slice(1) } }] };
     assert.deepEqual(await runOf(bench, '--show'), { code: 1, out: '', err: `${STRUCK_OUT}\n` });
   }));
 
-test('never a provider called, nor take: by the source, ask reaches no module of a provider, and none that starts take or names its files', () => {
+/** Each file that can start a program or open a connection, and with what. */
+const STARTS_AND_CONNECTIONS = ['kernelGuard.ts: child_process', 'modelCall.ts: https'];
+
+test("never take: by the source, ask reaches no module that starts it or names its files, one starts another program for the lock alone, and one opens a connection to a model's provider", () => {
   const reached = reachedFrom('askMain.ts', (file) => readFileSync(join(SOURCE, file), 'utf8'));
   const naming = (name: string): string[] => [...reached].filter(([, read]) => namesIt(read, name)).map(([file]) => file);
-  assert.deepEqual([...reached.keys()].filter((file) => /^providers\/|^take|^pick(?!Name)|^kernelGuard/.test(file)), []);
-  assert.deepEqual([...reached].flatMap(([file, { modules }]) => modules.filter((name) => /child_process|worker|cluster|^https?$|^net$/.test(name)).map((name) => `${file}: ${name}`)), []);
+  assert.deepEqual([...reached.keys()].filter((file) => /^providers\/|^take|^pick(?!Name)/.test(file)), []);
+  assert.deepEqual([...reached].flatMap(([file, { modules }]) => modules.filter((name) => /child_process|worker|cluster|^https?$|^net$/.test(name)).map((name) => `${file}: ${name}`)).sort(), STARTS_AND_CONNECTIONS);
   for (const name of ['secrets', 'keystores', 'agents-keystores', 'OSPEX_TAKE_PASSWORD_FILE', 'OSPEX_TAKE_MAIN']) assert.deepEqual(naming(name), [], name);
-  for (const name of PROVIDER_KEY_VARS) assert.deepEqual(naming(name), ['config.ts'], name);
+  for (const name of PROVIDER_KEY_VARS) assert.deepEqual(naming(name).sort(), name === PROVIDER.keyName ? ['config.ts', 'modelCall.ts'] : ['config.ts'], name);
   assert.deepEqual(naming('fetch'), ['fetchers.ts']);
 });

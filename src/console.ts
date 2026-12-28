@@ -1,4 +1,4 @@
-import { redactSecrets } from './config.js';
+import { redactSecrets, redactSecretsInJson } from './config.js';
 
 /**
  * Console chokepoint: every dynamic line the harness prints goes through
@@ -102,3 +102,9 @@ export function printLine(line: string): void {
 export function printError(line: string): void {
   console.error(redactSecrets(line));
 }
+
+const PLAIN_LINE_LENGTH = 300;
+
+/** A text from outside as one plain line of a bounded length. A secret in it is struck out while it is whole. */
+export const plainLine = (text: string): string =>
+  redactSecretsInJson(text).replace(/[^\x20-\x7e]+/g, ' ').slice(0, PLAIN_LINE_LENGTH);
