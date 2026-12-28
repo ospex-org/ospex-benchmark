@@ -29,6 +29,7 @@ import {
 } from './testFixtures/askBench.js';
 import { Bench, capturedBoard, changed, gameOf, page } from './testFixtures/picksBench.js';
 
+const COST_OF_TWO = 0.052552;
 const START_MS = Date.parse('2026-12-28T00:00:00Z');
 const GOOD = JSON.stringify(PISTONS_ANSWER);
 const REFUSED = GOOD.replace('{"side":"away"', '{"side":"over"').replace('"news":5', '"news":6');
@@ -58,13 +59,13 @@ const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unkn
   ...Object.fromEntries(
     ['max_tokens', 'pause_turn', 'refusal', 'model_context_window_exceeded', 'schema_enforcement_failed', 'stop_sequence', 'tool_use', 'a_reason_of_later'].map((stop) => [
       `the turn ends with ${stop}`,
-      { came: { body: streamOf(GOOD, stop) }, why: `the turn was not finished: ${stop}`, used: { service_tier: 'standard', ...USED }, kept: keptOf(GOOD, { stop }) },
+      { came: { body: streamOf(GOOD, stop) }, why: `the turn was not finished: ${stop}`, used: USED, kept: keptOf(GOOD, { stop }) },
     ]),
   ),
   'the stream has no end': {
     came: { body: streamOf(GOOD).replace(LAST_EVENT, '') },
     why: 'the answer stopped before the turn ended',
-    used: { service_tier: 'standard', ...USED },
+    used: USED,
     kept: keptOf(GOOD),
   },
   'the call broke off': {
@@ -80,7 +81,7 @@ const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unkn
   'the stream says an error': {
     came: { body: streamOf(GOOD) + errorEvent },
     why: 'the provider ended the turn with overloaded_error: Overloaded',
-    used: { service_tier: 'standard', ...USED },
+    used: USED,
     kept: keptOf(GOOD, { error: { type: 'overloaded_error', message: 'Overloaded' } }),
   },
   'the provider refuses the call': {
@@ -101,25 +102,25 @@ const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unkn
   'a good answer under a status that is not 200': {
     came: { status: 500, body: streamOf(GOOD) },
     why: 'the provider answered with HTTP 500',
-    used: { service_tier: 'standard', ...USED },
+    used: USED,
     kept: keptOf(GOOD),
   },
   'the last text is blank': {
     came: { body: streamOf(' \n ') },
     why: 'the turn has no text',
-    used: { service_tier: 'standard', ...USED },
+    used: USED,
     kept: keptOf(' \n '),
   },
   'an event has another form': {
     came: { body: streamOf(GOOD).replace('"index":4,"delta":{"type":"text_delta"', '"index":"4","delta":{"type":"text_delta"') },
     why: 'the answer stopped before the turn ended',
-    used: { service_tier: 'standard', ...USED },
+    used: USED,
     kept: keptOf(GOOD.slice(Math.floor(GOOD.length / 2)), { passedOver: [...PASSED_OVER, { type: 'content_block_delta', count: 1 }] }),
   },
   'an event is null, and the last one has no data': {
     came: { body: `data: null\n\n${streamOf(GOOD).replace(LAST_EVENT, 'event: message_stop\n\n')}` },
     why: 'the answer stopped before the turn ended',
-    used: { service_tier: 'standard', ...USED },
+    used: USED,
     kept: keptOf(GOOD, { passedOver: [ONE_OF_ANOTHER_TYPE, ...PASSED_OVER] }),
   },
   'the provider says an error in JSON, with no stream': {
@@ -141,7 +142,7 @@ for (const [name, { came, why, used = 'not known', kept: read }] of Object.entri
       const { tries, answer, check, cost, notAgain } = recordOf(bench);
       const kept = { came: read, used, noAnswer: why, faults: null };
       assert.deepEqual(tries.map((each) => ({ came: each.came, used: each.used, noAnswer: each.noAnswer, faults: each.faults })), [kept, kept]);
-      assert.deepEqual([answer.came, check, cost, notAgain], [null, { passed: false, faults: [] }, 'not known', null]);
+      assert.deepEqual([answer.came, check, cost, notAgain], [null, { passed: false, faults: [] }, used === USED ? COST_OF_TWO : 'not known', null]);
 
       const once = provider(came, GOOD);
       const end = await ask(bench, argvOf(PISTONS), { ...over, call: once.call });

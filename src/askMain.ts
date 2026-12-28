@@ -13,6 +13,7 @@ import { printError, printLine } from './console.js';
 import { gameInput, NotAsked, type AskedMarket } from './gameInput.js';
 import { kernelLock, type FileLock } from './kernelGuard.js';
 import { callProvider, PROVIDER } from './modelCall.js';
+import { readPrices } from './modelCost.js';
 import { MODELS, type ModelEntrant } from './modelEntrants.js';
 import { GAME_ID, marketsOf, pickPath } from './pickName.js';
 import { readPrompt, type PromptFile } from './promptFile.js';
@@ -170,7 +171,7 @@ const err = (line: string): void => printError(redactSecretsInJson(line));
 
 const entry = process.argv[1];
 if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
-  runAsk(process.argv.slice(2), { out, err, clock: Date.now, models: MODELS, prompts: PROMPTS, call: callProvider, lock: kernelLock }).then(
+  runAsk(process.argv.slice(2), { out, err, clock: Date.now, models: MODELS, prompts: PROMPTS, prices: readPrices(), call: callProvider, lock: kernelLock }).then(
     (code) => {
       process.exitCode = code;
     },

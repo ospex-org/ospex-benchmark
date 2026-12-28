@@ -7,15 +7,18 @@ import { test } from 'node:test';
 import { requestOf, type Ask } from './ask.js';
 import { keepAsk } from './askKeep.js';
 import type { AskWorld } from './askMain.js';
+import { readPrices } from './modelCost.js';
 import { MODELS } from './modelEntrants.js';
 import { readTurn, type BodyRead } from './modelTurn.js';
 import {
   ANOTHER_TYPE,
   argvOf,
   ask,
+  AT_END,
   BLOCK,
   CANADIENS,
   CANADIENS_ANSWER,
+  COST,
   EACH_STRUCK_OUT,
   escaped,
   EVERY_KEY,
@@ -35,6 +38,7 @@ import {
   readJson,
   scored,
   SEARCH,
+  SEARCHED,
   SPREAD_PICK,
   STAMP,
   streamOf,
@@ -112,14 +116,17 @@ test('what is kept of an ask: its record, whole', () =>
         broken: null,
         turn: 'msg_made_up',
         model: 'claude-opus-5-6',
-        used: { service_tier: 'standard', ...USED },
+        used: USED,
+        cost: COST,
+        price: readPrices()['claude-opus-5-6'],
+        searches: [SEARCHED],
         noAnswer: null,
         faults: [],
       }],
       notAgain: null,
       answer: { version: 'answer-v1', came: body },
       check: { passed: true, faults: [] },
-      cost: 'not known',
+      cost: COST,
     });
   }));
 
@@ -650,7 +657,7 @@ function triesKept(bench: Bench, bodies: readonly string[]): string[] {
   const request = { ...rest, output_config: { ...output, format: { ...output.format, schema: {} } } };
   const tries = bodies.map((body) => {
     const came = { status: 200, id: 'req_made_up', body, broken: null };
-    return { at: made.at, seconds: 1, request, came, turn: readTurn(came), checked: null };
+    return { at: made.at, seconds: 1, request, came, turn: readTurn(came), checked: null, cost: null, price: null };
   });
   mkdirSync(join(bench.home, 'answers', 'records'), { recursive: true });
   const { record } = keepAsk(bench.home, made, { tries, notAgain: null, stoppedBefore: [] });
@@ -738,13 +745,13 @@ for (const [name, { key, written, used }] of Object.entries(COUNTED)) {
   test(`never a provider's key written to a file: one that the provider's own count of a turn says back: ${name}`, () =>
     Bench.use(async (bench) => {
       bench.environment = { BENCHMARK_WRITER: key };
-      const counted = JSON.stringify({ server_tool_use: USED.server_tool_use }).slice(1, -1);
+      const counted = JSON.stringify({ server_tool_use: AT_END.server_tool_use }).slice(1, -1);
       const body = streamOf(JSON.stringify(PISTONS_ANSWER)).replace(counted, () => written);
       assert.ok(body.includes(written));
       const { call } = provider({ body });
       assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), call })).code, 0);
       const { tries } = readJson(join(bench.home, 'answers', 'records', `${SEARCH}.769.${STAMP}.json`)) as { tries: { used: unknown }[] };
-      assert.deepEqual(tries.map((each) => each.used), [{ service_tier: 'standard', ...(used as object) }]);
+      assert.deepEqual(tries.map((each) => each.used), [used]);
       const said = filesUnder(bench).map((file) => readFileSync(join(bench.home, file), 'utf8')).join('\n');
       assert.ok(!plainly(said).includes(key));
     }));
