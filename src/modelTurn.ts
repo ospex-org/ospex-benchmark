@@ -9,6 +9,7 @@ const FINISHED = 'end_turn';
 
 const TEXT = 'text';
 const DATA = 'data:';
+const EVENT_END = /(\r?\n\r?\n)/;
 
 const usageForm = z.record(z.string(), z.unknown());
 const errorForm = z.object({ type: z.literal('error'), error: z.object({ type: z.string(), message: z.string() }) });
@@ -34,8 +35,6 @@ export interface Turn {
   model: string | null;
   /** The provider's own count of what the turn used, or null when the turn had no end. */
   usage: Record<string, unknown> | null;
-  /** All that the model wrote, each text whole. The body has them in pieces. */
-  texts: string[];
   /** The last text of a finished turn, or null. */
   answer: string | null;
   /** Why there is no finished answer, or null. */
@@ -49,7 +48,7 @@ export function readTurn(came: Came): Turn {
   const blocks = [...stream.blocks.values()];
   const answer = blocks.filter(({ type }) => type === TEXT).at(-1)?.text ?? '';
   const why = whyUnfinished(came, stream, answer);
-  return { id, model, usage, texts: blocks.map(({ text }) => text), answer: why === null ? answer : null, why: why === null ? null : plainLine(why) };
+  return { id, model, usage, answer: why === null ? answer : null, why: why === null ? null : plainLine(why) };
 }
 
 interface Stream {
@@ -74,7 +73,9 @@ function whyUnfinished({ status, body, broken }: Came, { hasEnd, isWhole, stop, 
 function readStream(body: string): Stream {
   const stream: Stream = { id: null, model: null, usage: null, blocks: new Map(), stop: null, error: null, hasEnd: false, isWhole: true };
   let started = {};
-  for (const event of eventsIn(body)) {
+  for (const { data } of eventsIn(body)) {
+    const event = readEvent(data);
+    if (event === undefined) continue;
     if (event === null) {
       stream.isWhole = false;
     } else if (event.type === 'message_start') {
@@ -98,15 +99,20 @@ function readStream(body: string): Stream {
 
 const pieceOf = ({ text, partial_json: json, thinking }: z.infer<typeof pieceForm>): string => text ?? json ?? thinking ?? '';
 
-/** The events of a stream that are read here, in their order, and null for one that is cut off or has another form. */
-function* eventsIn(body: string): Generator<StreamEvent | null> {
-  for (const event of body.split(/\r?\n\r?\n/)) {
-    const lines = event.split(/\r?\n/).filter((line) => line.startsWith(DATA));
-    if (lines.length === 0) continue;
-    const data = jsonOf(lines.map((line) => line.slice(DATA.length)).join('\n'));
-    const { type } = (data ?? {}) as { type?: unknown };
-    if (data === undefined || READ_TYPES.has(type)) yield eventForm.safeParse(data).data ?? null;
-  }
+/**
+ * A body in its parts, which together are all of it: each event of a stream as it came, with its data. The data is
+ * undefined where an event is cut off, and null in a part that has none.
+ */
+export const eventsIn = (body: string): { came: string; data: unknown }[] =>
+  body.split(EVENT_END).map((came) => {
+    const lines = came.split(/\r?\n/).filter((line) => line.startsWith(DATA));
+    return { came, data: lines.length === 0 ? null : jsonOf(lines.map((line) => line.slice(DATA.length)).join('\n')) };
+  });
+
+/** An event as it is read here, null for one that is cut off or has another form, and undefined for one that is passed over. */
+function readEvent(data: unknown): StreamEvent | null | undefined {
+  const { type } = (data ?? {}) as { type?: unknown };
+  return data === undefined || READ_TYPES.has(type) ? (eventForm.safeParse(data).data ?? null) : undefined;
 }
 
 /** A text read as JSON, or undefined when it is none. */

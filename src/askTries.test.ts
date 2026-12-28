@@ -42,8 +42,13 @@ const keptIn = (bench: Bench): string[] => filesUnder(bench).filter((path) => !p
 
 const errorEvent = 'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n';
 
-/** What comes of a call that gives no finished answer. Where it can, the body holds a whole good answer. */
-const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unknown }> = {
+const CUT_OFF = streamOf(GOOD).slice(0, -200);
+
+/**
+ * What comes of a call that gives no finished answer. Where it can, the body holds a whole good answer. The record
+ * keeps it as it came, or as `kept` says.
+ */
+const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unknown; kept?: string }> = {
   ...Object.fromEntries(
     ['max_tokens', 'pause_turn', 'refusal', 'model_context_window_exceeded', 'schema_enforcement_failed', 'stop_sequence', 'tool_use', 'a_reason_of_later'].map((stop) => [
       `the turn ends with ${stop}`,
@@ -55,7 +60,11 @@ const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unkn
     why: 'the answer stopped before the turn ended',
     used: { service_tier: 'standard', ...USED },
   },
-  'the call broke off': { came: { body: streamOf(GOOD).slice(0, -200), broken: 'aborted' }, why: 'the call broke off: aborted' },
+  'the call broke off': {
+    came: { body: CUT_OFF, broken: 'aborted' },
+    why: 'the call broke off: aborted',
+    kept: `${CUT_OFF.slice(0, CUT_OFF.lastIndexOf('event: '))}[REDACTED]`,
+  },
   'there was no connection': { came: { status: null, id: null, broken: 'connect ECONNREFUSED' }, why: 'the call broke off: connect ECONNREFUSED' },
   'the stream says an error': {
     came: { body: streamOf(GOOD) + errorEvent },
@@ -82,7 +91,7 @@ const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unkn
   'the body is empty': { came: { body: '' }, why: 'the answer stopped before the turn ended' },
 };
 
-for (const [name, { came, why, used = 'not known' }] of Object.entries(UNFINISHED)) {
+for (const [name, { came, why, used = 'not known', kept: body = came.body ?? '' }] of Object.entries(UNFINISHED)) {
   test(`never a turn that is not finished taken for an answer: the first request goes out once more, unchanged, and both tries are kept: ${name}`, () =>
     Bench.use(async (bench) => {
       const over = scored(bench);
@@ -91,7 +100,7 @@ for (const [name, { came, why, used = 'not known' }] of Object.entries(UNFINISHE
       assert.deepEqual([none.code, none.err], [1, [1, 2].map((number) => `Try ${number} gave no answer: ${why}.`)]);
       assert.deepEqual([twice.sent.length, keptIn(bench)], [2, []]);
       const { tries, answer, check, cost, notAgain } = recordOf(bench);
-      const kept = { came: came.body ?? '', used, noAnswer: why, faults: null };
+      const kept = { came: body, used, noAnswer: why, faults: null };
       assert.deepEqual(tries.map((each) => ({ came: each.came, used: each.used, noAnswer: each.noAnswer, faults: each.faults })), [kept, kept]);
       assert.deepEqual([answer.came, check, cost, notAgain], [null, { passed: false, faults: [] }, 'not known', null]);
 

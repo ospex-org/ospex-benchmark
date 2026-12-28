@@ -9,6 +9,7 @@ import { GAME_INPUT_VERSION, NOT_GIVEN, type AskedMarket } from './gameInput.js'
 import { KEPT_ANSWER_VERSION, type KeptAnswer } from './keptAnswerForm.js';
 import { ANSWER_VERSION, type ModelPick } from './modelAnswer.js';
 import { PROVIDER } from './modelCall.js';
+import { eventsIn } from './modelTurn.js';
 import { decisionOf, pickPath } from './pickName.js';
 import type { MarketKey } from './types.js';
 
@@ -88,17 +89,14 @@ function recordText({ entrant, game, block, asked, prompt, input }: Ask, at: num
   });
 }
 
-/**
- * One try as a record holds it: the request but for its key, what came as it came, and the provider's own count. A body
- * has each text in pieces, so where a text of it holds a secret the whole body is struck out.
- */
+/** One try as a record holds it: the request but for its key, what came as it came, and the provider's own count. */
 const tryRecord = ({ at, seconds, request, came, turn, checked }: Try) => ({
   at: new Date(at).toISOString(),
   seconds,
   sent: { to: `https://${PROVIDER.host}${PROVIDER.path}`, version: PROVIDER.version, body: request },
   call: came.id,
   status: came.status,
-  came: turn.texts.every(isClean) ? came.body : REDACTED,
+  came: bodyKept(came.body),
   broken: came.broken,
   turn: turn.id,
   model: turn.model,
@@ -106,6 +104,30 @@ const tryRecord = ({ at, seconds, request, came, turn, checked }: Try) => ({
   noAnswer: turn.why,
   faults: checked?.faults ?? null,
 });
+
+/**
+ * A body as a record holds it. A stream has each text in pieces, and a secret that is split over two of them shows in
+ * neither. An event that is cut off can have the rest of one, so it is struck out. Where the pieces that have one name
+ * in one block hold a secret together, the whole body is.
+ */
+function bodyKept(body: string): string {
+  const events = eventsIn(body);
+  const texts = new Map<string, string>();
+  for (const { data } of events) {
+    const { index } = (data ?? {}) as { index?: unknown };
+    for (const { name, text } of textsIn(data)) {
+      const place = `${String(index)} ${name}`;
+      texts.set(place, `${texts.get(place) ?? ''}${text}`);
+    }
+  }
+  return [...texts.values()].every(isClean) ? events.map(({ came, data }) => (data === undefined ? REDACTED : came)).join('') : REDACTED;
+}
+
+/** Every text in a value of JSON, with the name of its field. */
+function* textsIn(value: unknown, name = ''): Generator<{ name: string; text: string }> {
+  if (typeof value === 'string') yield { name, text: value };
+  else if (typeof value === 'object') for (const [key, each] of Object.entries(value ?? {})) yield* textsIn(each, key);
+}
 
 function answerText({ entrant, game, block }: Ask, { market, line }: AskedMarket, pick: ModelPick, record: RecordName): string {
   const { side, ...said } = pick;
