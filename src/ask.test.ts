@@ -206,6 +206,7 @@ const NOT_IN_TENTHS = 'it is not a whole number of tenths';
 const NOT_ABOVE_ZERO = 'a total is above 0';
 const NOT_MIRRORED = 'its two lines do not mirror each other';
 const NO_NUMBER = 'Expected number, received null';
+const NO_INSTANT = 'it is no time that can be read';
 
 type Market = 'spread' | 'moneyline' | 'total';
 const GAME_OF_MARKET: Record<Market, [League, string]> = {
@@ -231,6 +232,9 @@ const NOT_WHOLE: [Market, Numbers, string][] = [
   ['spread', { awayLine: 2.25, homeLine: -2.25 }, `awayLine: ${NOT_IN_TENTHS}; homeLine: ${NOT_IN_TENTHS}`],
   ['spread', { changedAt: null }, 'changedAt: Expected string, received null'],
   ['spread', { changedAt: 'yesterday' }, 'changedAt: Invalid datetime'],
+  ['spread', { changedAt: '2026-12-28T00:00:00+99:00' }, `changedAt: ${NO_INSTANT}`],
+  ['moneyline', { changedAt: '2026-12-28T00:00:00-24:00' }, `changedAt: ${NO_INSTANT}`],
+  ['total', { changedAt: '2026-12-28T00:00:00+05:60' }, `changedAt: ${NO_INSTANT}`],
   ['moneyline', { homeOddsAmerican: null }, `homeOddsAmerican: ${NO_NUMBER}`],
   ['moneyline', { awayOddsAmerican: 50 }, `awayOddsAmerican: ${NOT_A_PRICE}`],
   ['total', { overOddsAmerican: null }, `overOddsAmerican: ${NO_NUMBER}`],
@@ -323,7 +327,10 @@ for (const [name, change] of Object.entries(OUR_BOOK)) {
     }));
 }
 
-/** Pairs of prices, and the two chances in thousandths. The last three end in a half that is rounded up. */
+/**
+ * Pairs of prices, and the two chances in thousandths. The last five end in a half that is rounded up, two of them at
+ * prices whose products are past what a number holds exactly.
+ */
 const CHANCES: [number, number, number, number][] = [
   [-120, 100, 522, 478],
   [100, -120, 478, 522],
@@ -333,6 +340,8 @@ const CHANCES: [number, number, number, number][] = [
   [-104, 750, 813, 187],
   [103, 1697, 899, 101],
   [750, -104, 188, 812],
+  [7903289580455585, 892803441754215, 102, 898],
+  [892803441754215, 7903289580455585, 899, 101],
 ];
 
 test('the chances: the implied chance of each price that is shown over the sum of the two, and they add to 1', () =>

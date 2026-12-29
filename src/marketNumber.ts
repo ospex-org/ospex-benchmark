@@ -28,7 +28,7 @@ const isInTenths = (line: number): boolean => ticksOf(line) / TICKS_PER_POINT ==
 
 const lineForm = z.number().safe().refine(isInTenths, 'it is not a whole number of tenths');
 const priceForm = z.number().safe().refine(isAmericanPrice, 'it is not an American price');
-const changedAt = z.string().datetime({ offset: true }).transform((time) => Date.parse(time));
+const changedAt = z.string().datetime({ offset: true }).transform((time) => Date.parse(time)).refine(Number.isFinite, 'it is no time that can be read');
 const teamPrices = { awayOddsAmerican: priceForm, homeOddsAmerican: priceForm };
 
 const teamSides = (read: { awayOddsAmerican: number; homeOddsAmerican: number }): MarketNumber['sides'] => [
