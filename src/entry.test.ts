@@ -110,6 +110,8 @@ for (const [name, within, beyond, why] of BOUNDS) {
   });
 }
 
+const LAST_CODE_POINT = 0x10ffff;
+
 test('the hidden characters: each row of the list from its first to its last, and not what stands beside it', () => {
   const isListed = (code: number): boolean => HIDDEN_CHARACTERS.some(([first, last]) => first <= code && code <= last);
   let count = 0;
@@ -117,10 +119,10 @@ test('the hidden characters: each row of the list from its first to its last, an
     count += last - first + 1;
     for (const code of [first, last]) assert.equal(hiddenIn(`ab${String.fromCodePoint(code)}`)?.place, 3, code.toString(16));
     for (const code of [first - 1, last + 1]) {
-      if (code >= 0 && !isListed(code)) assert.equal(hiddenIn(String.fromCodePoint(code)), null, code.toString(16));
+      if (code >= 0 && code <= LAST_CODE_POINT && !isListed(code)) assert.equal(hiddenIn(String.fromCodePoint(code)), null, code.toString(16));
     }
   }
-  assert.deepEqual([HIDDEN_CHARACTERS.length, count], [29, 6321]);
+  assert.deepEqual([HIDDEN_CHARACTERS.length, count], [47, 6387]);
   assert.deepEqual(hiddenIn('🏀 a\u00ad'), { name: 'U+00AD', place: 4 });
   assert.deepEqual(hiddenIn(`a${'🏀'.slice(0, 1)}`), { name: 'U+D83C', place: 2 });
 });
