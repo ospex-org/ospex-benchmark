@@ -54,18 +54,22 @@ another control or format character, such as a mark that turns the reading direc
 so does markup: whatever shows these texts shows them as plain text.
 
 **What is kept**, under `OSPEX_AGENTS_HOME`, where no record and no answer is ever written over:
-- `answers/records/`: one record for each ask, whatever was answered: the entrant's row, the prompt's name, version and
-  SHA-256, the input, the last answer, each fault that the check found in it, and `tries`. A try holds the request without
-  its key, the provider's id for the call, the seconds, and the tokens and searches as the provider counts them.
-  `stoppedBefore` names each earlier ask that was stopped with no record and may have been paid for. `searches` has each
-  query as it was sent, and each result's address and title. `cost` is in dollars, for a try and for the ask, at the price
-  beside it, from [`prices/models.json`](../prices/models.json). It says "not known", and never 0, for a model with no
-  price there, a try that broke off or put nothing out, and a count with a cache, a fetched page, another region, tier or
-  speed. `came` is what `ask` read of the body, written out again, and never the bytes as they came: each block with its
-  type and its whole text, how the turn ended, an error of the provider, the type of each event that was not read, and the
-  length of a body of which nothing was. A key of the program is struck out where it stands plainly, also in a number or a
-  field's name. A text with one under JSON escapes, or with over eight layers of those, is `[REDACTED]`. Not found: one in
-  another coding, one split over two texts of the record or two blocks, and a part of one alone;
+- `answers/records/`: one record (`ask-record-v2`) for each ask, whatever was answered: the entrant's row, the prompt's
+  name, version and SHA-256, the input, the last answer, each fault that the check found in it, and `tries`. A try holds
+  the request without its key, the provider's id for the call, the seconds, and in `used` the tokens and searches as the
+  provider counts them. Of that count `used` has the whole numbers, the plain words (small letters, digits and
+  underscores, 64 at most), `null`, `true` and `false`, each under a name that is a plain word, and `usedLeftOut` says how
+  many other values there were. `stoppedBefore` names each earlier ask that was stopped with no record and may have been
+  paid for. `searches` has each query as it was sent, and each result's address and title. `cost` is in dollars, for a try
+  and for the ask, at the price beside it, from [`prices/models.json`](../prices/models.json). It says "not known", and
+  never 0, for a model with no price there, a try that broke off before its last count or put nothing out, and a count
+  with a cache, another region, tier or speed, or a fetched page, which is not priced and is no extra fee. `came` is what
+  `ask` read of the body, written out again, and never the bytes as they came: each block with its type and its whole
+  text, how the turn ended, an error of the provider, the type of each event that was not read, and the length of a body
+  of which nothing was. A type that the provider's reference does not name is `another type`. The value of each named
+  secret setting, of eight characters and more, is struck out where it stands plainly, also in a number or a field's name.
+  A text with one under JSON escapes, or with over eight layers of those, is `[REDACTED]`. Not found: one in another
+  coding, one split over two texts of the record or two blocks, and a part of one alone;
 - `answers/`: for each market of an answer with no fault, a kept answer (`kept-answer-v2`). It holds what the pick is
   recorded at: `lineTicks`, the market's line in tenths of a point, for a spread the home team's and for a moneyline 0;
   the market's `price` for the side that was picked; and the board's `block`. The pick's other fields stand beside them,
