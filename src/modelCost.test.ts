@@ -6,11 +6,31 @@ import type { AskWorld } from './askMain.js';
 import { readPrices, type Prices } from './modelCost.js';
 import { MODELS } from './modelEntrants.js';
 import type { BodyRead } from './modelTurn.js';
-import { argvOf, ask, AT_END, COST, PISTONS, PISTONS_ANSWER, PLAIN, provider, readJson, scored, SEARCH, SEARCHED, STAMP, streamOf } from './testFixtures/askBench.js';
+import {
+  argvOf,
+  ask,
+  AT_END,
+  COST,
+  COST_OF_TWO,
+  PISTONS,
+  PISTONS_ANSWER,
+  PLAIN,
+  provider,
+  readJson,
+  scored,
+  SEARCH,
+  SEARCHED,
+  STAMP,
+  streamOf,
+} from './testFixtures/askBench.js';
 import { Bench } from './testFixtures/picksBench.js';
 
 const GOOD = JSON.stringify(PISTONS_ANSWER);
 const NOT_KNOWN = 'not known';
+
+/** How much is cut from the end of a stream so that its last count does not come, and the stream of a good answer that is cut off there. */
+const TO_BEFORE_THE_LAST_COUNT = 250;
+const BROKEN = streamOf(GOOD).slice(0, -TO_BEFORE_THE_LAST_COUNT);
 
 type Costs = {
   cost: unknown;
@@ -20,7 +40,7 @@ type Costs = {
 /** What the record of an ask says of its costs, after calls that gave these bodies. */
 async function costsOf(bench: Bench, bodies: readonly string[], over: Partial<AskWorld> = {}, entrant = SEARCH): Promise<Costs> {
   await ask(bench, argvOf(PISTONS, entrant), { ...scored(bench), call: provider(...bodies.map((body) => ({ body }))).call, ...over });
-  return readJson(join(bench.home, 'answers', 'records', `${entrant}.769.${STAMP}.json`)) as Costs;
+  return readJson(join(bench.home, 'answers', 'records', `${entrant}.${PISTONS}.${STAMP}.json`)) as Costs;
 }
 
 /** The stream of a good answer whose last count has these fields changed. */
@@ -37,11 +57,11 @@ test('a paid answer is not lost over a block of later whose fields have another 
 
 test("never a provider's key written to a file: one that a search's query gives in pieces is struck out of the query and of the body, and of a call that broke off", () =>
   Bench.use(async (bench) => {
-    const key = 'a-made-up-key-that-is-split';
-    bench.environment = { BENCHMARK_WRITER: key };
+    const halves = ['a-made-up-key', '-that-is-split'];
+    bench.environment = { BENCHMARK_WRITER: halves.join('') };
     const query = '{"query":"a made-up query"}';
     const searched = streamOf(GOOD);
-    const pieces = [`{"query":"${key.slice(0, 13)}`, `${key.slice(13)}"}`];
+    const pieces = [`{"query":"${halves[0]}`, `${halves[1]}"}`];
     const event = searched.split(/(?<=\n\n)/).find((each) => each.includes(JSON.stringify(query))) ?? '';
     const [first = '', second = ''] = pieces.map((piece) => event.replace(JSON.stringify(query), () => JSON.stringify(piece)));
     const whole = searched.replace(event, () => first + second);
@@ -96,8 +116,9 @@ const UNKNOWN: Record<string, string> = {
   'another region': counted({ inference_geo: 'us' }),
   'a region that is not told': counted({ inference_geo: null }),
   'another speed': counted({ speed: 'fast' }),
+  'a speed in words that the record does not keep': counted({ speed: 'A speed of later.' }),
   'a search, and no count of searches': without('server_tool_use'),
-  'no count at all': streamOf(GOOD).slice(0, -250),
+  'no count at all': BROKEN,
 };
 for (const [name, body] of Object.entries(UNKNOWN)) {
   test(`never a cost of 0, or a wrong one, for what is not known: ${name}`, () =>
@@ -119,11 +140,10 @@ test('never a cost by a guessed price: a model that is not in the file costs wha
   }));
 
 const REFUSED = GOOD.replace('"news":5', '"news":6');
-const BROKEN = streamOf(GOOD).slice(0, -250);
 const BOTH: Record<string, { bodies: string[]; each: unknown[]; cost: unknown }> = {
-  'an answer with a fault, then a good one': { bodies: [streamOf(REFUSED), streamOf(GOOD)], each: [COST, COST], cost: 0.052552 },
-  'two answers with faults': { bodies: [streamOf(REFUSED), streamOf(REFUSED)], each: [COST, COST], cost: 0.052552 },
-  'a turn that was cut off at the most tokens, then a good one': { bodies: [streamOf(GOOD, 'max_tokens'), streamOf(GOOD)], each: [COST, COST], cost: 0.052552 },
+  'an answer with a fault, then a good one': { bodies: [streamOf(REFUSED), streamOf(GOOD)], each: [COST, COST], cost: COST_OF_TWO },
+  'two answers with faults': { bodies: [streamOf(REFUSED), streamOf(REFUSED)], each: [COST, COST], cost: COST_OF_TWO },
+  'a turn that was cut off at the most tokens, then a good one': { bodies: [streamOf(GOOD, 'max_tokens'), streamOf(GOOD)], each: [COST, COST], cost: COST_OF_TWO },
   'a call that broke off, then a good answer': { bodies: [BROKEN, streamOf(GOOD)], each: [NOT_KNOWN, COST], cost: NOT_KNOWN },
   'an answer with a fault, then a call that broke off': { bodies: [streamOf(REFUSED), BROKEN], each: [COST, NOT_KNOWN], cost: NOT_KNOWN },
 };
