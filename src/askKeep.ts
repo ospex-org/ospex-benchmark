@@ -76,7 +76,7 @@ function keepOpen(folder: string, ask: Ask, told: Told): KeptPublic | string {
     keepPublic(folder, ask.entrant.entrant, ask.game, open);
     return open;
   } catch (error) {
-    return error instanceof NotWritten ? error.message : `The making of the public record failed (${kindOf(error)}).`;
+    return NotWritten.is(error) ? error.message : `The making of the public record failed (${kindOf(error)}).`;
   }
 }
 

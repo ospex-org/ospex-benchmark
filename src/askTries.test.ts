@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { ModelRequest } from './ask.js';
 import type { AskWorld } from './askMain.js';
+import { NotWritten } from './entry.js';
 import type { Call, Came } from './modelCall.js';
 import { readPrices, type Price, type Prices } from './modelCost.js';
 import type { BodyRead } from './modelTurn.js';
@@ -442,15 +443,19 @@ for (const [name, from] of [['the cost', 1], ['the price alone', 2]] as const) {
     }));
 }
 
-test('never a call that came back with no record: where the making of its public record throws there is none and no pick is kept, and its own record says why', () =>
+test('never a call that came back with no record: whatever the making of its public record throws there is none and no pick is kept, and its own record says why', () =>
   Bench.use(async (bench) => {
-    const { call, sent } = provider(GOOD);
-    const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call, prices: priceThatThrowsOnce(CHOKED) });
-    const why = 'The making of the public record failed (TypeError).';
-    assert.deepEqual([end.code, end.err, sent.length], [1, [`No pick is kept. ${why}`], 1]);
-    assert.deepEqual([keptIn(bench), publicIn(bench)], [[], []]);
-    const record = recordOf(bench);
-    assert.deepEqual([formOf(record), record.public, record.answer.came, record.cost], [ONE_TRY, { file: null, why }, GOOD, COST]);
+    for (const [what, { thrown, word }] of Object.entries(THROWN)) {
+      const { call, sent } = provider(GOOD);
+      const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call, prices: priceThatThrowsOnce(thrown) });
+      const why = `The making of the public record failed (${word}).`;
+      assert.deepEqual([end.code, end.err, sent.length], [1, [`No pick is kept. ${why}`], 1], what);
+      assert.deepEqual([keptIn(bench), publicIn(bench)], [[], []], what);
+      const record = recordOf(bench);
+      assert.deepEqual([formOf(record), record.public, record.answer.came, record.cost], [ONE_TRY, { file: null, why }, GOOD, COST], what);
+      assert.ok(!markIn(bench, end), what);
+      rmSync(join(bench.home, 'answers'), { recursive: true });
+    }
   }));
 
 test('never a call that came back with no record: where the making of the second request throws there is no second try, and the record says why', () =>
@@ -509,6 +514,10 @@ const named = <Thrown extends object>(thrown: Thrown, name: unknown): Thrown => 
 /** The word for a thing that is thrown and is none of the kinds that these steps are known to throw. */
 const OTHER = 'unknown';
 
+/** Whether the text from outside is in a file of an ask or on a line that it said. */
+const markIn = (bench: Bench, { out, err }: { out: string[]; err: string[] }): boolean =>
+  [...filesUnder(bench).map((file) => readFileSync(join(bench.home, file), 'utf8')), ...out, ...err].join('\n').includes(MARK);
+
 /** A class of errors whose own name is a text from outside. */
 const Marked = named(class extends Error {}, MARK);
 
@@ -530,6 +539,7 @@ const THROWN: Record<string, { thrown: unknown; word: string }> = {
     }),
     word: OTHER,
   },
+  'a thing that passes for a refusal of this program': { thrown: Object.create(NotWritten.prototype, { message: { value: MARK } }), word: OTHER },
   'a text': { thrown: MARK, word: OTHER },
   'null': { thrown: null, word: OTHER },
 };
@@ -538,10 +548,9 @@ for (const [step, { worldOf, reasonIn, reason }] of Object.entries(STEPS)) {
   test(`never the message of an error, or its name, in a file or on a line: ${step} throws`, () =>
     Bench.use(async (bench) => {
       for (const [what, { thrown, word }] of Object.entries(THROWN)) {
-        const { out, err } = await ask(bench, argvOf(PISTONS), { ...scored(bench), ...worldOf(thrown) });
-        assert.equal(reasonIn(recordOf(bench), err), reason(word), what);
-        const texts = filesUnder(bench).map((file) => readFileSync(join(bench.home, file), 'utf8'));
-        assert.ok(![...texts, ...out, ...err].join('\n').includes(MARK), what);
+        const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), ...worldOf(thrown) });
+        assert.equal(reasonIn(recordOf(bench), end.err), reason(word), what);
+        assert.ok(!markIn(bench, end), what);
         rmSync(join(bench.home, 'answers'), { recursive: true });
       }
     }));

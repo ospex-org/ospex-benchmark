@@ -234,7 +234,7 @@ export function misfitsOf(ask: Ask, said: { facts: object; picks: Record<string,
       heldText(MODEL_ENTRY_FORM, entryValue({ ...asked, author: ask.author ?? NO_AUTHOR, sha256: HASH_OF_NOTHING_YET }, on as PublicRecord['markets'][number], { facts: said.facts, pick }));
       return [];
     } catch (error) {
-      if (!(error instanceof NotWritten)) throw error;
+      if (!NotWritten.is(error)) throw error;
       return [{ market: on.market, why: error.message.replace(/\.$/, '') }];
     }
   });
