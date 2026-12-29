@@ -120,7 +120,7 @@ test('what is kept of an ask: its own record, whole, and beside it a public reco
     assert.deepEqual(readJson(join(bench.home, files[0] ?? '')), {
       version: 'ask-record-v2',
       at: '2026-12-27T18:32:47.000Z',
-      public: { file: basename(open), sha256: sha256Of(join(bench.home, open)) },
+      public: publicNameIn(bench),
       entrant: { entrant: SEARCH, model: 'claude-opus-5-6', prompt: 'full-v1.txt', search: { on: true, most: 5 }, effort: 'medium', mostOutput: 32000 },
       game: PISTONS,
       markets: ['spread', 'total'],
@@ -1070,7 +1070,7 @@ test('a file is written whole or not at all: stopped at each step of its writing
       const isThere = (path: string): boolean => existsSync(join(bench.home, 'answers', path));
       for (const file of files) {
         const { public: open, record, asked } = readJson(join(bench.home, file)) as { public?: { file: string }; record?: { file: string }; asked?: { record: string } };
-        if (open !== undefined) assert.ok(isThere(`public/${open.file}`), `${number}: ${file}`);
+        if (open !== undefined) assert.ok(isThere(open.file), `${number}: ${file}`);
         if (record !== undefined) assert.ok(isThere(record.file), `${number}: ${file}`);
         if (file.endsWith('.entry')) assert.ok(isThere(`public/${SEARCH}.769.${asked?.record}.json`), `${number}: ${file}`);
       }

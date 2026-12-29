@@ -116,7 +116,7 @@ const keepTrial = (folder: string, entrant: string, game: string, open: KeptPubl
 
 function keepAnswers(open: KeptPublic, entrant: string, pathOf: (market: MarketKey) => string): Pick<KeptPicks, 'answers' | 'answeredBefore'> {
   const kept: Pick<KeptPicks, 'answers' | 'answeredBefore'> = { answers: [], answeredBefore: [] };
-  const name = `${basename(publicFolder(''))}/${publicName(entrant, String(open.record.game.id), open.sha256)}`;
+  const { file: name } = nameOf(open, entrant);
   for (const market of picksIn(open)) {
     const answer = keptAnswerOf(open, name, entrant, market);
     const file = pathOf(market);
@@ -125,6 +125,12 @@ function keepAnswers(open: KeptPublic, entrant: string, pathOf: (market: MarketK
   }
   return kept;
 }
+
+/** A public record as the other files of its ask name it: its file, by the path from their own folder of answers, and its SHA-256. */
+const nameOf = ({ record, sha256 }: KeptPublic, entrant: string): { file: string; sha256: string } => ({
+  file: `${basename(publicFolder(''))}/${publicName(entrant, String(record.game.id), sha256)}`,
+  sha256,
+});
 
 /** Keeps the record under the time of its ask, or under the next millisecond that no other record has. */
 function keepRecord(folder: string, ask: Ask, told: Told, open: KeptPublic | string): { path: string; at: number } {
@@ -140,7 +146,7 @@ function recordText({ entrant, game, block, asked, prompt, input }: Ask, at: num
   return textOf({
     version: RECORD_VERSION,
     at: new Date(at).toISOString(),
-    public: typeof open === 'string' ? { file: null, why: open } : { file: publicName(entrant.entrant, game, open.sha256), sha256: open.sha256 },
+    public: typeof open === 'string' ? { file: null, why: open } : nameOf(open, entrant.entrant),
     entrant,
     game,
     markets: asked.map(({ market }) => market),

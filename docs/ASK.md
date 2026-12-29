@@ -88,5 +88,6 @@ too, and so has one that says back a key of the program.
   with the name and SHA-256 of its public record. [`picks`](PICKS.md) places no bet from this version yet;
 - `trials/`: the same for a draft and for `--trial`, each ask with files of its own, and no entry. `picks` never reads it.
 
-**After a stop**, the next `ask` of the same entrant and game first makes each entry and each kept answer that is missing
-from the public records there, byte for byte and with no call. Those markets are not asked again.
+**After a stop** of an ask that is no trial, the next one of the same entrant and game first makes each entry and each
+kept answer that is missing from the public records there, byte for byte and with no call. Those markets are not asked
+again. A public record whose bytes do not have the hash in its name is left there, named in a line, and not used.
