@@ -133,17 +133,19 @@ export function changed(league: League, change: (listing: Listing) => void): Lis
   return listing;
 }
 
-/** A number or a time of a block, written with so many digits by the zeros before it. */
-const written = (text: string, digits: number): string => text.padStart(digits, '0');
+/** The most characters that a time of the board may have, and the most digits of a block's number. */
+export const MOST_OF_A_TIME = 40;
+const mostDigits = (text: string): string => text.padStart(MOST_OF_A_TIME, '0');
+const oneTooMany = (text: string): string => `0${mostDigits(text)}`;
 
 /** A block whose number and time have the most digits that the board's form takes. */
-export const withMostDigits = ({ number, hash, time }: BoardBlock): BoardBlock => ({ number: written(number, 40), hash, time: written(time, 40) });
+export const withMostDigits = ({ number, hash, time }: BoardBlock): BoardBlock => ({ number: mostDigits(number), hash, time: mostDigits(time) });
 
 /** Changes to a block that give it another form than the chain's. */
 export const OTHER_BLOCKS: Record<string, (block: BoardBlock) => BoardBlock> = {
-  'a time of 41 digits': (block) => ({ ...block, time: written(block.time, 41) }),
+  'a time of 41 digits': (block) => ({ ...block, time: oneTooMany(block.time) }),
   'a time that is not digits alone': (block) => ({ ...block, time: '2026-12-27T18:32:47Z' }),
-  'a number of 41 digits': (block) => ({ ...block, number: written(block.number, 41) }),
+  'a number of 41 digits': (block) => ({ ...block, number: oneTooMany(block.number) }),
   'a number that is not digits alone': (block) => ({ ...block, number: '0x5f2b9a2' }),
   'a hash with a digit less': (block) => ({ ...block, hash: block.hash.slice(0, -1) }),
   'a hash with a digit more': (block) => ({ ...block, hash: `${block.hash}0` }),

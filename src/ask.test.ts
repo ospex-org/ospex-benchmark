@@ -12,7 +12,7 @@ import { readPrompt } from './promptFile.js';
 import type { BoardBlock, BoardGame } from './publicBoard.js';
 import { ask, EACH_STRUCK_OUT, EVERY_KEY, KEYS, PART_OF_A_KEY, PLAIN, PROMPTS, scored, SEARCH, startEscaped, STRUCK_OUT, type AskEnd } from './testFixtures/askBench.js';
 import { pathsUsed } from './testFixtures/pathsUsed.js';
-import { Bench, capturedBoard, changed, ended, gameOf, OTHER_BLOCKS, page, withMostDigits, type League, type Listing } from './testFixtures/picksBench.js';
+import { Bench, capturedBoard, changed, ended, gameOf, MOST_OF_A_TIME, OTHER_BLOCKS, page, withMostDigits, type League, type Listing } from './testFixtures/picksBench.js';
 import { namesIt, reachedFrom } from './testFixtures/sourceReader.js';
 
 const SOURCE = dirname(fileURLToPath(import.meta.url));
@@ -213,7 +213,6 @@ const timeOf = (characters: number): string => {
   const [before, after] = ['2026-12-28T00:00:00.', '+00:00'];
   return `${before}${'0'.repeat(characters - before.length - after.length)}${after}`;
 };
-const MOST_OF_A_TIME = 40;
 const TOO_LONG_A_TIME = timeOf(MOST_OF_A_TIME + 1);
 
 type Market = 'spread' | 'moneyline' | 'total';
