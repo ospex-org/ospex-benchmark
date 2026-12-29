@@ -1,23 +1,26 @@
-const PLAIN_NAME = /^[A-Za-z]{1,64}$/;
+/** The kinds of error that a step after a call is known to throw, each with the word that is said and kept for it. */
+const KINDS = [
+  { Kind: TypeError, word: 'TypeError' },
+  { Kind: RangeError, word: 'RangeError' },
+] as const;
 
-/** What stands in the place of a name that is no plain word of letters. */
-const UNNAMED = 'unnamed';
+/** The word for anything else that is thrown. */
+const OTHER = 'unknown';
 
-/** What a step gives, or what `instead` gives for the name of what the step threw. */
-export function orInstead<Given>(step: () => Given, instead: (name: string) => Given): Given {
+/** What a step gives, or what `instead` gives for the kind of what the step threw. */
+export function orInstead<Given>(step: () => Given, instead: (kind: string) => Given): Given {
   try {
     return step();
   } catch (error) {
-    return instead(nameOf(error));
+    return instead(kindOf(error));
   }
 }
 
-/** The name of what was thrown, to be said and kept. Its message is not: it can hold a text that came from outside. */
-export function nameOf(thrown: unknown): string {
+/** The kind of what was thrown, in a word of this file. Nothing is read from it: its name and its message can hold a text that came from outside. */
+export function kindOf(thrown: unknown): string {
   try {
-    const { name } = thrown as { name?: unknown };
-    return typeof name === 'string' && PLAIN_NAME.test(name) ? name : UNNAMED;
+    return KINDS.find(({ Kind }) => thrown instanceof Kind)?.word ?? OTHER;
   } catch {
-    return UNNAMED;
+    return OTHER;
   }
 }

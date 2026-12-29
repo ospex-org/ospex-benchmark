@@ -38,6 +38,7 @@ Whatever is left out is said with its reason.
 with at most 32,000 tokens out. No call is made while another `ask` of the same entrant and game runs, when a folder
 cannot be written, or when the request would hold a key of the program. `ask` needs `/usr/bin/flock`, so it runs on
 Linux; `--show` runs anywhere. No limit of time ends a call, but one on which nothing at all came for ten minutes is dead.
+A body of more than 16 MiB breaks the call off, and at most that much of it is read.
 
 **One more try**, and never a third call. After an answer with a fault, the same request goes out again with that answer
 and each fault, and without search. After no finished answer (a refusal, a turn that was cut off, a call that failed), the
@@ -46,8 +47,10 @@ first request goes out again unchanged. Without a good answer there is no pick.
 **A step that fails after a call** does not end the ask, and its try is in the record with the same fields as any other.
 When the reading of what came fails, nothing was read of it. When the check of the answer fails, the turn is kept as it
 was read, with no answer. When the reckoning of the cost fails, the answer stands and its cost is "not known". When the
-second request cannot be made, there is none, and `notAgain` says so. The reason names the step and the kind of error,
-and never the error's message, which can repeat what came.
+second request cannot be made, there is none, and `notAgain` says so. The reason names the step, with `TypeError`,
+`RangeError` or `unknown`, and nothing of the error's own text, which can repeat what came. An `ask` that is ended from
+outside, or whose record the disk does not take, leaves none; the next one of that entrant and game names it in
+`stoppedBefore`.
 
 **The answer** (`answer-v1`) is the last text of a finished turn: one JSON object with nothing beside these fields. The
 same form goes out as a JSON schema, without the limits of numbers and lists, which the provider does not take. The check

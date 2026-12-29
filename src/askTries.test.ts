@@ -290,8 +290,8 @@ const TWO_TRIES = [...ONE_TRY, FIELDS_OF_A_TRY];
 const NOT_KNOWN = 'not known';
 const MODEL = 'claude-opus-5-6';
 
-/** A text that is in what is thrown, and must be in no file and on no line. */
-const MARK = 'a-made-up-mark';
+/** A plain word that is in what is thrown, and must be in no file and on no line. */
+const MARK = 'MadeUpMark';
 const CHOKED = new TypeError(`It choked on ${MARK}.`);
 
 /** What comes of a call whose body throws at its first read, and is there at each later one. */
@@ -456,37 +456,42 @@ const STEPS: Record<string, { worldOf: (thrown: unknown) => Partial<AskWorld>; r
   },
 };
 
-const LONGEST_NAME = 'E'.repeat(64);
-const named = (name: unknown): Error => Object.assign(new Error('Made up.'), { name });
+const named = <Thrown extends object>(thrown: Thrown, name: unknown): Thrown => Object.defineProperty(thrown, 'name', { value: name });
 
-/** What can be thrown, and the name that a reason gives it. */
-const THROWN: Record<string, { thrown: unknown; name: string }> = {
-  'an error whose message holds a text': { thrown: CHOKED, name: 'TypeError' },
-  'an error whose name holds a text': { thrown: named(MARK), name: 'unnamed' },
-  'a name of 64 letters': { thrown: named(LONGEST_NAME), name: LONGEST_NAME },
-  'a name of 65 letters': { thrown: named(`${LONGEST_NAME}E`), name: 'unnamed' },
-  'a name with a line break after it': { thrown: named('TypeError\n'), name: 'unnamed' },
-  'a name with a letter beyond ASCII': { thrown: named('TypeErrör'), name: 'unnamed' },
-  'an empty name': { thrown: named(''), name: 'unnamed' },
-  'a name that is no text': { thrown: named({ toString: () => MARK }), name: 'unnamed' },
-  'a name that throws when it is read': {
-    thrown: {
-      get name() {
+/** The word for a thing that is thrown and is none of the kinds that these steps are known to throw. */
+const OTHER = 'unknown';
+
+/** A class of errors whose own name is a text from outside. */
+const Marked = named(class extends Error {}, MARK);
+
+/** What can be thrown, and the word that a reason has for it. */
+const THROWN: Record<string, { thrown: unknown; word: string }> = {
+  'an error whose message holds a text': { thrown: CHOKED, word: 'TypeError' },
+  'the error of a value out of range': { thrown: new RangeError(MARK), word: 'RangeError' },
+  'an error that these steps are not known to throw': { thrown: new SyntaxError(MARK), word: OTHER },
+  'an error of a known kind whose name is a text from outside': { thrown: named(new TypeError(MARK), MARK), word: 'TypeError' },
+  'an error whose name is a text from outside': { thrown: named(new Error(MARK), MARK), word: OTHER },
+  'an error of another class': { thrown: new Marked(MARK), word: OTHER },
+  'a thing that is no error, with such a name': { thrown: { name: MARK, message: MARK }, word: OTHER },
+  'a thing that is no error, with the name of one': { thrown: { name: 'TypeError' }, word: OTHER },
+  'a thing that throws when its kind is asked for': {
+    thrown: new Proxy({}, {
+      getPrototypeOf: () => {
         throw CHOKED;
       },
-    },
-    name: 'unnamed',
+    }),
+    word: OTHER,
   },
-  'a text': { thrown: MARK, name: 'unnamed' },
-  'null': { thrown: null, name: 'unnamed' },
+  'a text': { thrown: MARK, word: OTHER },
+  'null': { thrown: null, word: OTHER },
 };
 
 for (const [step, { worldOf, reasonIn, reason }] of Object.entries(STEPS)) {
-  test(`never the message of an error, or a name that is no plain word, in a file or on a line: ${step} throws`, () =>
+  test(`never the message of an error, or its name, in a file or on a line: ${step} throws`, () =>
     Bench.use(async (bench) => {
-      for (const [what, { thrown, name }] of Object.entries(THROWN)) {
+      for (const [what, { thrown, word }] of Object.entries(THROWN)) {
         const { out, err } = await ask(bench, argvOf(PISTONS), { ...scored(bench), ...worldOf(thrown) });
-        assert.equal(reasonIn(recordOf(bench), err), reason(name), what);
+        assert.equal(reasonIn(recordOf(bench), err), reason(word), what);
         const texts = filesUnder(bench).map((file) => readFileSync(join(bench.home, file), 'utf8'));
         assert.ok(![...texts, ...out, ...err].join('\n').includes(MARK), what);
         rmSync(join(bench.home, 'answers'), { recursive: true });

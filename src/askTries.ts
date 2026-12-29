@@ -1,6 +1,6 @@
 import { correctionOf, requestOf, type Ask, type ModelRequest } from './ask.js';
 import { redactSecretsInJson } from './config.js';
-import { nameOf, orInstead } from './failedStep.js';
+import { kindOf, orInstead } from './failedStep.js';
 import { NotAsked } from './gameInput.js';
 import { checkAnswer, type Checked } from './modelAnswer.js';
 import type { Call, Came } from './modelCall.js';
@@ -57,7 +57,7 @@ export async function askTwice(ask: Ask, key: string, world: TryWorld): Promise<
   while (last.checked?.faults.length !== 0 && tries.length < MOST_TRIES) {
     const next = orInstead(
       () => readyOf(ask, requestAfter(first, last), world.clock),
-      (name) => `The making of the second request failed (${name}).`,
+      (kind) => `The making of the second request failed (${kind}).`,
     );
     if (typeof next === 'string') return { tries, notAgain: next };
     last = await tryOnce(ask, next, key, { ...world, call: orBrokenOff(world.call) });
@@ -94,7 +94,7 @@ const orBrokenOff =
     try {
       return await call(body, key);
     } catch (error) {
-      return { status: null, id: null, body: '', broken: `it failed (${nameOf(error)})` };
+      return { status: null, id: null, body: '', broken: `it failed (${kindOf(error)})` };
     }
   };
 
@@ -102,14 +102,14 @@ const orBrokenOff =
 async function tryOnce(ask: Ask, { request, body, at }: Ready, key: string, { call, prices, clock }: TryWorld): Promise<Try> {
   const came = await call(body, key);
   const seconds = (clock() - at) / MS_PER_SECOND;
-  const turn = orInstead(() => readTurn(came), (name) => turnNotRead(came, `the reading of what came failed (${name})`));
+  const turn = orInstead(() => readTurn(came), (kind) => turnNotRead(came, `the reading of what came failed (${kind})`));
   const judged = orInstead<Pick<Try, 'turn' | 'checked'>>(
     () => ({ turn, checked: turn.answer === null ? null : checkAnswer(turn.answer, ask.league, ask.asked.map(({ market }) => market)) }),
-    (name) => ({ turn: { ...turn, answer: null, why: `the check of the answer failed (${name})` }, checked: null }),
+    (kind) => ({ turn: { ...turn, answer: null, why: `the check of the answer failed (${kind})` }, checked: null }),
   );
   const costs = orInstead<Pick<Try, 'cost' | 'price' | 'noCost'>>(
     () => ({ cost: costOf(turn, prices), price: priceOf(turn.model, prices), noCost: null }),
-    (name) => ({ cost: null, price: null, noCost: `its reckoning failed (${name})` }),
+    (kind) => ({ cost: null, price: null, noCost: `its reckoning failed (${kind})` }),
   );
   return { at, seconds, request, came, ...judged, ...costs };
 }
