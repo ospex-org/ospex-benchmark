@@ -328,8 +328,9 @@ for (const [name, change] of Object.entries(OUR_BOOK)) {
 }
 
 /**
- * Pairs of prices, and the two chances in thousandths. The last five end in a half that is rounded up, two of them at
- * prices whose products are past what a number holds exactly.
+ * Pairs of prices, and the two chances in thousandths. The last six end in a half that is rounded up. The products of
+ * the last three are past what a number holds exactly: the first two of these come out wrong when the products are
+ * worked in numbers, and the third also when only the division is.
  */
 const CHANCES: [number, number, number, number][] = [
   [-120, 100, 522, 478],
@@ -342,6 +343,7 @@ const CHANCES: [number, number, number, number][] = [
   [750, -104, 188, 812],
   [7903289580455585, 892803441754215, 102, 898],
   [892803441754215, 7903289580455585, 899, 101],
+  [30786325577621, 8765306696628179, 997, 3],
 ];
 
 test('the chances: the implied chance of each price that is shown over the sum of the two, and they add to 1', () =>
