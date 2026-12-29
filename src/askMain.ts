@@ -166,7 +166,7 @@ async function makeAsk({ entrant, prompt, trial, show: isShown, game: id }: Plan
 function mend(home: string, entrant: string, { gameId, startsAt }: PlannedGame, world: AskWorld): void {
   const { kept, notUsed } = mendStopped(home, entrant, gameId, startsAt, world.clock);
   for (const picks of kept) tellPicks(home, picks, world);
-  for (const name of notUsed) world.err(`The public record ${name} is not used: its bytes are not those that its name says.`);
+  for (const name of notUsed) world.err(`The public record ${name} is not used: its bytes are not those that its name says, or are no public record.`);
 }
 
 /** The address of the entrant's row that counts at the block of the read. */

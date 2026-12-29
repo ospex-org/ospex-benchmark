@@ -14,8 +14,9 @@ import { ANSWER_VERSION, answerForm, type ModelPick } from './modelAnswer.js';
 import { dollarsOf, priceForm, searchesOf, sumOf } from './modelCost.js';
 import { MODEL_ENTRY_FORM, MODEL_PICK } from './modelEntryForm.js';
 import { NO_ANSWER, type Turn } from './modelTurn.js';
-import { marketSchema, MS_PER_SECOND } from './publicBoard.js';
+import { BLOCK_HASH, marketSchema, MS_PER_SECOND } from './publicBoard.js';
 import type { MarketKey } from './types.js';
+import { utf8Text } from './utf8Text.js';
 
 /** The form of the record of an ask that anyone may read. */
 export const PUBLIC_RECORD = 'public-ask-v1';
@@ -25,6 +26,7 @@ export const OTHER_MODEL = 'another model';
 
 const MODEL_NAME = /^(?=.{1,64}$)[a-z0-9]+([.-][a-z0-9]+)*$/;
 const HASH_OF_NOTHING_YET = sha256Hex('');
+const HALF_OF_A_PAIR = /\p{Surrogate}/u;
 
 const countForm = z.int().min(0);
 const secondsForm = z.int().min(0);
@@ -49,12 +51,18 @@ const tryForm = z.strictObject({
   price: priceForm.nullable(),
 });
 
-const recordForm = z.strictObject({
+/** Whether each text in a value is whole Unicode, its names too. RFC 8785 refuses one with half of a pair. */
+const isWhole = (value: unknown): boolean =>
+  typeof value === 'string'
+    ? !HALF_OF_A_PAIR.test(value)
+    : typeof value !== 'object' || value === null || Object.entries(value).every(([name, each]) => isWhole(name) && isWhole(each));
+
+const fieldsForm = z.strictObject({
   version: z.literal(PUBLIC_RECORD),
   at: secondsForm,
   author: z.string().nullable(),
   game: z.strictObject({ id: z.int().positive(), league: z.string(), away: z.string(), home: z.string() }),
-  read: z.strictObject({ block: z.int().positive(), hash: z.string(), time: secondsForm }),
+  read: z.strictObject({ block: z.int().positive(), hash: z.string().regex(BLOCK_HASH), time: secondsForm }),
   markets: z.array(
     z.strictObject({
       market: marketForm,
@@ -74,8 +82,10 @@ const recordForm = z.strictObject({
   cost: z.strictObject({ usd: z.number().min(0).nullable() }),
 });
 
+const recordForm = fieldsForm.refine(isWhole, { path: ['a text that is not whole Unicode'] });
+
 /** The record of one ask that anyone may read. Null in it says that a thing is not known. */
-export type PublicRecord = z.infer<typeof recordForm>;
+export type PublicRecord = z.infer<typeof fieldsForm>;
 
 /** A public record as its file holds it: its bytes, their SHA-256, and what they say. */
 export interface KeptPublic {
@@ -124,7 +134,7 @@ export function publicRecordOf(ask: Ask, { tries, notAgain, stoppedBefore }: Tri
   if (places.length > 0) throw new NotWritten(`The public record would have another form (${places.join(', ')}).`);
   const text = canonicalize(record);
   if (redactSecretsInJson(text) !== text) throw new NotWritten('The public record would hold a key of this program.');
-  return readPublicRecord(text);
+  return readPublicRecord(Buffer.from(text));
 }
 
 function tryOf({ at, seconds, request, turn, checked, cost, price }: Try): PublicRecord['tries'][number] {
@@ -156,11 +166,13 @@ function tokensOf({ usage }: Turn): PublicRecord['tries'][number]['tokens'] {
   return { input: used.input_tokens, output: used.output_tokens, cacheWritten: used.cache_creation_input_tokens, cacheRead: used.cache_read_input_tokens };
 }
 
-/** Reads a public record from its bytes. Throws for a text of another form, or one that is written in another way. */
-export function readPublicRecord(text: string): KeptPublic {
+/** Reads a public record from its bytes. Throws for bytes that are not UTF-8, of another form, or written in another way. */
+export function readPublicRecord(bytes: Buffer): KeptPublic {
+  const text = utf8Text(bytes);
+  if (text === null) throw new Error('a public record is not UTF-8');
   const record = recordForm.parse(JSON.parse(text));
   if (canonicalize(record) !== text) throw new Error('a public record is written in another way');
-  return { text, sha256: sha256Hex(text), record };
+  return { text, sha256: sha256Hex(bytes), record };
 }
 
 /** An answer as a record holds it. */
@@ -253,10 +265,24 @@ export function keptAnswerOf({ record, sha256 }: KeptPublic, file: string, entra
 /** The name of a public record's file: whose ask it was, of which game, and the SHA-256 of its bytes. */
 export const publicName = (entrant: string, game: string, sha256: string): string => `${entrant}.${game}.${sha256}.json`;
 
-/** Keeps a public record in a folder. One that is there under its name has the same bytes, by their SHA-256. */
-export const keepPublic = (folder: string, entrant: string, game: string, { text, sha256 }: KeptPublic): void => {
-  createFile(join(folder, publicName(entrant, game, sha256)), text);
-};
+/**
+ * Keeps a public record in a folder. Where its name is there already, the file is shared when its bytes are the record's.
+ *
+ * @throws {NotWritten} when they are not. The file stays as it is.
+ */
+export function keepPublic(folder: string, entrant: string, game: string, { text, sha256 }: KeptPublic): void {
+  const path = join(folder, publicName(entrant, game, sha256));
+  if (createFile(path, text) || hashAt(path) === sha256) return;
+  throw new NotWritten("What has the public record's name already is not that record, or cannot be read.");
+}
+
+function hashAt(path: string): string | null {
+  try {
+    return sha256Hex(readFileSync(path));
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Every public record in a folder of an entrant's asks about a game, the earliest first, and the name of each file that
@@ -267,16 +293,16 @@ export function publicRecords(folder: string, entrant: string, game: string): { 
   const notUsed: string[] = [];
   for (const name of namesIn(folder).filter((each) => each.startsWith(`${entrant}.${game}.`) && each.endsWith('.json'))) {
     const bytes = readFileSync(join(folder, name));
-    const read = name === publicName(entrant, game, sha256Hex(bytes)) ? readOrNull(bytes.toString('utf8')) : null;
+    const read = name === publicName(entrant, game, sha256Hex(bytes)) ? readOrNull(bytes) : null;
     if (read === null) notUsed.push(name);
     else records.push(read);
   }
   return { records: records.sort((one, other) => one.record.at - other.record.at), notUsed };
 }
 
-function readOrNull(text: string): KeptPublic | null {
+function readOrNull(bytes: Buffer): KeptPublic | null {
   try {
-    return readPublicRecord(text);
+    return readPublicRecord(bytes);
   } catch {
     return null;
   }

@@ -57,11 +57,8 @@ export interface KeepWorld {
 export function keepAsk(home: string, ask: Ask, told: Told, { clock, recorded }: KeepWorld): KeptFiles {
   const folder = askFolder(home, ask.trial);
   const { entrant: { entrant }, game, start } = ask;
-  const open = publicOf(ask, told);
-  if (typeof open !== 'string') {
-    keepPublic(publicFolder(folder), entrant, game, open);
-    recorded();
-  }
+  const open = keepOpen(publicFolder(folder), ask, told);
+  if (typeof open !== 'string') recorded();
   const { path: record, at } = keepRecord(recordsFolder(folder), ask, told, open);
   recorded();
   if (typeof open === 'string') return { record, public: null, noPublic: open, ...NOTHING_KEPT };
@@ -71,9 +68,12 @@ export function keepAsk(home: string, ask: Ask, told: Told, { clock, recorded }:
 
 const NOTHING_KEPT: KeptPicks = { entries: [], answers: [], answeredBefore: [], noEntry: null };
 
-function publicOf(ask: Ask, told: Told): KeptPublic | string {
+/** Keeps the public record of an ask, or says why it has none. */
+function keepOpen(folder: string, ask: Ask, told: Told): KeptPublic | string {
   try {
-    return publicRecordOf(ask, told);
+    const open = publicRecordOf(ask, told);
+    keepPublic(folder, ask.entrant.entrant, ask.game, open);
+    return open;
   } catch (error) {
     if (error instanceof NotWritten) return error.message;
     throw error;
@@ -82,7 +82,7 @@ function publicOf(ask: Ask, told: Told): KeptPublic | string {
 
 /**
  * Makes each entry and each kept answer that is not there from the public records of an entrant's asks about a game.
- * Nothing is made from a file of another content than its name says, and it is named in `notUsed`.
+ * Nothing is made from a file that is no public record or has other bytes than its name says: `notUsed` names it.
  */
 export function mendStopped(home: string, entrant: string, game: string, start: number, clock: () => number): { kept: KeptPicks[]; notUsed: string[] } {
   const { records, notUsed } = publicRecords(publicFolder(answersFolder(home)), entrant, game);

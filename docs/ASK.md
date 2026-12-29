@@ -63,7 +63,9 @@ these texts shows them as plain text. An answer of which a pick would make an en
 too, and so has one that says back a key of the program.
 
 **What is kept**, under `OSPEX_AGENTS_HOME`, in this order, where no file is ever written over:
-- `answers/public/`: one [public record](PUBLIC-RECORD.md) for each ask that reached a call, whatever was answered;
+- `answers/public/`: one [public record](PUBLIC-RECORD.md) for each ask that reached a call, whatever was answered. An
+  ask has none when it would hold a key or a value of another form, or when other bytes have its name already. It then
+  has no entry and no kept answer either, and its own record says why;
 - `answers/records/`: the ask's own record (`ask-record-v2`): the name and SHA-256 of its public record, the entrant's
   row, the prompt's name, version and SHA-256, the input, the last answer, each fault that the check found in it, and
   `tries`. `numbers` has for each market that was asked when its number last changed and when it was last fetched, as
@@ -91,4 +93,5 @@ too, and so has one that says back a key of the program.
 
 **After a stop** of an ask that is no trial, the next one of the same entrant and game first makes each entry and each
 kept answer that is missing from the public records there, byte for byte and with no call. Those markets are not asked
-again. A public record whose bytes do not have the hash in its name is left there, named in a line, and not used.
+again. A public record whose bytes do not have the hash in its name, or are not written as that page says, is left
+there, named in a line, and not used.

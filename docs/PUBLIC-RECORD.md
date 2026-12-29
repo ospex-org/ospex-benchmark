@@ -11,10 +11,17 @@ Nothing here publishes one.
 
 `answers/public/<entrant>.<game>.<SHA-256 of its bytes>.json` under `OSPEX_AGENTS_HOME`, and a trial's in
 `trials/public/`. It is JSON as [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) writes it: one line in UTF-8, with no
-byte-order mark and no line end after the last byte. So anyone can make the same bytes again from the fields.
+byte-order mark and no line end after the last byte. So anyone can make the same bytes again from the fields. RFC 8785
+refuses a text with half of a surrogate pair, and so does this program: such a text gets into no public record.
 
 It is written before every other file of its ask, and never over. An entry is made from these bytes and from nothing
-else. A file whose bytes do not have the hash in its name is left where it is, named in a line, and used for nothing.
+else. A file is left where it is, named in a line, and used for nothing when its bytes do not have the hash in its name,
+are not UTF-8, or are not written as this page says.
+
+Where a file has the name of a new record already, its bytes are read. When they are that record's, the two asks share
+it. When they are not, the file stays as it is, and the ask has no public record, no entry and no kept answer. Its own
+record says why. The same holds for a record that would have a value of another form than the fields below: the reason
+names the field and does not repeat the value.
 
 The whole text is searched for the keys in this program's environment before a byte is written. When one is found there is
 no public record, no entry and no kept answer. The ask's own record says why, and the line that says so repeats no value.
@@ -30,7 +37,7 @@ since 1970, rounded down.
 | `at` | when the ask was made |
 | `author` | the address that the ask's entries stand under, or null for a trial, which has none |
 | `game` | `id`, `league`, `away` and `home`, as the board names them |
-| `read` | `block`, `hash` and `time` of the block that the board was read at |
+| `read` | `block`, `hash` and `time` of the block that the board was read at. The hash is `0x` and 64 small hex digits |
 | `markets` | one row for each market that was asked: `market`; `line`, each team's for a spread and one for a total; `price` of both sides; `taken`, when the number was last fetched; `changed`, when it last moved |
 | `prompt` | `file`, `version` and `sha256` of the prompt |
 | `settings` | `model`, `effort`, `mostOutput` and `mostSearches`: the model that was asked, and how |

@@ -5,13 +5,18 @@ import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { canonicalize } from './canonical.js';
+import type { Ask } from './ask.js';
+import { keepAsk, type KeptFiles } from './askKeep.js';
+import { askTwice } from './askTries.js';
 import type { EntrantRow } from './entrants.js';
-import { heldText, NotWritten } from './entry.js';
+import { heldText, MOST_BYTES, NotWritten } from './entry.js';
+import { marketNumber } from './marketNumber.js';
+import { MOST_PLAYERS } from './modelAnswer.js';
 import { readPrices } from './modelCost.js';
 import { MODEL_ENTRY_FORM } from './modelEntryForm.js';
 import { MODELS } from './modelEntrants.js';
 import { MS_PER_SECOND } from './publicBoard.js';
-import { entryOf, readPublicRecord, type PublicRecord } from './publicRecord.js';
+import { entryOf, picksIn, publicName, publicRecords, readPublicRecord, type KeptPublic, type PublicRecord } from './publicRecord.js';
 import {
   argvOf,
   ask,
@@ -30,6 +35,7 @@ import {
   readJson,
   scored,
   SEARCH,
+  STAMP,
   streamOf,
   USED,
 } from './testFixtures/askBench.js';
@@ -40,48 +46,24 @@ const EXAMPLES = fileURLToPath(new URL('../fixtures/entries/', import.meta.url))
 const GOOD = JSON.stringify(PISTONS_ANSWER);
 const MODEL = MODELS.find(({ entrant }) => entrant === SEARCH)?.model ?? '';
 const START_MS = Date.parse('2026-12-28T00:00:00Z');
-const OF_THE_MODEL = readdirSync(EXAMPLES).filter((name) => name.startsWith('model-'));
 
-type ModelEntry = Record<string, unknown> & {
-  author: string;
-  game: PublicRecord['game'];
-  market: MarketKey;
-  read: { block: number; taken: number; time: number };
-  asked: { prompt: string; record: string };
-};
+/**
+ * The formats' own examples of a model's entry. They show the form and nothing else: none of them was made from a public
+ * record, and none is made up for them here. No answer could give `model-largest-in-plain-letters` or
+ * `model-of-4096-bytes`: their closes are no half points.
+ */
+const OF_THE_FORMATS = readdirSync(EXAMPLES).filter((name) => name.startsWith('model-'));
+
+type ModelEntry = Record<string, unknown> & { author: string; asked: { prompt: string; record: string } };
 
 const textAt = (bench: Bench, path: string): string => readFileSync(join(bench.home, path), 'utf8');
-const sha256Of = (text: string): string => createHash('sha256').update(text).digest('hex');
-const openIn = (bench: Bench, folder = 'answers'): PublicRecord => readPublicRecord(textAt(bench, publicIn(bench, folder)[0] ?? '')).record;
+const sha256Of = (bytes: string | Buffer): string => createHash('sha256').update(bytes).digest('hex');
+const openAt = (bench: Bench, path: string): KeptPublic => readPublicRecord(readFileSync(join(bench.home, path)));
+const openIn = (bench: Bench, folder = 'answers'): PublicRecord => openAt(bench, publicIn(bench, folder)[0] ?? '').record;
 
-/** The public record from which an example of the formats would come, with nothing in it that the example does not say. */
-function recordBehind(entry: ModelEntry): PublicRecord {
-  const { author, game, market, line, price, read, asked, players, goalies, closeLine, closePrice, format: _, units: __, ...pick } = entry;
-  const on = { market, ...(line === undefined ? {} : { line }), price, taken: read.taken, changed: read.taken } as PublicRecord['markets'][number];
-  return {
-    version: 'public-ask-v1',
-    at: read.time,
-    author,
-    game,
-    read: { block: read.block, hash: '0x00', time: read.time },
-    markets: [on],
-    prompt: { file: 'full-v1.txt', version: 'v1', sha256: asked.prompt },
-    settings: { model: 'made-up', effort: 'medium', mostOutput: 1, mostSearches: 0 },
-    input: { version: 'game-input-v3', text: '' },
-    tries: [],
-    notAgain: null,
-    stoppedBefore: [],
-    answer: { version: 'answer-v1', said: { facts: { players, ...(goalies === undefined ? {} : { goalies }) }, picks: { [market]: { ...pick, close: closeLine ?? closePrice } } } },
-    cost: { usd: null },
-  };
-}
-
-/** Their close is no half point, and an answer's is always one. */
-const NOT_FROM_AN_ANSWER = ['model-largest-in-plain-letters.entry', 'model-of-4096-bytes.entry'];
-
-test("the formats' own examples of a model's entry: the folder holds seven, and each one fits the form here to the byte", () => {
-  assert.equal(OF_THE_MODEL.length, 7);
-  for (const name of OF_THE_MODEL) {
+test("the formats' own examples of a model's entry: the folder holds seven, and each one is taken and written back to the byte", () => {
+  assert.equal(OF_THE_FORMATS.length, 7);
+  for (const name of OF_THE_FORMATS) {
     const text = readFileSync(join(EXAMPLES, name), 'utf8');
     assert.equal(heldText(MODEL_ENTRY_FORM, JSON.parse(text)), text, name);
   }
@@ -128,13 +110,46 @@ for (const [name, example, within, beyond] of BOUNDS) {
   });
 }
 
-for (const name of OF_THE_MODEL.filter((each) => !NOT_FROM_AN_ANSWER.includes(each))) {
-  test(`the formats' own example, made again from its public record alone, byte for byte: ${name}`, () => {
-    const text = readFileSync(join(EXAMPLES, name), 'utf8');
-    const entry = JSON.parse(text) as ModelEntry;
-    assert.equal(entryOf({ text: '', sha256: entry.asked.record, record: recordBehind(entry) }, entry.market), text);
+const ASKS = fileURLToPath(new URL('../fixtures/public-asks/', import.meta.url));
+const ASKED = 'made-up-model';
+const MARKETS_OF_AN_ASK = 2;
+
+/**
+ * Asks of a made-up model, by their games, as `ask` wrote them: the file of each one's public record, with the file of
+ * each entry that was made from it beside it. Each reaches another edge of what an ask can say.
+ */
+const PAIRS: Record<string, string> = {
+  [PISTONS]: 'a spread and a total',
+  [CANADIENS]: 'a moneyline and a total, with one goalie not known',
+  '781': 'entries as long as one can be',
+  '763': 'the least that an answer can say, after a call that gave none',
+};
+const pairedEntries = (): string[] => readdirSync(ASKS).filter((name) => name.endsWith('.entry'));
+
+for (const [game, what] of Object.entries(PAIRS)) {
+  test(`never an entry with other bytes than its public record alone gives: the file of a record, read as \`ask\` reads it, gives each entry that is kept beside it, byte for byte: ${what}`, () => {
+    const { records, notUsed } = publicRecords(ASKS, ASKED, game);
+    const [open] = records;
+    assert.ok(open !== undefined && records.length === 1);
+    assert.deepEqual(notUsed, []);
+    const made = Object.fromEntries(picksIn(open).map((market) => [`${ASKED}.${game}.${market}.entry`, Buffer.from(entryOf(open, market))]));
+    const kept = pairedEntries().filter((name) => name.startsWith(`${ASKED}.${game}.`));
+    assert.deepEqual(made, Object.fromEntries(kept.map((name) => [name, readFileSync(join(ASKS, name))])));
+    assert.equal(kept.length, MARKETS_OF_AN_ASK);
   });
 }
+
+test('the asks beside their entries reach the edges of what one can say, and no file there is left out of the case above', () => {
+  assert.equal(readdirSync(ASKS).length, Object.keys(PAIRS).length + pairedEntries().length);
+  assert.equal(pairedEntries().length, MARKETS_OF_AN_ASK * Object.keys(PAIRS).length);
+  const entries = pairedEntries().map((name) => readFileSync(join(ASKS, name)));
+  const said = entries.map((bytes) => JSON.parse(bytes.toString('utf8')) as Fields & { players: unknown[] });
+  assert.deepEqual([...new Set(said.map(({ market }) => market))].sort(), ['moneyline', 'spread', 'total']);
+  assert.deepEqual([Math.min(...said.map(({ players }) => players.length)), Math.max(...said.map(({ players }) => players.length))], [0, MOST_PLAYERS]);
+  assert.equal(entries.filter(({ length }) => length === MOST_BYTES).length, MARKETS_OF_AN_ASK);
+  assert.ok(said.some(({ goalies }) => goalies !== undefined));
+  assert.ok(said.some(({ driver }) => driver === 'none'));
+});
 
 test("never an entry with other bytes than its public record alone gives: every entry of an ask is made again from that file, and names the file's SHA-256", () =>
   Bench.use(async (bench) => {
@@ -145,7 +160,7 @@ test("never an entry with other bytes than its public record alone gives: every 
       assert.equal(basename(path), `${SEARCH}.${game}.${sha256Of(text)}.json`);
       for (const market of Object.keys(answer.picks) as MarketKey[]) {
         const entry = textAt(bench, `answers/${SEARCH}.${game}.${market}.entry`);
-        assert.equal(entryOf(readPublicRecord(text), market), entry);
+        assert.equal(entryOf(openAt(bench, path), market), entry);
         const { author, asked } = JSON.parse(entry) as ModelEntry;
         assert.deepEqual([author, asked.record], [MODEL_ADDRESSES[SEARCH], sha256Of(text)]);
       }
@@ -240,7 +255,7 @@ test("the provider's name for its model is there as a plain token, and any other
       const body = streamOf(GOOD).replace(`"model":"${MODEL}"`, `"model":${JSON.stringify(name)}`);
       const clock = (): number => CAPTURED_AT_MS + index * MS_PER_SECOND;
       assert.equal((await ask(bench, argvOf(PISTONS, SEARCH, '--trial'), { ...scored(bench), clock, call: provider({ body }).call })).code, 0, name);
-      const [open] = publicIn(bench, 'trials').map((path) => readPublicRecord(textAt(bench, path)).record).filter(({ at }) => at === clock() / MS_PER_SECOND);
+      const [open] = publicIn(bench, 'trials').map((path) => openAt(bench, path).record).filter(({ at }) => at === clock() / MS_PER_SECOND);
       assert.deepEqual([open?.tries[0]?.model, open?.tries[0]?.usd], [kept, null], name);
     }
   }));
@@ -255,7 +270,61 @@ test('what is not known is null and never zero: the tokens, the searches and the
     const counted = JSON.stringify(USED.server_tool_use);
     await ask(bench, argvOf(PISTONS, PLAIN), { ...scored(bench), call: provider({ body: streamOf(GOOD).replace(counted, '{}') }).call });
     const plain = publicIn(bench).find((path) => path.includes(PLAIN)) ?? '';
-    assert.deepEqual(readPublicRecord(textAt(bench, plain)).record.tries.map(({ searches, usd }) => [searches, usd]), [[null, null]]);
+    assert.deepEqual(openAt(bench, plain).record.tries.map(({ searches, usd }) => [searches, usd]), [[null, null]]);
+  }));
+
+/** What is kept of an ask with a good answer that is made by hand, so that `change` can put in what no board may give. */
+async function keptOfAsk(bench: Bench, change: Partial<Ask>): Promise<KeptFiles> {
+  const [entrant] = MODELS;
+  assert.ok(entrant);
+  const game = gameOf(changed('nba', () => undefined), PISTONS);
+  const asked = (['spread', 'total'] as const).map((market) => {
+    const number = marketNumber(game, market);
+    assert.ok(typeof number !== 'string');
+    return { market, number };
+  });
+  const prompt = { file: 'full-v1.txt', version: 'v1', isDraft: false, sha256: '0'.repeat(64), text: 'Made up.' };
+  const made: Ask = { entrant, author: MODEL_ADDRESSES[SEARCH] ?? null, game: PISTONS, league: 'nba', away: 'Away', home: 'Home', start: START_MS, block: BLOCK, asked, prompt, input: 'Made up.', at: CAPTURED_AT_MS, trial: false, ...change };
+  const clock = (): number => made.at;
+  const tried = await askTwice(made, 'a-made-up-key', { call: provider(GOOD).call, prices: {}, clock });
+  return keepAsk(bench.home, made, { ...tried, stoppedBefore: [] }, { clock, recorded: () => undefined });
+}
+
+/** Texts that are not a block's hash as the chain writes one. */
+const NO_HASHES = ['', 'A made-up text of the board.', BLOCK.hash.slice(2), BLOCK.hash.slice(0, -1), `${BLOCK.hash}0`, BLOCK.hash.toUpperCase(), `${BLOCK.hash}\n`];
+const NOT_WHOLE = 'a text that is not whole Unicode';
+
+const NOT_PUBLIC: [string, Partial<Ask>, string][] = [
+  ...NO_HASHES.map((hash): [string, Partial<Ask>, string] => [`a block's hash of another form, ${JSON.stringify(hash)}`, { block: { ...BLOCK, hash } }, 'read.hash']),
+  ["half of a pair in a block's hash", { block: { ...BLOCK, hash: `${BLOCK.hash.slice(0, -1)}\ud83c` } }, `read.hash, ${NOT_WHOLE}`],
+  ['half of a pair in a text', { input: 'a\ud83cb' }, NOT_WHOLE],
+];
+for (const [name, change, place] of NOT_PUBLIC) {
+  test(`never a public record with ${name}: nothing public is written, the ask has its own record with the reason, and no entry and no kept answer`, () =>
+    Bench.use(async (bench) => {
+      const why = `The public record would have another form (${place}).`;
+      const { record, ...kept } = await keptOfAsk(bench, change);
+      assert.deepEqual(kept, { public: null, noPublic: why, entries: [], answers: [], answeredBefore: [], noEntry: null });
+      assert.deepEqual(filesUnder(bench).map(dirname), ['answers/records']);
+      assert.deepEqual(readJson(record)['public'], { file: null, why });
+    }));
+}
+
+test('an ask that is made by hand is kept whole, also with a pair in a text', () =>
+  Bench.use(async (bench) => {
+    const { noPublic, entries, answers } = await keptOfAsk(bench, { input: 'a\u{1F3C0}b' });
+    assert.deepEqual([noPublic, entries.length, answers.length, openIn(bench).input.text], [null, 2, 2, 'a\u{1F3C0}b']);
+  }));
+
+test("never a text of the board in the place of a block's hash: nothing is public, no pick is kept, and no line repeats it", () =>
+  Bench.use(async (bench) => {
+    const text = 'A made-up text of the board.';
+    bench.board = capturedBoard();
+    bench.board.nba[0] = page(changed('nba', (listing) => Object.assign(listing, { block: { ...listing.block, hash: text } })));
+    const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider(GOOD).call });
+    assert.equal(end.code, 1);
+    assert.deepEqual(filesUnder(bench).filter((path) => !path.startsWith('answers/records/')), []);
+    assert.ok(![...end.out, ...end.err].some((line) => line.includes(text)));
   }));
 
 const KEY = '12341234';
@@ -272,40 +341,100 @@ test('never a public record that holds a key: nothing public is written, the ask
     assert.ok(!textAt(bench, files[0] ?? '').includes(KEY));
   }));
 
-test('never a public record written over: a file that has its name stays as it is', () =>
-  Bench.use(async (bench) => {
-    const over = { ...scored(bench), call: provider('{}').call };
-    assert.equal((await ask(bench, argvOf(PISTONS), over)).code, 1);
-    const [path = ''] = publicIn(bench);
-    writeFileSync(join(bench.home, path), 'other bytes');
-    assert.equal((await ask(bench, argvOf(PISTONS), over)).code, 1);
-    assert.deepEqual([publicIn(bench), textAt(bench, path)], [[path], 'other bytes']);
-  }));
-
-/** Changes to a public record that leave its name. */
-const NOT_ITS_BYTES: Record<string, (text: string) => string> = {
-  'half of it': (text) => text.slice(0, text.length / 2),
-  nothing: () => '',
-  'another side': (text) => text.replace('"side":"away"', '"side":"home"'),
-  'a line end more': (text) => `${text}\n`,
+/** Changes to the bytes of a public record, none of which leaves the bytes that its name says. */
+const NOT_ITS_BYTES: Record<string, (bytes: Buffer) => Buffer> = {
+  'half of it': (bytes) => bytes.subarray(0, bytes.length / 2),
+  nothing: () => Buffer.alloc(0),
+  'another side': (bytes) => withText(bytes, '"side":"away"', '"side":"home"'),
+  'a line end more': (bytes) => Buffer.from(`${bytes.toString('utf8')}\n`),
 };
-for (const [name, change] of Object.entries(NOT_ITS_BYTES)) {
-  test(`never an entry or a kept answer from a public record whose bytes do not have the hash in its name: it is left and named in a line, and the market is asked: ${name}`, () =>
+
+const NEVER_IN_UTF_8 = 0xff;
+
+/** Changes after which the bytes are no public record, whatever name they get. */
+const NO_RECORD: Record<string, (bytes: Buffer) => Buffer> = {
+  'half of it': (bytes) => bytes.subarray(0, bytes.length / 2),
+  'a byte that is not UTF-8': (bytes) => {
+    const changed = Buffer.from(bytes);
+    changed[bytes.indexOf('Made up for a test.')] = NEVER_IN_UTF_8;
+    return changed;
+  },
+  'half of a pair under an escape': (bytes) => withText(bytes, '"text":"', '"text":"\\ud83c'),
+  "a text in the place of a block's hash": (bytes) => withText(bytes, BLOCK.hash, 'A made-up text of the board.'),
+};
+
+function withText(bytes: Buffer, old: string, other: string): Buffer {
+  const text = bytes.toString('utf8');
+  assert.ok(text.includes(old), old);
+  return Buffer.from(text.replace(old, other));
+}
+
+const notUsedLine = (name: string): string => `The public record ${name} is not used: its bytes are not those that its name says, or are no public record.`;
+
+/** Asks a game, and leaves of what was kept the public record alone, with other bytes and under the name that `named` gives them. */
+async function onlyRecordLeft(bench: Bench, over: object, change: (bytes: Buffer) => Buffer, named: (path: string, bytes: Buffer) => string): Promise<{ path: string; bytes: Buffer }> {
+  assert.equal((await ask(bench, argvOf(PISTONS), { ...over, call: provider(GOOD).call })).code, 0);
+  const [kept = ''] = publicIn(bench);
+  const bytes = change(readFileSync(join(bench.home, kept)));
+  const path = named(kept, bytes);
+  rmSync(join(bench.home, 'answers'), { recursive: true });
+  mkdirSync(dirname(join(bench.home, path)), { recursive: true });
+  writeFileSync(join(bench.home, path), bytes);
+  return { path, bytes };
+}
+
+const asItWas = (path: string): string => path;
+const byItsBytes = (path: string, bytes: Buffer): string => `${dirname(path)}/${publicName(SEARCH, PISTONS, sha256Of(bytes))}`;
+
+const NOT_USED = [
+  ...Object.entries(NOT_ITS_BYTES).map(([name, change]) => ({ name: `whose bytes do not have the hash in its name: ${name}`, change, named: asItWas })),
+  ...Object.entries(NO_RECORD).map(([name, change]) => ({ name: `that is none, though its name has the hash of its bytes: ${name}`, change, named: byItsBytes })),
+];
+for (const { name, change, named } of NOT_USED) {
+  test(`never an entry or a kept answer from a public record ${name}. It is left and named in a line, and the market is asked`, () =>
     Bench.use(async (bench) => {
       const over = scored(bench);
-      assert.equal((await ask(bench, argvOf(PISTONS), { ...over, call: provider(GOOD).call })).code, 0);
-      const [path = ''] = publicIn(bench);
-      const bytes = change(textAt(bench, path));
-      rmSync(join(bench.home, 'answers'), { recursive: true });
-      mkdirSync(dirname(join(bench.home, path)), { recursive: true });
-      writeFileSync(join(bench.home, path), bytes);
+      const { path, bytes } = await onlyRecordLeft(bench, over, change, named);
       const { call, sent } = provider(GOOD.replace('"side":"away"', '"side":"home"'));
       const end = await ask(bench, argvOf(PISTONS), { ...over, clock: () => CAPTURED_AT_MS + 5000, call });
-      assert.deepEqual([end.code, end.err, sent.length], [0, [`The public record ${basename(path)} is not used: its bytes are not those that its name says.`], 1]);
-      assert.deepEqual([textAt(bench, path), publicIn(bench).length], [bytes, 2]);
-      assert.equal((JSON.parse(textAt(bench, `answers/${SEARCH}.769.spread.entry`)) as ModelEntry)['side'], 'home');
+      assert.deepEqual([end.code, end.err, sent.length], [0, [notUsedLine(basename(path))], 1]);
+      assert.deepEqual([readFileSync(join(bench.home, path)), publicIn(bench).length], [bytes, 2]);
+      const { side, asked } = JSON.parse(textAt(bench, `answers/${SEARCH}.769.spread.entry`)) as ModelEntry;
+      assert.deepEqual([side, publicIn(bench).includes(`answers/public/${publicName(SEARCH, PISTONS, asked.record)}`)], ['home', true]);
     }));
 }
+
+const NAME_TAKEN = "What has the public record's name already is not that record, or cannot be read.";
+
+for (const [name, change] of Object.entries(NOT_ITS_BYTES)) {
+  test(`never an entry or a kept answer that names a public record whose name other bytes have: they stay as they are, and the ask has its own record with the reason: ${name}`, () =>
+    Bench.use(async (bench) => {
+      const over = scored(bench);
+      const { path, bytes } = await onlyRecordLeft(bench, over, change, asItWas);
+      const end = await ask(bench, argvOf(PISTONS), { ...over, call: provider(GOOD).call });
+      assert.deepEqual([end.code, end.err], [1, [notUsedLine(basename(path)), `No pick is kept. ${NAME_TAKEN}`]]);
+      const own = `answers/records/${SEARCH}.769.${STAMP}.json`;
+      assert.deepEqual([filesUnder(bench), readFileSync(join(bench.home, path))], [[path, own], bytes]);
+      assert.deepEqual(readJson(join(bench.home, own))['public'], { file: null, why: NAME_TAKEN });
+    }));
+}
+
+test('the same public record twice is one file, and both asks name it and have their picks', () =>
+  Bench.use(async (bench) => {
+    const over = { ...scored(bench), call: provider(GOOD).call };
+    const first = await ask(bench, argvOf(PISTONS, SEARCH, '--trial'), over);
+    const filesOfOne = filesUnder(bench).length - 1;
+    const second = await ask(bench, argvOf(PISTONS, SEARCH, '--trial'), over);
+    for (const end of [first, second]) assert.deepEqual([end.code, end.err], [0, []]);
+    const [path = '', ...others] = publicIn(bench, 'trials');
+    assert.deepEqual(others, []);
+    const named = filesUnder(bench).filter((each) => each !== path).map((each) => {
+      const { public: open, record } = readJson(join(bench.home, each)) as { public?: { file: string }; record?: { file: string } };
+      return (open ?? record)?.file;
+    });
+    assert.deepEqual(named, Array(filesOfOne + filesOfOne).fill(`public/${basename(path)}`));
+    assert.ok(filesOfOne > MARKETS_OF_AN_ASK);
+  }));
 
 test('never a public record of another game or another entrant used for a pick: each ask makes its own', () =>
   Bench.use(async (bench) => {
@@ -421,8 +550,8 @@ test('never a public record read that is written in another way than its fields 
   Bench.use(async (bench) => {
     await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider(GOOD).call });
     const text = textAt(bench, publicIn(bench)[0] ?? '');
-    assert.equal(readPublicRecord(text).text, text);
+    assert.deepEqual(readPublicRecord(Buffer.from(text)), { text, sha256: sha256Of(text), record: JSON.parse(text) });
     for (const other of [`${text}\n`, `\ufeff${text}`, JSON.stringify(JSON.parse(text), null, 1), text.replace('{', '{"more":1,'), text.replace('"public-ask-v1"', '"public-ask-v2"')]) {
-      assert.throws(() => readPublicRecord(other));
+      assert.throws(() => readPublicRecord(Buffer.from(other)));
     }
   }));
