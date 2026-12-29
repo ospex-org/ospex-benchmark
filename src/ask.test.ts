@@ -10,7 +10,7 @@ import { PROVIDER } from './modelCall.js';
 import { MODELS } from './modelEntrants.js';
 import { readPrompt } from './promptFile.js';
 import type { BoardGame } from './publicBoard.js';
-import { ask, EACH_STRUCK_OUT, escaped, EVERY_KEY, KEYS, PART_OF_A_KEY, PLAIN, PROMPTS, scored, SEARCH, STRUCK_OUT, type AskEnd } from './testFixtures/askBench.js';
+import { ask, EACH_STRUCK_OUT, EVERY_KEY, KEYS, PART_OF_A_KEY, PLAIN, PROMPTS, scored, SEARCH, startEscaped, STRUCK_OUT, type AskEnd } from './testFixtures/askBench.js';
 import { pathsUsed } from './testFixtures/pathsUsed.js';
 import { Bench, capturedBoard, changed, ended, gameOf, page, type League, type Listing } from './testFixtures/picksBench.js';
 import { namesIt, reachedFrom } from './testFixtures/sourceReader.js';
@@ -235,6 +235,11 @@ const NOT_WHOLE: [Market, Numbers, string][] = [
   ['spread', { changedAt: '2026-12-28T00:00:00+99:00' }, `changedAt: ${NO_INSTANT}`],
   ['moneyline', { changedAt: '2026-12-28T00:00:00-24:00' }, `changedAt: ${NO_INSTANT}`],
   ['total', { changedAt: '2026-12-28T00:00:00+05:60' }, `changedAt: ${NO_INSTANT}`],
+  ['spread', { pollCapturedAt: undefined }, 'pollCapturedAt: Required'],
+  ['total', { pollCapturedAt: null }, 'pollCapturedAt: Expected string, received null'],
+  ['spread', { pollCapturedAt: 1766860309000 }, 'pollCapturedAt: Expected string, received number'],
+  ['total', { pollCapturedAt: 'yesterday' }, 'pollCapturedAt: Invalid datetime'],
+  ['moneyline', { pollCapturedAt: '2026-12-28T00:00:00+99:00' }, `pollCapturedAt: ${NO_INSTANT}`],
   ['moneyline', { homeOddsAmerican: null }, `homeOddsAmerican: ${NO_NUMBER}`],
   ['moneyline', { awayOddsAmerican: 50 }, `awayOddsAmerican: ${NOT_A_PRICE}`],
   ['total', { overOddsAmerican: null }, `overOddsAmerican: ${NO_NUMBER}`],
@@ -530,13 +535,23 @@ test('a game that the board does not give is not asked: absent, of another leagu
     assert.match(await said(BLAZERS_AT_PISTONS), /^The board was not read: nba: a page failed \(.*503.*\)\.$/);
   }));
 
+const UNSEEN_FAULT = 'it holds a character that cannot be seen';
+const withTeams = (names: { home?: string; away?: string }) => (game: BoardGame): unknown =>
+  (game.identity = { shown: true, value: { home: PISTONS_INPUT.home, away: PISTONS_INPUT.away, ...names } });
+/** The whole of what is said of a team's name that is not sent, which holds no part of the name. */
+const nameRefused = (side: string, why: string): RegExp =>
+  new RegExp(`^The board's entry of game 769 has another form \\(identity\\.value\\.${side}: ${why}\\)\\.$`);
+
 /** Entries that cannot be read: each stops the ask, and leaves `picks` as it was. */
 const UNREADABLE: Record<string, { change: (game: BoardGame) => void; words: RegExp }> = {
   'no start': { change: (game) => delete game.start, words: /another form \(start: Required\)/ },
   'a start that is no number': { change: (game) => (game.start = 'soon'), words: /another form \(start: / },
   'no teams': { change: (game) => delete game.identity, words: /another form \(identity: / },
   'teams that are not shown': { change: (game) => (game.identity = { shown: false, why: 'chain' }), words: /does not show the teams of game 769 \(chain\)/ },
-  'a team with no name': { change: (game) => (game.identity = { shown: true, value: { home: '', away: 'x' } }), words: /another form \(identity\.value\.home: / },
+  'a team with no name': { change: withTeams({ home: '' }), words: /another form \(identity\.value\.home: a name is not empty\)\.$/ },
+  'a name of 61 characters': { change: withTeams({ away: 'a'.repeat(61) }), words: nameRefused('away', 'at most 60 characters') },
+  'a name with a line break': { change: withTeams({ home: 'Detroit\nPistons' }), words: nameRefused('home', UNSEEN_FAULT) },
+  'a name with a mark that turns the reading direction': { change: withTeams({ away: 'Portland \u202eTrail Blazers' }), words: nameRefused('away', UNSEEN_FAULT) },
 };
 
 for (const [name, { change, words }] of Object.entries(UNREADABLE)) {
@@ -550,6 +565,15 @@ for (const [name, { change, words }] of Object.entries(UNREADABLE)) {
       assert.equal(bench.calls().length, 6);
     }));
 }
+
+test("a team's name is sent as the board writes it: at its most characters, and in the letters of any script", () =>
+  Bench.use(async (bench) => {
+    for (const [home, away] of [['a'.repeat(60), 'b'.repeat(60)], ["Žalgiris O'Néill", '山田 Имя']] as const) {
+      changeGame(bench, 'nba', BLAZERS_AT_PISTONS, withTeams({ home, away }));
+      const end = await show(bench, BLAZERS_AT_PISTONS);
+      assert.deepEqual([end.code, end.err, inputOf(end)], [0, [], { ...PISTONS_INPUT, home, away }]);
+    }
+  }));
 
 test('never a prompt sent changed: its text is its bytes, its SHA-256 is of them, and a file that is not UTF-8 is refused', () =>
   Bench.use(async (bench) => {
@@ -662,23 +686,28 @@ test("never a provider's key printed or sent: with each one set, the command pri
 test("never a provider's key printed: with each one set, a board that says them back has each struck out, on both streams", () =>
   Bench.use(async (bench) => {
     bench.environment = KEYS;
-    openWithHome(bench, EVERY_KEY);
-    const shown = await runOf(bench, '--show');
-    assert.deepEqual([shown.code, shown.err], [0, '']);
-    assert.equal((JSON.parse(shown.out.slice(shown.out.indexOf('\n{'))) as { home: string }).home, EACH_STRUCK_OUT);
+    for (const key of Object.values(KEYS)) {
+      openWithHome(bench, key);
+      const shown = await runOf(bench, '--show');
+      assert.deepEqual([shown.code, shown.err], [0, '']);
+      assert.equal((JSON.parse(shown.out.slice(shown.out.indexOf('\n{'))) as { home: string }).home, STRUCK_OUT);
+      assert.doesNotMatch(shown.out, PART_OF_A_KEY);
+    }
     bench.board = { ...capturedBoard(), nba: [{ status: 200, body: { shown: false, why: EVERY_KEY } }] };
     const unread = await runOf(bench, '--show');
     assert.deepEqual(unread, { code: 1, out: '', err: `The board was not read: nba: an answer was not shown (${EACH_STRUCK_OUT}).\n` });
-    assert.doesNotMatch(shown.out + unread.err, PART_OF_A_KEY);
+    assert.doesNotMatch(unread.err, PART_OF_A_KEY);
   }));
 
 test("never a provider's key printed: a board that says them back under escapes has the whole text struck out, on both streams", () =>
   Bench.use(async (bench) => {
     bench.environment = KEYS;
-    openWithHome(bench, escaped(EVERY_KEY));
-    const shown = await runOf(bench, '--show');
-    assert.deepEqual([shown.code, shown.err, shown.out.split('\n').slice(2)], [0, '', [STRUCK_OUT, '']]);
-    bench.board = { ...capturedBoard(), nba: [{ status: 200, body: { shown: false, why: escaped('a-made-up-key').slice(0, 6) + EVERY_KEY.slice(1) } }] };
+    for (const key of Object.values(KEYS)) {
+      openWithHome(bench, startEscaped(key));
+      const shown = await runOf(bench, '--show');
+      assert.deepEqual([shown.code, shown.err, shown.out.split('\n').slice(2)], [0, '', [STRUCK_OUT, '']]);
+    }
+    bench.board = { ...capturedBoard(), nba: [{ status: 200, body: { shown: false, why: startEscaped(EVERY_KEY) } }] };
     assert.deepEqual(await runOf(bench, '--show'), { code: 1, out: '', err: `${STRUCK_OUT}\n` });
   }));
 

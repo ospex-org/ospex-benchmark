@@ -14,7 +14,8 @@ names is never changed: a change is a new file with a new version. An answer to 
 
 **The input** (`game-input-v2`) is JSON, and the same for both entrants when they are asked the same markets from the
 same read of the public board. No number of our own book is in it, and no time in it is of this machine's clock:
-- `league`, `away`, `home`: the game's league and its two teams, as the board names them;
+- `league`, `away`, `home`: the game's league and its two teams, as the board names them. A team's name holds to the
+  form of a name in an answer, below: a game with one that does not is not asked;
 - `now`: the time of the block that the board was read at, in US Eastern time;
 - `start`, `startsIn`: the game's start on the board, and how long it is from `now`, in whole minutes rounded down;
 - `markets`: the spread or, in the NHL, the moneyline, and the total, each with the market's number from the board:
@@ -25,9 +26,10 @@ same read of the public board. No number of our own book is in it, and no time i
 - `notebook` and `sheet`: two places for later, with the version `none`.
 
 A market is asked when its number is whole and it has no kept answer yet; in a trial, whenever its number is whole. It is
-whole when the board shows both prices, each a whole number at or beyond 100 either way, when it last changed, and the
-line in whole tenths of a point: for a spread two lines that mirror each other, and for a total one above 0. What our own
-book holds plays no part. A game that has started is not asked. Whatever is left out is said with its reason.
+whole when the board shows both prices, each a whole number at or beyond 100 either way, when it last changed and when it
+was last fetched, and the line in whole tenths of a point: for a spread two lines that mirror each other, and for a total
+one above 0. No market is left out because its number is old, and what our own book holds plays no part. A game that has
+started is not asked. Whatever is left out is said with its reason.
 
 **The call** goes to `https://api.anthropic.com/v1/messages` with the key in `ANTHROPIC_API_KEY`, at effort `medium` and
 with at most 32,000 tokens out. No call is made while another `ask` of the same entrant and game runs, when a folder
@@ -54,7 +56,9 @@ so does markup: whatever shows these texts shows them as plain text.
 
 **What is kept**, under `OSPEX_AGENTS_HOME`, where no record and no answer is ever written over:
 - `answers/records/`: one record (`ask-record-v2`) for each ask, whatever was answered: the entrant's row, the prompt's
-  name, version and SHA-256, the input, the last answer, each fault that the check found in it, and `tries`. A try holds
+  name, version and SHA-256, the input, the last answer, each fault that the check found in it, and `tries`. `numbers`
+  has for each market that was asked when its number last changed and when it was last fetched, as the board writes the
+  two. A try holds
   the request without its key, the provider's id for the call, the seconds, and in `used` the tokens and searches as the
   provider counts them. Of that count `used` has the whole numbers, the plain words (small letters, digits and
   underscores, 64 at most), `null`, `true` and `false`, each under a name that is a plain word, and `usedLeftOut` says how
