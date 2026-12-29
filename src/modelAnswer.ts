@@ -34,7 +34,8 @@ const TEAMS = SIDES_OF_MARKET.spread;
 /** A text of an answer: its length is bounded and it stays on its line. It can hold markup, so a page shows it as plain text. */
 const textForm = (most: number) =>
   z.string().max(most, `at most ${most} characters`).refine((text) => !UNSEEN.test(text), 'it holds a character that cannot be seen');
-const nameForm = textForm(NAME_LENGTH).refine((name) => name.trim() !== '', 'a name is not empty');
+/** A name that a model says, or is shown: not empty, of a bounded length, and with no character that cannot be seen. */
+export const nameForm = textForm(NAME_LENGTH).refine((name) => name.trim() !== '', 'a name is not empty');
 const chanceForm = z.number().min(0).max(1);
 const ratingForm = z.literal([LOWEST_RATING, 2, 3, 4, 5]);
 const wordsForm = (most: number, length: number) => textForm(length).refine((text) => isWithin(wordsOf(text), most), `1 to ${most} words`);

@@ -81,6 +81,7 @@ function recordText({ entrant, game, block, asked, prompt, input }: Ask, at: num
     game,
     markets: asked.map(({ market }) => market),
     block,
+    numbers: Object.fromEntries(asked.map(({ market, number }) => [market, number.asWritten])),
     prompt: { file: prompt.file, version: prompt.version, sha256: prompt.sha256 },
     given: { search: entrant.search, sheet: NOT_GIVEN, notebook: NOT_GIVEN },
     input: { version: GAME_INPUT_VERSION, sent: input },

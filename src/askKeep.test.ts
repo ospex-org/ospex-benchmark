@@ -48,7 +48,7 @@ import {
   type AskEnd,
 } from './testFixtures/askBench.js';
 import { pathsUsed } from './testFixtures/pathsUsed.js';
-import { Bench, CAPTURED_AT_MS } from './testFixtures/picksBench.js';
+import { Bench, CAPTURED_AT_MS, capturedBoard, changed, gameOf, page } from './testFixtures/picksBench.js';
 
 const RATINGS = ['valuation', 'trend', 'consensus', 'news', 'softness'];
 const NOTHING_MOVES = { valuation: 1, trend: 1, consensus: 1, news: 1, softness: 1, driver: 'none' };
@@ -57,6 +57,16 @@ const askAnswered = (bench: Bench, game: string, answer: unknown, over: Partial<
   ask(bench, argvOf(game), { ...scored(bench), call: provider(JSON.stringify(answer)).call, ...over });
 
 const sha256Of = (path: string): string => createHash('sha256').update(readFileSync(path)).digest('hex');
+
+/** When the board says that each number of a game last changed, and when it last fetched it, as the captured page writes the two. */
+const PISTONS_TIMES = {
+  spread: { changedAt: '2026-12-27T18:29:50.717+00:00', pollCapturedAt: '2026-12-27T18:31:50.732+00:00' },
+  total: { changedAt: '2026-12-27T15:29:45.798+00:00', pollCapturedAt: '2026-12-27T18:31:50.802+00:00' },
+};
+const CANADIENS_TIMES = {
+  moneyline: { changedAt: '2026-12-27T17:19:51.946+00:00', pollCapturedAt: '2026-12-27T18:31:53.813+00:00' },
+  total: { changedAt: '2026-12-27T17:19:52.194+00:00', pollCapturedAt: '2026-12-27T18:31:53.987+00:00' },
+};
 
 test('what is sent: the bytes of the prompt, the input that --show prints, the model and its search, for both ways of entering', () =>
   Bench.use(async (bench) => {
@@ -102,6 +112,7 @@ test('what is kept of an ask: its record, whole', () =>
       game: PISTONS,
       markets: ['spread', 'total'],
       block: BLOCK,
+      numbers: PISTONS_TIMES,
       prompt: { file: 'full-v1.txt', version: 'v1', sha256: sha256Of(join(over.prompts, 'full-v1.txt')) },
       given: { search: { on: true, most: 5 }, sheet: 'none', notebook: 'none' },
       input: { version: 'game-input-v3', sent: shown.out.at(-1) },
@@ -129,6 +140,45 @@ test('what is kept of an ask: its record, whole', () =>
       check: { passed: true, faults: [] },
       cost: COST,
     });
+  }));
+
+const recordOf = (bench: Bench, game: string): Record<string, unknown> => readJson(join(bench.home, `answers/records/${SEARCH}.${game}.${STAMP}.json`));
+
+test('the record of an ask holds when the board says that each number last changed and when it last fetched it: also when no pick is kept', () =>
+  Bench.use(async (bench) => {
+    for (const [game, answer, code, times] of [
+      [PISTONS, PISTONS_ANSWER, 0, PISTONS_TIMES],
+      [CANADIENS, CANADIENS_ANSWER, 0, CANADIENS_TIMES],
+      [PISTONS, {}, 1, PISTONS_TIMES],
+    ] as const) {
+      fs.rmSync(join(bench.home, 'answers'), { recursive: true, force: true });
+      assert.equal((await askAnswered(bench, game, answer)).code, code);
+      assert.equal(filesUnder(bench).length, code === 0 ? 3 : 1);
+      assert.deepEqual(recordOf(bench, game)['numbers'], times);
+    }
+  }));
+
+const LONG_AGO = '2001-01-01T00:00:00+00:00';
+const LATER_THAN_THE_BLOCK = '2100-01-01T00:00:00Z';
+
+test('never a market refused for the age of its number: it is asked, the record says the age, and a fetch time changes nothing that is sent', () =>
+  Bench.use(async (bench) => {
+    const askWith = async (times: Record<string, string>) => {
+      fs.rmSync(join(bench.home, 'answers'), { recursive: true, force: true });
+      bench.board = capturedBoard();
+      bench.board.nba[0] = page(changed('nba', (listing) => {
+        const { value } = gameOf(listing, PISTONS).reference as { value: Record<string, object> };
+        Object.assign(value['spread'] ?? {}, times);
+      }));
+      const { call, sent } = provider(JSON.stringify(PISTONS_ANSWER));
+      const { code, err } = await askAnswered(bench, PISTONS, PISTONS_ANSWER, { call });
+      assert.deepEqual([code, err], [0, []], JSON.stringify(times));
+      assert.deepEqual(recordOf(bench, PISTONS)['numbers'], { ...PISTONS_TIMES, spread: { ...PISTONS_TIMES.spread, ...times } });
+      return sent[0]?.text;
+    };
+    const text = await askWith({});
+    for (const pollCapturedAt of [LONG_AGO, LATER_THAN_THE_BLOCK]) assert.equal(await askWith({ pollCapturedAt }), text);
+    await askWith({ changedAt: LONG_AGO, pollCapturedAt: LONG_AGO });
   }));
 
 /** What each side of a game is recorded at: the line in tenths of a point, and the market's price for that side. */

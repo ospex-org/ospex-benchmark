@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { faultsOf, TICKS_PER_POINT, type MarketNumber } from './marketNumber.js';
+import { nameForm } from './modelAnswer.js';
 import { fairChances } from './odds.js';
 import { MS_PER_SECOND, shown, startSchema, type BoardBlock, type BoardGame } from './publicBoard.js';
 import { easternTime } from './slateDate.js';
@@ -17,11 +18,16 @@ const MINUTES_PER_HOUR = 60;
 const HOURS_PER_DAY = 24;
 const UNDER_A_MINUTE = 'less than a minute';
 
+/** A team's name, held to the form of a name in an answer. What is wrong with one is said without the name. */
+const teamForm = z.string().superRefine((name, context) => {
+  for (const { message } of nameForm.safeParse(name).error?.issues ?? []) context.addIssue({ code: 'custom', message });
+});
+
 /** What is read here of a game's entry on the board, and the time of that read. */
 const entrySchema = z.object({
   start: startSchema,
   read: startSchema,
-  identity: shown(z.object({ home: z.string().min(1), away: z.string().min(1) })),
+  identity: shown(z.object({ home: teamForm, away: teamForm })),
 });
 
 /** An ask that is not made. Its message says why. */
