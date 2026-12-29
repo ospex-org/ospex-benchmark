@@ -1,6 +1,7 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod/v4';
+import { namesIn } from './agentsHome.js';
 import type { Ask } from './ask.js';
 import type { Tried, Try } from './askTries.js';
 import { canonicalize, SHA256_HEX, sha256Hex } from './canonical.js';
@@ -305,14 +306,5 @@ function readOrNull(bytes: Buffer): KeptPublic | null {
     return readPublicRecord(bytes);
   } catch {
     return null;
-  }
-}
-
-function namesIn(folder: string): string[] {
-  try {
-    return readdirSync(folder);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
   }
 }

@@ -2,7 +2,7 @@ import { BaselineRulesError, runBaselineRules, type BaselineRulesInput, type Bas
 import { rowsAt, type EntrantRow } from './entrants.js';
 import { entryText, hasEntry, keepEntry, NotWritten, type ReadMarket } from './entry.js';
 import { RULE_PICK } from './entryForm.js';
-import { marketNumber, type MarketNumber } from './marketNumber.js';
+import { marketNumber, type Offered } from './marketNumber.js';
 import { americanToDecimal } from './odds.js';
 import { marketsOf, type PickName } from './pickName.js';
 import { plannedGame } from './plannedGame.js';
@@ -62,10 +62,10 @@ function writeMarket(read: ReadMarket, entrants: readonly string[], { home, rows
 type RulePick = ReturnType<typeof runBaselineRules>[number] & BaselineRulesPick;
 
 /** What the rules pick on one market of a game at the market's number. */
-export const rulePicks = (league: string, market: MarketKey, number: MarketNumber): RulePick[] =>
-  runBaselineRules({ league, ...offerOf(market, number) }).filter((answer): answer is RulePick => answer.kind === 'pick');
+export const rulePicks = (league: string, market: MarketKey, offered: Offered): RulePick[] =>
+  runBaselineRules({ league, ...offerOf(market, offered) }).filter((answer): answer is RulePick => answer.kind === 'pick');
 
-function offerOf(market: MarketKey, { lineTicks, sides: [away, home] }: MarketNumber): Pick<BaselineRulesInput, 'sideMarket' | 'total'> {
+function offerOf(market: MarketKey, { lineTicks, sides: [away, home] }: Offered): Pick<BaselineRulesInput, 'sideMarket' | 'total'> {
   if (market === 'total') return { sideMarket: null, total: { lineTicks } };
   if (market === 'spread') return { sideMarket: { market, homeLineTicks: lineTicks }, total: null };
   return { sideMarket: { market, homeDecimal: americanToDecimal(home.price), awayDecimal: americanToDecimal(away.price) }, total: null };

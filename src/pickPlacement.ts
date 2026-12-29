@@ -1,12 +1,13 @@
 import type { SideMarket } from './baselineRules.js';
+import type { ByHandSetup } from './byHandRun.js';
 import { newPick, readPick, savePick, withAsk, withEnding, type Ask, type PickFile, type PickName } from './pickFile.js';
-import { runTake, type TakeEnding, type TakeSetup } from './takeRun.js';
+import { runTake, type TakeEnding } from './takeRun.js';
 import type { MarketKey } from './types.js';
 
 /** Where a pick is kept and placed. `say` gets the words of `take`, line by line. */
 export interface Placement {
   picks: string;
-  take: TakeSetup;
+  take: ByHandSetup;
   say: (line: string) => void;
 }
 

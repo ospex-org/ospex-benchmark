@@ -720,18 +720,18 @@ function reachedFrom(entry: string): Map<string, string> {
 
 test('by the source: one place names the password files and the keystores, and it reads no file', () => {
   const reached = reachedFrom('picksMain.ts');
-  assert.ok(['takeRun.ts', 'kernelGuard.ts', 'fetchers.ts', 'pickFile.ts'].every((file) => reached.has(file)), [...reached.keys()].join(' '));
+  assert.ok(['byHandRun.ts', 'takeRun.ts', 'kernelGuard.ts', 'fetchers.ts', 'pickFile.ts'].every((file) => reached.has(file)), [...reached.keys()].join(' '));
   const naming = [...reached].filter(([, text]) => /'secrets|agents-keystores|\.password|PASSWORDS_FOLDER|KEYSTORES_FOLDER/.test(text));
-  assert.deepEqual(naming.map(([file]) => file), ['takeRun.ts']);
-  assert.deepEqual(importsOf(reached.get('takeRun.ts') ?? '').filter((name) => name.startsWith('node:')).sort(), ['node:child_process', 'node:path', 'node:readline']);
-  assert.doesNotMatch(reached.get('takeRun.ts') ?? '', /export [^\n]*(?:_FOLDER|takeEnvironment|takeArguments)/);
+  assert.deepEqual(naming.map(([file]) => file), ['byHandRun.ts']);
+  assert.deepEqual(importsOf(reached.get('byHandRun.ts') ?? '').filter((name) => name.startsWith('node:')).sort(), ['node:child_process', 'node:path', 'node:readline']);
+  assert.doesNotMatch(reached.get('byHandRun.ts') ?? '', /export [^\n]*(?:_FOLDER|environmentOf)/);
 });
 
 test('by the source: one place starts another program, besides the lock', () => {
   const reached = reachedFrom('picksMain.ts');
   const starting = [...reached].filter(([, text]) => /child_process|worker_threads|node:cluster|process\.binding/.test(text));
-  assert.deepEqual(starting.map(([file]) => file).sort(), ['kernelGuard.ts', 'takeRun.ts']);
-  assert.equal(reached.get('takeRun.ts')?.match(/\bspawn\(/g)?.length, 1);
+  assert.deepEqual(starting.map(([file]) => file).sort(), ['byHandRun.ts', 'kernelGuard.ts']);
+  assert.equal(reached.get('byHandRun.ts')?.match(/\bspawn\(/g)?.length, 1);
   assert.equal(reached.get('kernelGuard.ts')?.match(/\bspawnSync\(/g)?.length, 1);
   for (const [file, text] of reached) assert.doesNotMatch(text, /\bimport\(\s*(?!')|\brequire\(|createRequire/, file);
 });

@@ -1,0 +1,18 @@
+# One pass that has the entries signed and sent to the recorder: docs/RECORD_ENTRIES.md says what it does. It writes no
+# entry, decides no pick and places no bet.
+#
+# The settings below are named and not given. Their values reach this unit from a private file, which the
+# install names in a drop-in beside the folder of the checkout (EnvironmentFile=, WorkingDirectory=). What
+# a shell exports does not reach a unit that starts at boot. That file must hold no key of a model's provider:
+# the pass does not run with one.
+#
+# The interval of record-entries.timer is no deadline for a pass. To stop the recording, stop the timer and, if a
+# pass is running, this service too.
+
+[Unit]
+Description=One pass that has the entries signed and sent to the recorder
+
+[Service]
+Type=oneshot
+PassEnvironment=OSPEX_AGENTS_HOME OSPEX_TAKE_MAIN POLYGON_RPC_URL OSPEX_ENTRY_COST_CAP
+ExecStart=/usr/bin/env yarn -s record-entries

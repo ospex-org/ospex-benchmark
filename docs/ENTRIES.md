@@ -5,7 +5,7 @@ with examples and a check that anyone can run, are in
 [`formats/` of ospex-recorder](https://github.com/ospex-org/ospex-recorder/tree/main/formats). This repo writes all of
 them: `ospex.model-pick.v1` for a model, `ospex.rule-pick.v1` for the six rules, and `ospex.person-pick.v1` for a person.
 
-Nothing here signs an entry or sends it.
+[`yarn -s record-entries`](RECORD_ENTRIES.md) has the entries signed and sent to the recorder.
 
 ## The file
 

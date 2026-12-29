@@ -162,9 +162,9 @@ restarts, not across concurrent processes. Full contract:
 yarn -s picks [--bet] --game <id> [--entrant <entrant>]
 ```
 
-Asks the rules of the six baseline entrants for one game, and writes each answer as an entry for the recorder: one file,
-which nothing here signs or sends. `--every-open-game` does that for every game that has not started, and
-`operations/picks.timer` starts that pass every 10 minutes where it is installed.
+Asks the rules of the six baseline entrants for one game, and writes each answer as an entry for the recorder: one file.
+`--every-open-game` does that for every game that has not started, and `operations/picks.timer` starts that pass every 10
+minutes where it is installed.
 
 With `--bet` it writes no entry, and places each answer through by-hand's `take`: 0.01 USDC a bet, from an account of each
 entrant's own. These are real bets. For a model's entrant, named with `--entrant`, it places the picks of that entrant's
@@ -173,6 +173,10 @@ what bounds a fault: [`docs/PICKS.md`](docs/PICKS.md).
 
 `yarn -s write-entry --game <id>` asks a person for one pick and writes its entry. What an entry's file holds, and the
 list that says which address is whose: [`docs/ENTRIES.md`](docs/ENTRIES.md).
+
+`yarn -s record-entries` makes one pass over the entries that have no proved end yet: it has each one signed by its
+author's own account, and all of them sent to the recorder contract from one wallet. It places no bet. This runs on Linux
+only, every minute where `operations/record-entries.timer` is installed: [`docs/RECORD_ENTRIES.md`](docs/RECORD_ENTRIES.md).
 
 `yarn -s ask --game <id> --entrant <entrant> --show` prints what a model is sent for a game. It calls no model
 yet: [`docs/ASK.md`](docs/ASK.md).
