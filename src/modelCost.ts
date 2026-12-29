@@ -7,7 +7,8 @@ const PRICES_FILE = fileURLToPath(new URL('../prices/models.json', import.meta.u
 const MILLIONTHS = 1_000_000;
 const SEARCHES_PRICED = 1_000;
 
-const priceForm = z.strictObject({
+/** A model's published price. */
+export const priceForm = z.strictObject({
   inputPerMillion: z.number().positive(),
   outputPerMillion: z.number().positive(),
   perThousandSearches: z.number().positive(),
@@ -44,13 +45,21 @@ const countForm = z.object({
 });
 
 /** What a turn cost at the published price of the model that gave it, in whole millionths of a dollar rounded up, or null when that is not known. */
-export function costOf({ model, usage, searches }: Turn, prices: Prices): number | null {
-  const price = priceOf(model, prices);
-  const count = countForm.safeParse(usage).data;
-  const searched = count?.server_tool_use?.web_search_requests ?? (searches.length === 0 ? 0 : null);
+export function costOf(turn: Turn, prices: Prices): number | null {
+  const price = priceOf(turn.model, prices);
+  const count = countForm.safeParse(turn.usage).data;
+  const searched = searchesOf(turn);
   if (price === null || count === undefined || searched === null) return null;
   const tokens = count.input_tokens * price.inputPerMillion + count.output_tokens * price.outputPerMillion;
   return Math.ceil(tokens + (searched * price.perThousandSearches * MILLIONTHS) / SEARCHES_PRICED);
+}
+
+const searchedForm = z.object({ server_tool_use: z.object({ web_search_requests: z.int().min(0) }) });
+
+/** How many searches the provider counted in a turn: none where it names none and none came, and null when that is not known. */
+export function searchesOf({ usage, searches }: Turn): number | null {
+  if ((usage?.['server_tool_use'] ?? null) !== null) return searchedForm.safeParse(usage).data?.server_tool_use.web_search_requests ?? null;
+  return usage !== null && searches.length === 0 ? 0 : null;
 }
 
 /** The published price of a model, or null when the file has none. */

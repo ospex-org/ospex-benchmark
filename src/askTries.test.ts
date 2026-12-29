@@ -45,7 +45,8 @@ type RecordRead = {
 const recordOf = (bench: Bench, entrant = SEARCH): RecordRead =>
   readJson(join(bench.home, 'answers', 'records', `${entrant}.769.${STAMP}.json`)) as RecordRead;
 
-const keptIn = (bench: Bench): string[] => filesUnder(bench).filter((path) => !path.includes('/records/'));
+/** The kept answers and the entries: every file but the records. */
+const keptIn = (bench: Bench): string[] => filesUnder(bench).filter((path) => !/\/(records|public)\//.test(path));
 
 const errorEvent = 'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n';
 
@@ -146,7 +147,7 @@ for (const [name, { came, why, used = 'not known', kept: read }] of Object.entri
 
       const once = provider(came, GOOD);
       const end = await ask(bench, argvOf(PISTONS), { ...over, call: once.call });
-      assert.deepEqual([end.code, end.err, keptIn(bench).length], [0, [`Try 1 gave no answer: ${why}.`], 2]);
+      assert.deepEqual([end.code, end.err, keptIn(bench).length], [0, [`Try 1 gave no answer: ${why}.`], 4]);
       assert.deepEqual([once.sent.length, once.sent[1]?.text], [2, once.sent[0]?.text]);
     }));
 }
@@ -156,7 +157,7 @@ for (const [name, lineEnd] of Object.entries(LINE_ENDS)) {
     Bench.use(async (bench) => {
       const { call, sent } = provider({ body: streamOf(GOOD).replaceAll('\n', lineEnd), broken: 'aborted' });
       const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call });
-      assert.deepEqual([end.code, end.err, sent.length, keptIn(bench).length], [0, [], 1, 2]);
+      assert.deepEqual([end.code, end.err, sent.length, keptIn(bench).length], [0, [], 1, 4]);
       assert.deepEqual(recordOf(bench).tries.map(({ came, broken }) => [came, broken]), [[keptOf(GOOD), 'aborted']]);
     }));
 }
@@ -216,9 +217,9 @@ test('never a second call once the game has started: the first try is kept, and 
     const late: typeof call = (...args) => call(...args).finally(() => (now = START_MS));
     const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), clock: () => now, call: late });
     assert.deepEqual([end.code, sent.length, end.err.at(-1)], [1, 1, 'There was no other try: Game 769 has started.']);
-    const [file = ''] = filesUnder(bench);
+    const file = filesUnder(bench).find((path) => path.includes('/records/')) ?? '';
     const { tries, notAgain } = readJson(join(bench.home, file)) as RecordRead;
-    assert.deepEqual([filesUnder(bench).length, tries.length, tries[0]?.seconds, notAgain], [1, 1, 0.001, 'Game 769 has started.']);
+    assert.deepEqual([filesUnder(bench).length, tries.length, tries[0]?.seconds, notAgain], [2, 1, 0.001, 'Game 769 has started.']);
   }));
 
 test('never a call with an input that holds a key of this program, plainly or under escapes: nothing is sent, and nothing is kept', () =>

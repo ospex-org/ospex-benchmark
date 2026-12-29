@@ -1,5 +1,6 @@
 # A prompt is sent as its bytes stand here, so no checkout changes them.
 prompts/* -text
 
-# An entry is its exact bytes.
+# An entry is its exact bytes, and so is a public record.
 *.entry -text
+fixtures/public-asks/*.json -text

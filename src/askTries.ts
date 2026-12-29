@@ -1,12 +1,13 @@
 import { correctionOf, requestOf, type Ask, type ModelRequest } from './ask.js';
 import { redactSecretsInJson } from './config.js';
 import { NotAsked } from './gameInput.js';
-import { checkAnswer, type Checked } from './modelAnswer.js';
+import { checkAnswer, refused, type Checked } from './modelAnswer.js';
 import type { Call, Came } from './modelCall.js';
 import { costOf, priceOf, type Price, type Prices } from './modelCost.js';
 import { readTurn, type Turn } from './modelTurn.js';
 import { hasStarted, startedWords } from './plannedGame.js';
 import { MS_PER_SECOND } from './publicBoard.js';
+import { misfitsOf } from './publicRecord.js';
 
 /** The most calls that one ask makes. */
 export const MOST_TRIES = 2;
@@ -26,10 +27,16 @@ export interface Try {
   price: Price | null;
 }
 
+/** Why a request is not sent: as one word, and as it is said. */
+export interface NotSent {
+  why: 'started' | 'secret';
+  words: string;
+}
+
 /** The tries of one ask in their order, and why a further one was not made where one was due. */
 export interface Tried {
   tries: Try[];
-  notAgain: string | null;
+  notAgain: NotSent | null;
 }
 
 /** What a try gets from outside: the call to a model's provider, the published prices, and the time now in milliseconds. */
@@ -51,7 +58,7 @@ export async function askTwice(ask: Ask, key: string, world: TryWorld): Promise<
   let request = first;
   while (tries.length < MOST_TRIES) {
     const stopped = whyNotSent(ask, request, world.clock());
-    if (stopped !== null && tries.length === 0) throw new NotAsked(stopped);
+    if (stopped !== null && tries.length === 0) throw new NotAsked(stopped.words);
     if (stopped !== null) return { tries, notAgain: stopped };
     const made = await tryOnce(ask, request, key, world);
     tries.push(made);
@@ -61,10 +68,11 @@ export async function askTwice(ask: Ask, key: string, world: TryWorld): Promise<
   return { tries, notAgain: null };
 }
 
-function whyNotSent({ game, start }: Ask, request: ModelRequest, now: number): string | null {
-  if (hasStarted(start, now)) return startedWords(game);
+function whyNotSent({ game, start }: Ask, request: ModelRequest, now: number): NotSent | null {
+  if (hasStarted(start, now)) return { why: 'started', words: startedWords(game) };
   const body = JSON.stringify(request);
-  return redactSecretsInJson(body) === body ? null : 'What would be sent holds a secret of this program, or more layers of escapes than are read for one.';
+  if (redactSecretsInJson(body) === body) return null;
+  return { why: 'secret', words: 'What would be sent holds a secret of this program, or more layers of escapes than are read for one.' };
 }
 
 async function tryOnce(ask: Ask, request: ModelRequest, key: string, { call, prices, clock }: TryWorld): Promise<Try> {
@@ -72,6 +80,13 @@ async function tryOnce(ask: Ask, request: ModelRequest, key: string, { call, pri
   const came = await call(JSON.stringify(request), key);
   const seconds = (clock() - at) / MS_PER_SECOND;
   const turn = readTurn(came);
-  const checked = turn.answer === null ? null : checkAnswer(turn.answer, ask.league, ask.asked.map(({ market }) => market));
+  const checked = turn.answer === null ? null : checkWhole(ask, turn.answer);
   return { at, seconds, request, came, turn, checked, cost: costOf(turn, prices), price: priceOf(turn.model, prices) };
+}
+
+/** An answer held to its form, and then each of its picks to the format of an entry. */
+function checkWhole(ask: Ask, answer: string): Checked {
+  const checked = checkAnswer(answer, ask.league, ask.asked.map(({ market }) => market));
+  const misfits = checked.said === null ? [] : misfitsOf(ask, checked.said);
+  return misfits.length === 0 ? checked : refused(misfits.map(({ market, why }) => ({ place: `picks.${market}`, message: `with the facts it makes no entry. ${why}` })));
 }
