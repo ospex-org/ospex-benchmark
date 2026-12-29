@@ -48,6 +48,7 @@ const EXAMPLE_PICKS: Record<string, [ReadMarket, Pick]> = {
   'rule-in-another-league': [readOf(OTHER_GAME, 'spread', SPREAD.number), ruled('baseline-underdog', 'away')],
   'person-with-words': [SPREAD, said('away', 5, BOTH_TIRED)],
   'person-without-words': [TOTAL, said('under', 3, null)],
+  'person-beside-the-noncharacters': [SPREAD, said('away', 1, 'Made up beside them: \ufdcf \ufdf0 \ufffd.')],
 };
 
 const example = (name: string): string => readFileSync(join(EXAMPLES, `${name}.entry`), 'utf8');
