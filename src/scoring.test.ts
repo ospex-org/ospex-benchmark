@@ -7,6 +7,7 @@ import { BASELINE_POLICY_VERSION, runBaselines } from './baselines.js';
 import { canonicalize, sha256Hex } from './canonical.js';
 import { configurationSha256 } from './participantConfiguration.js';
 import type { ParticipantConfiguration } from './participantConfiguration.js';
+import { BLEND_CLOSE_SOURCE, CLOSE_SOURCE } from './closeSource.js';
 import { CLOSE_QUALITY_REASONS } from './clv.js';
 import { buildScorecardMarkdown } from './scorecard.js';
 import type { BaselinePolicyVersion } from './baselines.js';
@@ -421,7 +422,7 @@ function closeRow(
     lock_time: lock,
     poll_gap_seconds: 15 as number | null,
     confidence: 'fresh' as 'fresh' | 'stale' | 'missing',
-    source: 'reference',
+    source: CLOSE_SOURCE,
     ...overrides,
   };
   // Tolerates a deliberately unparseable `lock_time` — some cases supply one to
@@ -1437,7 +1438,7 @@ test('scoredRecords carry provenance (reported model, response id, hashes) and t
 test('the scoring policy version is pinned to its literal value', () => {
   // A bump must be a conscious edit HERE too. 'scoring-v0.1.0' is reserved
   // for pre-stamp output by definition and must never be emitted.
-  assert.equal(SCORING_POLICY_VERSION, 'scoring-v0.6.2');
+  assert.equal(SCORING_POLICY_VERSION, 'scoring-v0.7.0');
 });
 
 test('every scored record type is stamped with the scoring policy version', () => {
@@ -1507,7 +1508,7 @@ test('margin-adjusted CLV rides every scored surface: rows, aggregates, run meta
   const meta = records.find((r) => r['recordType'] === 'scored_run_meta');
   assert.ok(meta);
   assert.ok(meta['metrics']);
-  assert.deepEqual(meta['devigMethods'], { primary: 'proportional-v1', sensitivity: ['shin-v1'] });
+  assert.deepEqual(meta['devigMethods'], { primary: 'proportional-v1', sensitivity: ['shin-v1'], blendedClose: 'half-margin-v1' });
   // The de-vig methods are named on EVERY scored record type, including the
   // participant scorecards (the committed output contract).
   const cards = records.filter((r) => r['recordType'] === 'participant_scorecard');
@@ -1515,7 +1516,7 @@ test('margin-adjusted CLV rides every scored surface: rows, aggregates, run meta
   assert.ok(
     cards.every((r) =>
       JSON.stringify(r['devigMethods']) ===
-      JSON.stringify({ primary: 'proportional-v1', sensitivity: ['shin-v1'] }),
+      JSON.stringify({ primary: 'proportional-v1', sensitivity: ['shin-v1'], blendedClose: 'half-margin-v1' }),
     ),
   );
   const decisions = records.filter((r) => r['recordType'] === 'scored_decision');
@@ -1529,6 +1530,39 @@ test('margin-adjusted CLV rides every scored surface: rows, aggregates, run meta
       (r) => (r['sensitivity'] as { devigMethod?: string } | null)?.devigMethod === 'shin-v1',
     ),
   );
+});
+
+test('a run whose games close from two sources: each pick has its own close\'s method and names it', () => {
+  const { lines } = fixtureRun();
+  const run = parseRunRecords(lines);
+  // Game A's close is a blend at +104 and -122; game B's is the one feed's.
+  const chance = (1 + 100 / 204 - 122 / 222) / 2;
+  const closes = [
+    closeRow(GAME_A, 'moneyline', { source: BLEND_CLOSE_SOURCE, away_odds_decimal: 2.04, home_odds_decimal: 1.81967, away_p_novig: chance, home_p_novig: 1 - chance }),
+    closeRow(GAME_B, 'moneyline'),
+  ];
+  const scored = scoreRun(run, closes, TEST_LADDER);
+  const stats = aggregateByParticipant(scored, run, TEST_LADDER);
+  const records = scoredRecords(run, scored, stats, '2026-07-12T21:00:00.000Z', TEST_LADDER);
+  const pickOf = (gameId: string): Record<string, unknown> | undefined =>
+    records.find((r) => r['recordType'] === 'scored_decision' && r['participantId'] === 'model-arm' && r['market'] === 'moneyline' && r['gameId'] === gameId);
+  const [blended, one] = [pickOf(GAME_A), pickOf(GAME_B)];
+  assert.deepEqual([blended?.['devigMethod'], (blended?.['closing'] as { source: string }).source, blended?.['sensitivity']], ['half-margin-v1', BLEND_CLOSE_SOURCE, null]);
+  assert.deepEqual([one?.['devigMethod'], (one?.['closing'] as { source: string }).source], ['proportional-v1', CLOSE_SOURCE]);
+  // The model took the home side of game A at +117, with -134 away.
+  const entry = (1 + 100 / 217 - 134 / 234) / 2;
+  assert.equal(blended?.['marginAdjustedClvPct'], Math.round(100 * ((1 - chance) / entry - 1) * 1e4) / 1e4);
+  const counted = (source: string): number => scored.filter((p) => p.close?.source === source).length;
+  assert.ok(counted(BLEND_CLOSE_SOURCE) > 0 && counted(CLOSE_SOURCE) > 0);
+  assert.deepEqual(records.find((r) => r['recordType'] === 'scored_run_meta')?.['closeSources'], {
+    [CLOSE_SOURCE]: counted(CLOSE_SOURCE),
+    [BLEND_CLOSE_SOURCE]: counted(BLEND_CLOSE_SOURCE),
+  });
+  const model = stats.find((s) => s.participantId === 'model-arm');
+  assert.deepEqual([model?.primaryScoreable, model?.sensitivity.pairedPicksMarginAdjusted], [2, 1]);
+  const markdown = buildScorecardMarkdown(run, scored, stats, '2026-07-12T21:00:00.000Z', TEST_LADDER);
+  assert.ok(markdown.includes(`made from several bookmakers' prices (${counted(BLEND_CLOSE_SOURCE)} picks) has \`half-margin-v1\``));
+  assert.throws(() => scoreRun(run, [closeRow(GAME_A, 'moneyline', { source: 'another' })], TEST_LADDER), /source "another"/);
 });
 
 test('byMarket reports game-clustered stats and per-market unscored reasons, never pooled across markets', () => {
@@ -1621,6 +1655,7 @@ function syntheticScored(
     entryOppositeDecimal: 2,
     ladder: null,
     result: {
+      devigMethod: 'proportional-v1',
       primaryClvPct,
       unscoredReason: primaryClvPct === null ? 'close_missing' : null,
       conditionalClvPct: null,

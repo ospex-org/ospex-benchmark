@@ -6,7 +6,7 @@ import { easternTime } from './slateDate.js';
 import type { MarketKey } from './types.js';
 
 /** The form of what a model is shown of a game. */
-export const GAME_INPUT_VERSION = 'game-input-v2';
+export const GAME_INPUT_VERSION = 'game-input-v3';
 
 /** The version of a part that no model is given yet. */
 export const NOT_GIVEN = 'none';

@@ -1,4 +1,5 @@
-import { PROPORTIONAL_DEVIG_METHOD, SHIN_DEVIG_METHOD } from './clv.js';
+import { BLEND_CLOSE_SOURCE, CLOSE_SOURCE } from './closeSource.js';
+import { HALF_MARGIN_DEVIG_METHOD, PROPORTIONAL_DEVIG_METHOD, SHIN_DEVIG_METHOD } from './devig.js';
 import { LADDER_VERSION, MAX_LADDER_LINE } from './ladder.js';
 import { MARKETS, SCHEDULE_CHANGE_TOLERANCE_MS, SCORING_POLICY_VERSION } from './scoring.js';
 import type { LadderParams } from './ladder.js';
@@ -8,7 +9,7 @@ import type { MarketKey } from './types.js';
 
 /**
  * Human-readable scorecard. Never starts with raw JSON; leads with the
- * honest-labeling banner and states the metric precisely: single-source
+ * honest-labeling banner and states the metric precisely:
  * reference-closing CLV on decisions (no execution), late entries. The
  * primary summary is the equal-weight game-level aggregate; per-pick numbers
  * are secondary. Cross-participant comparison lives in the per-market
@@ -131,6 +132,7 @@ export function buildScorecardMarkdown(
   ladderParams: LadderParams,
 ): string {
   const lines: string[] = [];
+  const closesFrom = (source: string): number => scored.filter((p) => p.close?.source === source).length;
   const models = stats.filter((s) => s.kind === 'model');
   const baselines = stats.filter((s) => s.kind === 'baseline');
 
@@ -157,10 +159,10 @@ export function buildScorecardMarkdown(
   lines.push(`- Scored: ${scoredAt}`);
   lines.push(`- Scoring policy: \`${SCORING_POLICY_VERSION}\` (stamped on every scored record)`);
   lines.push(
-    '- Metrics: **reference-closing CLV** in expected-ROI percentage points, computed BOTH ways from the same formula and always shown side by side — **economic** (the vig-in entry price against the proportional no-vig close: the industry-standard reading, which sits at about minus the vig when nothing moves) and **margin-adjusted** (the proportionally de-vigged entry against the same close: 0 means the forecast exactly matched the market). Neither replaces the other. Decision CLV only; nothing was executed.',
+    '- Metrics: **reference-closing CLV** in expected-ROI percentage points, computed BOTH ways from the same formula and always shown side by side — **economic** (the vig-in entry price against the no-vig close: the industry-standard reading, which sits at about minus the vig when nothing moves) and **margin-adjusted** (the entry de-vigged as the close is, against the same close: 0 means the forecast exactly matched the market). Neither replaces the other. Decision CLV only; nothing was executed.',
   );
   lines.push(
-    `- De-vig method: \`${PROPORTIONAL_DEVIG_METHOD}\` (primary, both metrics; identical to the production closing-line capture). A \`${SHIN_DEVIG_METHOD}\` sensitivity recompute of both metrics is reported separately below — the proportional-vs-Shin choice is published, not hidden.`,
+    `- De-vig method: it follows the close, and one method is used at both ends of a pick. A close of one feed (${closesFrom(CLOSE_SOURCE)} picks) has \`${PROPORTIONAL_DEVIG_METHOD}\`, identical to the production closing-line capture. A close made from several bookmakers' prices (${closesFrom(BLEND_CLOSE_SOURCE)} picks) has \`${HALF_MARGIN_DEVIG_METHOD}\`: half of the margin off each side, worked from the two American prices. For the first, a \`${SHIN_DEVIG_METHOD}\` sensitivity recompute of both metrics is reported separately below — the proportional-vs-Shin choice is published, not hidden.`,
   );
   lines.push(
     '- Primary summary: **equal-weight game-level aggregate** (per-game mean CLV, averaged across games). Per-pick numbers are secondary.',
@@ -294,7 +296,7 @@ export function buildScorecardMarkdown(
   lines.push(`## De-vig sensitivity (\`${SHIN_DEVIG_METHOD}\` vs \`${PROPORTIONAL_DEVIG_METHOD}\`)`);
   lines.push('');
   lines.push(
-    'Both metrics recomputed under the Shin de-vig, from the raw two-sided quotes at entry and close. This is a within-participant method-sensitivity readout (pooled game-level means), not a comparison surface. It is a PAIRED comparison: a pick enters only when both methods produced a value, and the proportional columns are re-aggregated over that identical paired set — so a Δ can only ever reflect the method, never coverage (unpaired picks are disclosed in the paired-picks column; a close whose stored probabilities disagree with its raw quotes is refused outright as `close_inconsistent`). If the deltas are small, the conclusions do not depend on the de-vig choice.',
+    'Both metrics recomputed under the Shin de-vig, from the raw two-sided quotes at entry and close. This is a within-participant method-sensitivity readout (pooled game-level means), not a comparison surface. It is a PAIRED comparison: a pick enters only when both methods produced a value, and the proportional columns are re-aggregated over that identical paired set — so a Δ can only ever reflect the method, never coverage (unpaired picks are disclosed in the paired-picks column; a close whose stored probabilities disagree with its raw quotes is refused outright as `close_inconsistent`). If the deltas are small, the conclusions do not depend on the de-vig choice. A pick with a close made from several bookmakers\' prices is never paired: on two sides its method and the Shin de-vig are the same sum.',
   );
   lines.push('');
   lines.push(
@@ -323,7 +325,7 @@ export function buildScorecardMarkdown(
 
   lines.push('## Caveats');
   lines.push('');
-  lines.push('- One reference source: this is reference-closing CLV, not a market consensus close.');
+  lines.push('- One reference close for each pick: this is reference-closing CLV, not a market consensus close.');
   lines.push(
     '- Every participant saw the same games, so participant rows are not independent samples; uncertainty intervals are out of scope for the smoke.',
   );

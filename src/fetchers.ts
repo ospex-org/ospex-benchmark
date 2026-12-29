@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { InputNetworkGuard } from './inputNetworkGuard.js';
-import { CLOSE_SOURCE } from './closeSource.js';
+import { CLOSE_SOURCE, SCORED_CLOSE_SOURCES, type ScoredCloseSource } from './closeSource.js';
 import { redactAndTruncate } from './config.js';
 import { parseTwoSidedHistoryRows } from './oddsHistory.js';
 import {
@@ -199,6 +199,7 @@ export async function fetchCurrentOdds(
 function assertCanonicalCloses(
   rows: readonly ClosingLineRow[],
   network: string,
+  sources: readonly ScoredCloseSource[],
   where: string,
 ): void {
   const wrongNetwork = rows.find((row) => row.network !== network);
@@ -208,11 +209,11 @@ function assertCanonicalCloses(
         `for a query filtered to "${network}" (game ${wrongNetwork.jsonodds_id})`,
     );
   }
-  const wrongSource = rows.find((row) => row.source !== CLOSE_SOURCE);
+  const wrongSource = rows.find((row) => !(sources as readonly string[]).includes(row.source));
   if (wrongSource !== undefined) {
     throw new Error(
       `${where}: server returned a closing line from source "${wrongSource.source}" ` +
-        `for a query filtered to "${CLOSE_SOURCE}" (game ${wrongSource.jsonodds_id})`,
+        `for a query filtered to "${sources.join('", "')}" (game ${wrongSource.jsonodds_id})`,
     );
   }
 }
@@ -234,10 +235,10 @@ export async function fetchClosingLines(
       'poll_gap_seconds,confidence,source';
     const url =
       `${supabaseUrl}/rest/v1/closing_lines?select=${select}` +
-      `&network=eq.${network}&source=eq.${CLOSE_SOURCE}` +
+      `&network=eq.${network}&source=in.(${SCORED_CLOSE_SOURCES.join(',')})` +
       `&jsonodds_id=in.(${batch.join(',')})`;
     const page = parseClosingLineRows(await getJson(url, headers));
-    assertCanonicalCloses(page, network, 'fetchClosingLines');
+    assertCanonicalCloses(page, network, SCORED_CLOSE_SOURCES, 'fetchClosingLines');
     rows.push(...page);
   }
   return rows;
@@ -346,7 +347,7 @@ export async function fetchClosingLinesByMarket(
         `&network=eq.${network}&source=eq.${CLOSE_SOURCE}${marketFilter}&id=gt.${afterId}` +
         `&order=id.asc&limit=${pageSize}`;
       const page = parseClosingLineRowsWithId(await getJson(url, headers));
-      assertCanonicalCloses(page, network, 'fetchClosingLinesByMarket');
+      assertCanonicalCloses(page, network, [CLOSE_SOURCE], 'fetchClosingLinesByMarket');
       return page;
     },
     idOf: (row) => row.id,

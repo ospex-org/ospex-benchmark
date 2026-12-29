@@ -1,9 +1,10 @@
 import { closeAfterStart, closeTiming, closeValueAfterLock, type CloseTiming } from './closeTiming.js';
+import { BLEND_CLOSE_SOURCE, CLOSE_SOURCE, type ScoredCloseSource } from './closeSource.js';
 import {
-  PROPORTIONAL_DEVIG_METHOD,
-  proportionalTwoWay,
+  devigFor,
   SHIN_DEVIG_METHOD,
   shinTwoWay,
+  type DevigMethod,
 } from './devig.js';
 
 /**
@@ -20,12 +21,15 @@ import {
  *   reads at about minus the vig by construction.
  * - MARGIN-ADJUSTED CLV (companion, always reported alongside — never a
  *   replacement): the same formula with the FAIR entry price derived from
- *   the proportionally de-vigged two-sided entry quote, which reduces to
+ *   the de-vigged two-sided entry quote, which reduces to
  *   `100 * (q_close / q_entry - 1)` on push-free contracts. Zero means the
  *   forecast exactly matched the market; the bookmaker's margin is removed
  *   from BOTH ends, so it answers "was the forecast better than the
  *   market's?" rather than "would this ticket have made money?".
- * - De-vig methods are named and versioned (`proportional-v1` primary); a
+ * - De-vig methods are named and versioned. A close's source decides the one
+ *   method that is used on it and on the entry: `proportional-v1` for one
+ *   feed's close, `half-margin-v1` for one made from several bookmakers'
+ *   prices. Beside `proportional-v1`, a
  *   `shin-v1` SENSITIVITY variant of both metrics is recomputed from the
  *   raw two-sided quotes at entry and close and separately labeled — the
  *   proportional-vs-Shin choice is published, never hidden, and never
@@ -65,7 +69,7 @@ import {
  * the public API, or a league schedule feed). Until one is wired, a close
  * passing these gates is not evidence that the game had not started.
  *
- * This is a SINGLE-source reference close, so the metrics are always
+ * Each pick is graded against one reference close, so the metrics are always
  * labeled reference-closing CLV, not a universal market consensus.
  */
 
@@ -116,11 +120,12 @@ export function isCloseQualityReason(reason: UnscoredReason): reason is CloseQua
 }
 
 export interface CloseQuote {
+  source: ScoredCloseSource;
   /** Closing line value (home handicap for spreads, total for totals; null for moneyline). */
   line: number | null;
   awayDecimal: number | null;
   homeDecimal: number | null;
-  /** Proportional no-vig closing probabilities (sum to 1). */
+  /** No-vig closing probabilities as stored (sum to 1). */
   awayPNovig: number | null;
   homePNovig: number | null;
   confidence: 'fresh' | 'stale' | 'missing';
@@ -167,6 +172,8 @@ export interface ShinSensitivity {
 }
 
 export interface ClvResult {
+  /** The method behind every no-vig probability here, except in `sensitivity`. */
+  devigMethod: string;
   /** Primary ECONOMIC reference-closing CLV (vig-in entry), or null. */
   primaryClvPct: number | null;
   unscoredReason: UnscoredReason | null;
@@ -175,7 +182,7 @@ export interface ClvResult {
    * labeled, never pooled with primary.
    */
   conditionalClvPct: number | null;
-  /** MARGIN-ADJUSTED CLV (proportionally de-vigged entry), or null. */
+  /** MARGIN-ADJUSTED CLV (de-vigged entry), or null. */
   marginAdjustedClvPct: number | null;
   /** Push-excluded conditional MARGIN-ADJUSTED CLV for integer lines. */
   marginAdjustedConditionalClvPct: number | null;
@@ -183,27 +190,35 @@ export interface ClvResult {
   lineMovementFavorable: number | null;
   /** q_s actually used (or that would have been used), when derivable. */
   closingPNovigSelected: number | null;
-  /** Proportionally de-vigged ENTRY probability of the selected side. */
+  /** De-vigged ENTRY probability of the selected side. */
   entryPNovigSelected: number | null;
-  /** shin-v1 sensitivity variants (null when nothing was scoreable). */
+  /** shin-v1 sensitivity variants (null when nothing was scoreable, or where the close is a blend). */
   sensitivity: ShinSensitivity | null;
   aux: AuxDiagnostics | null;
 }
 
-export { PROPORTIONAL_DEVIG_METHOD, SHIN_DEVIG_METHOD };
-
 function round4(value: number): number {
   return Math.round(value * 1e4) / 1e4;
+}
+
+/**
+ * The no-vig probabilities that a close is scored by, or null where it stores none. A blend's are worked from its two
+ * prices, as its entries' are. Any other close's are the stored ones.
+ */
+export function closingProbabilities(close: CloseQuote): { away: number; home: number } | null {
+  const { source, awayPNovig: away, homePNovig: home, awayDecimal, homeDecimal } = close;
+  if (away === null || home === null) return null;
+  if (source !== BLEND_CLOSE_SOURCE) return { away, home };
+  const worked = devigFor(source).twoWay(awayDecimal, homeDecimal);
+  return worked && { away: worked.pSelected, home: worked.pOpposite };
 }
 
 function selectedValues(
   close: CloseQuote,
   side: SelectedSide,
 ): { pNovig: number; decimal: number | null } | null {
-  const pNovig = side === 'away' ? close.awayPNovig : close.homePNovig;
-  if (pNovig === null) return null;
-  const decimal = side === 'away' ? close.awayDecimal : close.homeDecimal;
-  return { pNovig, decimal };
+  const closing = closingProbabilities(close);
+  return closing && { pNovig: closing[side], decimal: side === 'away' ? close.awayDecimal : close.homeDecimal };
 }
 
 /**
@@ -282,10 +297,12 @@ export { closeAfterStart, closeValueAfterLock } from './closeTiming.js';
  * - both probabilities are finite, within [0, 1], and sum to 1 within 1e-9
  *   (a p-only row with no raw quotes gets exactly this validation — a
  *   malformed stored pair must never enter any metric);
- * - raw closing quotes are present as a pair or not at all;
- * - when the raw pair exists, the canonical away/home proportional
- *   recompute must match BOTH stored probabilities within 1e-9 — the two
- *   representations describe the same close or the row is refused.
+ * - raw closing quotes are present as a pair or not at all, and a blend,
+ *   which is scored from them, always has them;
+ * - when the raw pair exists, the away/home recompute by the close's own
+ *   method must match BOTH stored probabilities, within what that method
+ *   allows — the two representations describe the same close or the row is
+ *   refused.
  */
 function closeQuoteInconsistent(close: CloseQuote): boolean {
   const { awayPNovig: away, homePNovig: home, awayDecimal, homeDecimal } = close;
@@ -298,17 +315,14 @@ function closeQuoteInconsistent(close: CloseQuote): boolean {
   if (away < 0 || away > 1 || home < 0 || home > 1) return true;
   if (Math.abs(away + home - 1) > 1e-9) return true;
   if ((awayDecimal === null) !== (homeDecimal === null)) return true;
-  if (awayDecimal !== null && homeDecimal !== null) {
-    const recomputed = proportionalTwoWay(awayDecimal, homeDecimal);
-    if (recomputed === null) return true;
-    if (
-      Math.abs(recomputed.pSelected - away) > 1e-9 ||
-      Math.abs(recomputed.pOpposite - home) > 1e-9
-    ) {
-      return true;
-    }
-  }
-  return false;
+  if (awayDecimal === null) return close.source === BLEND_CLOSE_SOURCE;
+  const { twoWay, storedWithin } = devigFor(close.source);
+  const recomputed = twoWay(awayDecimal, homeDecimal);
+  if (recomputed === null) return true;
+  return (
+    Math.abs(recomputed.pSelected - away) > storedWithin ||
+    Math.abs(recomputed.pOpposite - home) > storedWithin
+  );
 }
 
 function auxDiagnostics(
@@ -326,7 +340,7 @@ function auxDiagnostics(
 
 function unscored(
   reason: UnscoredReason,
-  extras: Partial<ClvResult> = {},
+  extras: Partial<ClvResult> & Pick<ClvResult, 'devigMethod'>,
 ): ClvResult {
   return {
     primaryClvPct: null,
@@ -385,7 +399,8 @@ export function favorableLineMovement(
  * @param entryLine            decision line (home-handicap spread / total;
  *                             null for moneyline)
  * @param close                the captured reference close, or null if no
- *                             row exists
+ *                             row exists; its source decides the de-vig
+ *                             method, and with no row it is the one feed's
  */
 export function scoreDecision(
   market: 'moneyline' | 'spread' | 'total',
@@ -398,9 +413,12 @@ export function scoreDecision(
 ): ClvResult {
   // The entry de-vig depends only on the frozen bundle, so it is recorded
   // even on unscored rows (exact-line and ladder methods reuse it later).
-  const entryNovig = proportionalTwoWay(entryDecimal, entryOppositeDecimal);
-  const entryExtras: Partial<ClvResult> =
-    entryNovig === null ? {} : { entryPNovigSelected: round4(entryNovig.pSelected) };
+  const devig: DevigMethod = devigFor(close?.source ?? CLOSE_SOURCE);
+  const entryNovig = devig.twoWay(entryDecimal, entryOppositeDecimal);
+  const entryExtras = {
+    devigMethod: devig.name,
+    entryPNovigSelected: entryNovig === null ? null : round4(entryNovig.pSelected),
+  };
 
   if (close === null) return unscored('close_missing', entryExtras);
   if (close.confidence === 'missing') return unscored('close_not_captured', entryExtras);
@@ -446,7 +464,7 @@ export function scoreDecision(
   const economic = (qClose: number): number => round4(100 * (entryDecimal * qClose - 1));
   const marginAdjusted = (qClose: number, qEntry: number | null): number | null =>
     qEntry === null ? null : round4(100 * (qClose / qEntry - 1));
-  const shinBlock = (conditional: boolean): ShinSensitivity => ({
+  const shinBlock = (conditional: boolean): ShinSensitivity | null => close.source === BLEND_CLOSE_SOURCE ? null : ({
     devigMethod: SHIN_DEVIG_METHOD,
     economicClvPct: conditional || closeShin === null ? null : economic(closeShin.pSelected),
     economicConditionalClvPct:
@@ -499,6 +517,7 @@ export function scoreDecision(
   }
 
   return {
+    devigMethod: devig.name,
     primaryClvPct: economic(selected.pNovig),
     unscoredReason: null,
     conditionalClvPct: null,
