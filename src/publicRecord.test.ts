@@ -66,7 +66,7 @@ function recordBehind(entry: ModelEntry): PublicRecord {
     markets: [on],
     prompt: { file: 'full-v1.txt', version: 'v1', sha256: asked.prompt },
     settings: { model: 'made-up', effort: 'medium', mostOutput: 1, mostSearches: 0 },
-    input: { version: 'game-input-v2', text: '' },
+    input: { version: 'game-input-v3', text: '' },
     tries: [],
     notAgain: null,
     stoppedBefore: [],
@@ -178,7 +178,7 @@ test('what a public record holds, whole, and how it is written: the bytes of RFC
       ],
       prompt: { file: 'full-v1.txt', version: 'v1', sha256: sha256Of(readFileSync(join(over.prompts, 'full-v1.txt'), 'utf8')) },
       settings: { model: MODEL, effort: 'medium', mostOutput: 32000, mostSearches: 5 },
-      input: { version: 'game-input-v2', text: shown.out.at(-1) },
+      input: { version: 'game-input-v3', text: shown.out.at(-1) },
       tries: [
         {
           ...each,

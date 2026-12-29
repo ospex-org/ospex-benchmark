@@ -12,7 +12,7 @@ and SHA-256, the settings of the call, then the input.
 **The prompt** is a file in [`prompts/`](../prompts), sent as its bytes stand, before the input. One that a kept answer
 names is never changed: a change is a new file with a new version. An answer to a draft is a trial, and no bet.
 
-**The input** (`game-input-v2`) is JSON, and the same for both entrants when they are asked the same markets from the
+**The input** (`game-input-v3`) is JSON, and the same for both entrants when they are asked the same markets from the
 same read of the public board. No number of our own book is in it, and no time in it is of this machine's clock:
 - `league`, `away`, `home`: the game's league and its two teams, as the board names them. A team's name holds to the
   form of a name in an answer, below, and is one that [an entry](ENTRIES.md) can hold: a game with one that does not is
@@ -22,7 +22,8 @@ same read of the public board. No number of our own book is in it, and no time i
 - `markets`: the spread or, in the NHL, the moneyline, and the total, each with the market's number from the board:
   - `line`: in points, for each side of a spread and once for a total. A moneyline has none;
   - `price`: each side's American odds;
-  - `chance`: each price's implied chance over the sum of the two: away or over to three places, the other 1 less that;
+  - `chance`: each price's implied chance less half of the margin: away or over to three places, the other 1 less that.
+    The margin is what the two implied chances add up to beyond 1;
   - `lastMoved`: how long before `now` the board says that the number last changed, in whole minutes rounded down;
 - `notebook` and `sheet`: two places for later, with the version `none`.
 

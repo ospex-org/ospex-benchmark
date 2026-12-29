@@ -157,9 +157,9 @@ This rule is a durable lesson from Block K (artifact PR #49): all model fills we
 
 ## Closing snapshot policy
 
-Preregister one neutral reference-closing path or a fixed source list, the de-vig method (named and versioned — `proportional-v1` is primary, with sensitivity variants separately labeled), fallback order, maximum quote age, delayed/postponed-game rules, and treatment of missing sides/feed errors. Use the last source-timestamped quote before official first pitch/in-play status; never select a later or alternative close because it improves an arm's score.
+Preregister one neutral reference-closing path or a fixed source list, the de-vig method (named and versioned — `proportional-v1` for a close of one feed, `half-margin-v1` for one made from several bookmakers' prices, with sensitivity variants separately labeled), fallback order, maximum quote age, delayed/postponed-game rules, and treatment of missing sides/feed errors. Use the last source-timestamped quote before official first pitch/in-play status; never select a later or alternative close because it improves an arm's score.
 
-If multiple fixed sources are eventually used, de-vig each source first and aggregate their closing probabilities with one frozen rule such as the median. Until then, describe the metric as **reference-closing CLV** rather than a universal market consensus.
+A close may be made from several bookmakers' prices: the margin comes off each of them first, and their chances at one line are averaged by one frozen rule. Such a row names its own source, and one feed's rows keep theirs. A game's market has one close, so describe the metric as **reference-closing CLV** rather than a universal market consensus.
 
 ## CLV methodology
 
@@ -186,6 +186,12 @@ For a unit-stake ticket on selected side `s`:
 q_s = (1 / C_s) / ((1 / C_s) + (1 / C_o))
 ```
 
+That is `proportional-v1`, for a close of one feed. For a close made from several bookmakers' prices, half of the margin comes off each side instead, worked from the close's two American prices as they are shown (`half-margin-v1`):
+
+```text
+q_s = (1 + 1 / C_s - 1 / C_o) / 2
+```
+
 Primary ticket CLV, expressed as closing-implied expected ROI percentage points, is:
 
 ```text
@@ -198,7 +204,7 @@ Positive means the entry price beat the no-vig reference close. For this ECONOMI
 
 Whether closing-line value should account for the bookmaker's margin at the entry is a live, documented debate among betting analysts. The benchmark does not take a side by hiding anything: it computes the same formula a second time with the margin removed from the entry as well, and always reports the two side by side. The economic metric is never replaced.
 
-With `q_e` the proportional no-vig entry probability of the selected side (from both sides of the same frozen entry quote) and `q_P_e` its push probability, the fair entry price is:
+With `q_e` the no-vig entry probability of the selected side, by its close's own method (from both sides of the same frozen entry quote) and `q_P_e` its push probability, the fair entry price is:
 
 ```text
 D_fair = (1 - q_P_e) / q_e
@@ -212,9 +218,9 @@ margin_adjusted_clv_pct = 100 * (q_s / q_e - 1)
 
 Zero means the forecast exactly matched the market. The margin-adjusted metric answers "was the forecast better than the market's?"; the economic metric answers "would this ticket have made money at the posted price?".
 
-The de-vig method is part of the metric, so it is named and versioned on every scored record: `proportional-v1` is primary at both ends (the identical formula behind the production closing-line capture), and a `shin-v1` sensitivity recompute of both metrics from the raw two-sided quotes is reported separately labeled — proportional-vs-Shin is a known methodological argument, and the choice is published, never hidden and never silently pooled.
+The de-vig method is part of the metric, so it is named and versioned on every scored record. The close's source decides it, and it is the same at both ends of a pick, so the margin-adjusted CLV of a pick whose market never moves is 0 on either side. For a close of one feed `proportional-v1` is primary (the identical formula behind the production closing-line capture), and a `shin-v1` sensitivity recompute of both metrics from the raw two-sided quotes is reported separately labeled — proportional-vs-Shin is a known methodological argument, and the choice is published, never hidden and never silently pooled. For a close made from several bookmakers' prices `half-margin-v1` is primary, and no Shin recompute is published beside it: on two sides the two are the same sum.
 
-The sensitivity readout is evidence-safe by construction: the whole close is validated before side selection — the stored proportional pair must be complete, finite, within [0, 1], sum to 1, and match the canonical recompute from the raw closing quotes on BOTH sides whenever those are present; any failure refuses the close outright as `close_inconsistent` for every participant and side (a corrupt close is not evidence for any metric); the comparison is PAIRED, with both methods aggregated over the identical decision set and unpaired counts disclosed, so a delta can only reflect the method, never coverage; and `shin-v1` is defined only on non-underround quotes (booksum >= 1) — an underround yields no shin value rather than a mislabeled fallback.
+The sensitivity readout is evidence-safe by construction: the whole close is validated before side selection — the stored pair must be complete, finite, within [0, 1], sum to 1, and match the recompute from the raw closing quotes by the close's own method on BOTH sides whenever those are present (a `half-margin-v1` close must have them, and its stored pair, from before its prices were rounded to whole American ones, must be within 0.00125); any failure refuses the close outright as `close_inconsistent` for every participant and side (a corrupt close is not evidence for any metric); the comparison is PAIRED, with both methods aggregated over the identical decision set and unpaired counts disclosed, so a delta can only reflect the method, never coverage; and `shin-v1` is defined only on non-underround quotes (booksum >= 1) — an underround yields no shin value rather than a mislabeled fallback.
 
 Also preserve and report the raw entry/closing odds, simple/log decimal-price ratio, and the auxiliary probability-scale movement `100 * (q_s - 1 / D_e)`. These are diagnostics; the two named CLV metrics, their labeled sensitivity variants, and the `TOTALS_V1` ladder columns are the only preregistered formulas.
 

@@ -53,13 +53,13 @@ const PISTONS_INPUT = {
 const CANADIENS_MARKETS = {
   moneyline: {
     price: { away: -122, home: 106 },
-    chance: { away: 0.531, home: 0.469 },
+    chance: { away: 0.532, home: 0.468 },
     lastMoved: '1 hour 12 minutes ago',
   },
   total: {
     line: 5.5,
     price: { over: 103, under: -121 },
-    chance: { over: 0.474, under: 0.526 },
+    chance: { over: 0.473, under: 0.527 },
     lastMoved: '1 hour 12 minutes ago',
   },
 };
@@ -334,30 +334,31 @@ for (const [name, change] of Object.entries(OUR_BOOK)) {
 }
 
 /**
- * Pairs of prices, and the two chances in thousandths. The last six end in a half that is rounded up. The products of
- * the last three are past what a number holds exactly: the first two of these come out wrong when the products are
- * worked in numbers, and the third also when only the division is.
+ * Pairs of prices, and the two chances in thousandths. Three end in a half that is rounded up, those of 150, 260 and -380,
+ * and come out wrong when the two implied chances are worked as decimals.
  */
 const CHANCES: [number, number, number, number][] = [
-  [-120, 100, 522, 478],
-  [100, -120, 478, 522],
+  [-120, 100, 523, 477],
+  [100, -120, 477, 523],
   [-110, -110, 500, 500],
-  [766, -1312, 111, 889],
+  [766, -1312, 93, 907],
   [100, 100, 500, 500],
-  [-104, 750, 813, 187],
-  [103, 1697, 899, 101],
-  [750, -104, 188, 812],
+  [150, -700, 263, 737],
+  [260, -188, 313, 687],
+  [-380, 140, 688, 312],
   [100000, -100000, 1, 999],
 ];
 
-/** The same of prices that are too far off for an entry, so that no market with one is asked. */
+/**
+ * The same of prices that are too far off for an entry, so that no market with one is asked. The first ends in a half
+ * that is rounded up. The second is a hair below a half, and comes out wrong when it is worked in plain numbers.
+ */
 const FAR_CHANCES: [number, number, number, number][] = [
-  [7903289580455585, 892803441754215, 102, 898],
-  [892803441754215, 7903289580455585, 899, 101],
-  [30786325577621, 8765306696628179, 997, 3],
+  [99100, 12399900, 501, 499],
+  [-99897, -3333233234, 499, 501],
 ];
 
-test('the chances: the implied chance of each price that is shown over the sum of the two, and they add to 1', () =>
+test('the chances: the implied chance of each price that is shown less half of the margin, and they add to 1', () =>
   Bench.use(async (bench) => {
     for (const [away, home, first, second] of CHANCES) {
       changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game) => {
@@ -384,7 +385,7 @@ test('never two chances that do not add to 1, or that are not from the prices be
         const [first = NaN, second = NaN] = Object.values(price ?? {}).map(impliedOf);
         const [one = NaN, other = NaN] = Object.values(chance ?? {});
         assert.deepEqual([Object.keys(chance ?? {}), one + other], [Object.keys(price ?? {}), 1], game);
-        assert.ok(Math.abs(one - first / (first + second)) < 0.000501, game);
+        assert.ok(Math.abs(one - (1 + first - second) / 2) < 0.000501, game);
       }
     }
   }));

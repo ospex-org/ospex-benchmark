@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { canonicalize } from './canonical.js';
+import { CLOSE_SOURCE } from './closeSource.js';
 import { createMarketOpenEvidenceFixture, MARKET_OPEN_FIXTURE_GAME_ID } from './testFixtures/marketOpenEvidenceFixture.js';
 import { discoverScoreableMarketOpenRuns, runMarketOpenDiscoveryCli } from './discoverMarketOpenMain.js';
 import { readRunArtifactFile } from './runArtifactInput.js';
@@ -207,7 +208,7 @@ export function marketOpenScoringClose(market: MarketKey): ClosingLineRow {
     line: market === 'moneyline' ? null : 8.5, away_odds_decimal: 2, home_odds_decimal: 2,
     away_p_novig: 0.5, home_p_novig: 0.5, value_captured_at: '2026-09-10T19:59:40.000Z',
     lock_time: '2026-09-10T20:00:00.000Z', last_polled_at: '2026-09-10T19:59:45.000Z',
-    poll_gap_seconds: 15, confidence: 'fresh', source: 'reference' };
+    poll_gap_seconds: 15, confidence: 'fresh', source: CLOSE_SOURCE };
 }
 function load(path: string, root: string) {
   const input = readRunArtifactFile(path, { marketOpenEvidenceRoot: root });

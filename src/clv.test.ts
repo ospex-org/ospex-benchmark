@@ -9,7 +9,9 @@ import {
   scoreDecision,
   SELECTION_REASONS,
 } from './clv.js';
-import { proportionalTwoWay, shinTwoWay } from './devig.js';
+import { BLEND_CLOSE_SOURCE, CLOSE_SOURCE } from './closeSource.js';
+import { halfMarginTwoWay, proportionalTwoWay, shinTwoWay } from './devig.js';
+import { americanToDecimal, decimalToAmerican } from './odds.js';
 import type { CloseQuote } from './clv.js';
 
 // A HEALTHY close by default: the last feed sighting precedes the recorded
@@ -27,6 +29,7 @@ import type { CloseQuote } from './clv.js';
  */
 function close(overrides: Partial<CloseQuote> = {}): CloseQuote {
   const base = {
+    source: CLOSE_SOURCE as CloseQuote['source'],
     line: null,
     awayDecimal: 2.0,
     homeDecimal: 2.0,
@@ -111,6 +114,7 @@ test('a corrupt close is refused for EVERY participant and side — validation i
   // Sums to 1 and in range, but BOTH sides disagree with the raw recompute
   // (2.0/2.0 → 0.5/0.5) — only the raw comparison catches this class.
   refusedBothSides(close({ awayPNovig: 0.6, homePNovig: 0.4 }), 'raw-vs-stored mismatch');
+  refusedBothSides(close({ awayPNovig: 0.500001, homePNovig: 0.499999 }), 'raw-vs-stored mismatch of a millionth');
   // p-only rows (no raw quotes) get the full stored-pair validation: a
   // malformed pair must never enter any metric (this row previously scored
   // economic AND margin-adjusted at +80).
@@ -454,6 +458,139 @@ test('shin-v1 sensitivity: recomputed from raw quotes, labeled, and distinct fro
   // probability feeds the ratio — using the opposite side yields 62.65.
   assert.equal(result.sensitivity.entryPShinSelected, 0.6125);
   assert.equal(result.sensitivity.marginAdjustedClvPct, 2.9017);
+});
+
+/** A close made from several bookmakers' prices: its two American prices, and its chances as they are stored. */
+function blend(away: number, home: number, overrides: Partial<CloseQuote> = {}): CloseQuote {
+  const [awayDecimal, homeDecimal] = [americanToDecimal(away), americanToDecimal(home)];
+  const chances = halfMarginTwoWay(awayDecimal, homeDecimal);
+  assert.ok(chances);
+  return close({
+    source: BLEND_CLOSE_SOURCE,
+    awayDecimal,
+    homeDecimal,
+    awayPNovig: chances.pSelected,
+    homePNovig: chances.pOpposite,
+    ...overrides,
+  });
+}
+
+/** St. Louis at Tampa Bay, as it is stored: the chances from before its prices were rounded to -233 and +190. */
+const TAMPA_BAY = blend(190, -233, { awayPNovig: 0.3221585756, homePNovig: 0.6778414244 });
+
+test('half-margin-v1: half of the margin comes off each side, worked from two American prices', () => {
+  const cases = [
+    [-233, 190, 0.6774360567],
+    [-110, -110, 0.5],
+    [-120, 100, 0.5227272727],
+    [145, -180, 0.3826530612],
+    [100, 100, 0.5],
+    [-100000, 20000, 0.9970129373],
+  ] as const;
+  for (const [first, second, chance] of cases) {
+    const worked = halfMarginTwoWay(americanToDecimal(first), americanToDecimal(second));
+    assert.ok(worked);
+    assert.equal(worked.pSelected.toFixed(10), chance.toFixed(10), `${first} ${second}`);
+    assert.ok(Math.abs(worked.pSelected + worked.pOpposite - 1) < 1e-12);
+    const shin = shinTwoWay(americanToDecimal(first), americanToDecimal(second));
+    assert.ok(shin && Math.abs(shin.pSelected - worked.pSelected) < 0.00001, `${first} ${second} by shin-v1`);
+  }
+  assert.equal(halfMarginTwoWay(1.55, 2.6), null, 'no American price has the decimal 1.55');
+  assert.equal(halfMarginTwoWay(null, 2), null);
+  assert.equal(halfMarginTwoWay(2, 1), null);
+});
+
+test('an American price is read back from its decimal: exactly to -3200, and past it within 0.00001 of its chance', () => {
+  for (let size = 101; size <= 100_000; size += size < 3200 ? 1 : 97) {
+    for (const price of [size, -size]) {
+      const back = decimalToAmerican(americanToDecimal(price));
+      assert.ok(back !== null, `${price}`);
+      if (price > 0 || size <= 3200) assert.equal(back, price);
+      assert.ok(Math.abs(100 / (100 + Math.abs(back)) - 100 / (100 + size)) < 0.00001, `${price} read as ${back}`);
+    }
+  }
+  assert.equal(decimalToAmerican(americanToDecimal(-100)), 100, 'the two even prices have one decimal');
+  for (const none of [1, 0.5, 1.9, Number.NaN, Number.POSITIVE_INFINITY]) assert.equal(decimalToAmerican(none), null, `${none}`);
+});
+
+test('against a blend, a pick whose market never moves grades 0 on either side', () => {
+  for (const [away, home] of [[-110, -110], [-115, -105], [-120, 100], [130, -150], [105, -125], [170, -200], [190, -233], [3300, -20000]] as const) {
+    const still = blend(away, home);
+    for (const [side, entry, opposite] of [['away', away, home], ['home', home, away]] as const) {
+      const result = scoreDecision('moneyline', side, side, americanToDecimal(entry), americanToDecimal(opposite), null, still);
+      assert.equal(result.unscoredReason, null);
+      assert.equal(result.marginAdjustedClvPct, 0, `${side} at ${entry}`);
+      assert.equal(result.devigMethod, 'half-margin-v1');
+    }
+  }
+});
+
+test('against a blend, both chances are worked from shown prices, and not from the stored ones', () => {
+  // Home at -220 with +182 away: (1 + 220/320 - 100/282) / 2 = 0.6664450355. The close's -233 and +190 give
+  // 0.6774360567, and 0.6774360567 / 0.6664450355 - 1 = 1.6492%. The stored 0.6778414244 would give 1.7100%.
+  const home = scoreDecision('moneyline', 'home', 'home', americanToDecimal(-220), americanToDecimal(182), null, TAMPA_BAY);
+  assert.equal(home.entryPNovigSelected, 0.6664);
+  assert.equal(home.closingPNovigSelected, 0.6774);
+  assert.equal(home.marginAdjustedClvPct, 1.6492);
+  // 100 * (1.45455 * 0.6774360567 - 1)
+  assert.equal(home.primaryClvPct, -1.4635);
+  const away = scoreDecision('moneyline', 'away', 'away', americanToDecimal(182), americanToDecimal(-220), null, TAMPA_BAY);
+  // 0.3225639433 / 0.3335549645 - 1
+  assert.equal(away.marginAdjustedClvPct, -3.2951);
+  assert.equal(home.sensitivity, null);
+  assert.equal(away.sensitivity, null);
+});
+
+test('the method is the close source\'s: the same prices grade differently against the one feed', () => {
+  const [away, home] = [americanToDecimal(190), americanToDecimal(-233)];
+  const worked = proportionalTwoWay(away, home);
+  assert.ok(worked);
+  const one = close({ awayDecimal: away, homeDecimal: home, awayPNovig: worked.pSelected, homePNovig: worked.pOpposite });
+  const entry = [americanToDecimal(-220), americanToDecimal(182)] as const;
+  const result = scoreDecision('moneyline', 'home', 'home', ...entry, null, one);
+  assert.equal(result.devigMethod, 'proportional-v1');
+  assert.notEqual(result.marginAdjustedClvPct, 1.6492);
+  assert.equal(result.sensitivity?.devigMethod, 'shin-v1');
+  assert.equal(scoreDecision('moneyline', 'home', 'home', ...entry, null, null).devigMethod, 'proportional-v1');
+  // Each source's chances are refused under the other's name.
+  assert.equal(scoreDecision('moneyline', 'home', 'home', ...entry, null, { ...one, source: BLEND_CLOSE_SOURCE }).unscoredReason, 'close_inconsistent');
+  assert.equal(scoreDecision('moneyline', 'home', 'home', ...entry, null, { ...TAMPA_BAY, source: CLOSE_SOURCE }).unscoredReason, 'close_inconsistent');
+});
+
+test('a corrupt blend is refused on both sides, and one whose prices were only rounded is not', () => {
+  const reason = (row: CloseQuote, side: 'away' | 'home'): string | null =>
+    scoreDecision('moneyline', side, side, 2, 1.90909, null, row).unscoredReason;
+  const [fair, other] = [0.3225639433, 0.6774360567];
+  const corrupt: Record<string, CloseQuote> = {
+    'stored chances 0.00126 from its prices': blend(190, -233, { awayPNovig: fair + 0.00126, homePNovig: other - 0.00126 }),
+    'sides changed over': blend(190, -233, { awayPNovig: other, homePNovig: fair }),
+    'chances that do not add to 1': blend(190, -233, { awayPNovig: fair + 0.001, homePNovig: other }),
+    'one chance missing': blend(190, -233, { homePNovig: null }),
+    'one price missing': blend(190, -233, { homeDecimal: null }),
+    'no price at all': blend(190, -233, { awayDecimal: null, homeDecimal: null }),
+    'a decimal of no American price': blend(190, -233, { awayDecimal: 2.905 }),
+  };
+  for (const side of ['away', 'home'] as const) {
+    for (const [label, row] of Object.entries(corrupt)) assert.equal(reason(row, side), 'close_inconsistent', `${label} (${side})`);
+    assert.equal(reason(TAMPA_BAY, side), null);
+    assert.equal(reason(blend(190, -233, { awayPNovig: fair + 0.00124, homePNovig: other - 0.00124 }), side), null);
+  }
+});
+
+test('a blend passes the same gates: confidence, timing, a moved line and a whole-number line', () => {
+  const total = (overrides: Partial<CloseQuote>, line = 5.5): ReturnType<typeof scoreDecision> =>
+    scoreDecision('total', 'away', 'over', 1.90909, 1.90909, line, blend(-120, 100, { line, ...overrides }));
+  assert.equal(total({}).unscoredReason, null);
+  assert.equal(total({ confidence: 'missing', awayDecimal: null, homeDecimal: null, awayPNovig: null, homePNovig: null }).unscoredReason, 'close_not_captured');
+  assert.equal(total({ confidence: 'stale' }).unscoredReason, 'close_stale');
+  assert.equal(total({ lastPolledAt: null }).unscoredReason, 'close_timing_unusable');
+  assert.equal(total({ pollGapSeconds: -600 }).unscoredReason, 'close_after_start');
+  assert.equal(total({ valueCapturedAt: '2026-07-12T16:15:00.001+00:00' }).unscoredReason, 'close_value_after_lock');
+  const moved = total({ line: 6.5 });
+  assert.deepEqual([moved.unscoredReason, moved.marginAdjustedClvPct, moved.lineMovementFavorable], ['line_moved', null, 1]);
+  const whole = total({}, 6);
+  assert.deepEqual([whole.unscoredReason, whole.marginAdjustedClvPct, whole.marginAdjustedConditionalClvPct], ['push_capable_line', null, 4.5455]);
+  assert.equal(whole.sensitivity, null);
 });
 
 test('devig methods: proportional and shin two-way properties', () => {

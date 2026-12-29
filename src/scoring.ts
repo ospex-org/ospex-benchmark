@@ -6,8 +6,9 @@ import { MARKET_OPEN_POLICY } from './marketOpen.js';
 import { marketOpenTimingForPick } from './marketOpenScoreTiming.js';
 import { BASELINE_POLICY_VERSION, isBaselinePolicyVersion, runBaselines } from './baselines.js';
 import { canonicalize, sha256Hex } from './canonical.js';
-import { PROPORTIONAL_DEVIG_METHOD, scoreDecision, SHIN_DEVIG_METHOD } from './clv.js';
-import { favorableLineMovement } from './clv.js';
+import { isScoredCloseSource, SCORED_CLOSE_SOURCES } from './closeSource.js';
+import { favorableLineMovement, scoreDecision } from './clv.js';
+import { DEVIG_METHODS, SHIN_DEVIG_METHOD } from './devig.js';
 import { LADDER_VERSION, scoreTotalsLadder } from './ladder.js';
 import { instantMs, isParseableInstant } from './time.js';
 import { checkProviderCollision } from './providers/family.js';
@@ -98,8 +99,13 @@ import type {
  * pass that looks complete. No scoring math, membership, or per-record shape
  * changes; the bump exists because the meta record's shape is part of the
  * artifact contract and readers key strictness off this identity.
+ * v0.7.0 grades a pick by the method of its close's source. A close made from
+ * several bookmakers' prices is graded under `half-margin-v1` at both ends;
+ * one feed's close keeps `proportional-v1` and every value it had. Each scored
+ * record names its method and its close's source, and the meta record counts
+ * the closes of each source.
  */
-export const SCORING_POLICY_VERSION = 'scoring-v0.6.2';
+export const SCORING_POLICY_VERSION = 'scoring-v0.7.0';
 
 /**
  * Schedule-change tolerance for the `yarn score` path, in milliseconds.
@@ -2062,7 +2068,11 @@ export function verifyRunIntegrity(
  * timing unjudgeable downstream.
  */
 export function closeQuoteFromRow(row: ClosingLineRow): CloseQuote {
+  if (!isScoredCloseSource(row.source)) {
+    throw new Error(`a closing line from source "${row.source}" is not one a pick is graded against (game ${row.jsonodds_id})`);
+  }
   return {
+    source: row.source,
     line: row.line,
     awayDecimal: row.away_odds_decimal,
     homeDecimal: row.home_odds_decimal,
@@ -3007,7 +3017,7 @@ export function scoredRecords(
     scoringPolicyVersion: SCORING_POLICY_VERSION,
     integrityVerified: true,
     metric:
-      'reference-closing CLV, economic + margin-adjusted (single reference source, decision CLV only)',
+      'reference-closing CLV, economic + margin-adjusted (one reference close for each pick, decision CLV only)',
     metrics: {
       economic:
         'vig-in entry vs no-vig close, 100*(D_e*q_close - 1) — the industry-standard reading; a flat market reads at about minus the vig (PRIMARY)',
@@ -3016,10 +3026,10 @@ export function scoredRecords(
       totalsLadder:
         'generalized push-aware CLV at the ENTRY line, 100*(q_W*D_e + q_P - 1) economic and 100*(q_W/q_entry + q_P - 1) margin-adjusted, with q_W/q_P from the TOTALS_V1 negative-binomial ladder solved at the close. CANDIDATE method pending independent alternate-ladder validation: sensitivity output, separately labeled, never pooled into the primary columns. Line movement alone never disqualifies a totals pick; the shared close-quality gates and the method domain (MLB, half-step lines within the rail, solvable closes) still can, each with a typed disclosed reason',
     },
-    devigMethods: {
-      primary: PROPORTIONAL_DEVIG_METHOD,
-      sensitivity: [SHIN_DEVIG_METHOD],
-    },
+    devigMethods: DEVIG_METHODS,
+    closeSources: Object.fromEntries(
+      SCORED_CLOSE_SOURCES.map((source) => [source, scored.filter((p) => p.close?.source === source).length]),
+    ),
     ladder: {
       version: LADDER_VERSION,
       parameterVersion: ladderParams.parameterVersion,
@@ -3120,7 +3130,7 @@ export function scoredRecords(
       entryDecimal: pick.entryDecimal,
       entryOppositeDecimal: pick.entryOppositeDecimal,
       entryLine: pick.line,
-      devigMethod: PROPORTIONAL_DEVIG_METHOD,
+      devigMethod: pick.result.devigMethod,
       modelWinProbability: pick.modelWinProbability,
       wouldAbstain: pick.wouldAbstain,
       selectedForExecution: pick.selectedForExecution,
@@ -3128,6 +3138,7 @@ export function scoredRecords(
         pick.close === null
           ? null
           : {
+              source: pick.close.source,
               line: pick.close.line,
               awayDecimal: pick.close.away_odds_decimal,
               homeDecimal: pick.close.home_odds_decimal,
@@ -3164,10 +3175,7 @@ export function scoredRecords(
       runId: run.runId,
       scoredAt,
       scoringPolicyVersion: SCORING_POLICY_VERSION,
-      devigMethods: {
-        primary: PROPORTIONAL_DEVIG_METHOD,
-        sensitivity: [SHIN_DEVIG_METHOD],
-      },
+      devigMethods: DEVIG_METHODS,
       ...stat,
     });
   }
