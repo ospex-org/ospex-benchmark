@@ -1,43 +1,36 @@
 import { z } from 'zod';
-import { MS_PER_SECOND, shown, SIDES_OF_MARKET, startSchema, type BoardBlock, type BoardGame, type BoardLine } from './publicBoard.js';
+import { faultsOf, TICKS_PER_POINT, type MarketNumber } from './marketNumber.js';
+import { fairChances } from './odds.js';
+import { MS_PER_SECOND, shown, startSchema, type BoardBlock, type BoardGame } from './publicBoard.js';
+import { easternTime } from './slateDate.js';
 import type { MarketKey } from './types.js';
 
 /** The form of what a model is shown of a game. */
-export const GAME_INPUT_VERSION = 'game-input-v1';
+export const GAME_INPUT_VERSION = 'game-input-v2';
 
 /** The version of a part that no model is given yet. */
 export const NOT_GIVEN = 'none';
 
-const TICKS_PER_POINT = 10;
 const INDENT = 2;
+const MS_PER_MINUTE = 60 * MS_PER_SECOND;
+const MINUTES_PER_HOUR = 60;
+const HOURS_PER_DAY = 24;
+const UNDER_A_MINUTE = 'less than a minute';
 
-const numberOrNone = z.number().nullable();
-const teamPrices = { homeOddsAmerican: numberOrNone, awayOddsAmerican: numberOrNone };
-const changed = { changedAt: z.string().datetime({ offset: true }) };
-
-/** What is read here of a game's entry on the board, beside our own lines. */
+/** What is read here of a game's entry on the board, and the time of that read. */
 const entrySchema = z.object({
   start: startSchema,
+  read: startSchema,
   identity: shown(z.object({ home: z.string().min(1), away: z.string().min(1) })),
-  reference: shown(
-    z.object({
-      moneyline: z.object({ ...teamPrices, ...changed }).nullable(),
-      spread: z.object({ homeLine: numberOrNone, awayLine: numberOrNone, ...teamPrices, ...changed }).nullable(),
-      total: z.object({ line: numberOrNone, overOddsAmerican: numberOrNone, underOddsAmerican: numberOrNone, ...changed }).nullable(),
-    }),
-  ),
 });
-type Entry = z.infer<typeof entrySchema>;
-
-const AMERICAN = /^[+-][0-9]+$/;
 
 /** An ask that is not made. Its message says why. */
 export class NotAsked extends Error {}
 
-/** A market that a model is asked, with our line for it as the board offers it whole. */
+/** A market that a model is asked, with the market's number for it. */
 export interface AskedMarket {
   market: MarketKey;
-  line: BoardLine;
+  number: MarketNumber;
 }
 
 /**
@@ -45,22 +38,24 @@ export interface AskedMarket {
  * board's read and of the markets alone, so it is the same for every entrant that is asked the same markets from the
  * same read.
  *
- * @throws {NotAsked} for a game that has started, or whose entry cannot be read.
+ * @throws {NotAsked} for a game that has started, now or at the board's read, or whose entry cannot be read.
  */
 export function gameInput(game: BoardGame, block: BoardBlock, asked: readonly AskedMarket[], now: number): { input: string; start: number } {
-  const read = entrySchema.safeParse(game);
-  if (!read.success) throw new NotAsked(`The board's entry of game ${game.gameId} has another form (${faultsOf(read.error)}).`);
-  const { identity, reference } = read.data;
-  const start = Number(read.data.start) * MS_PER_SECOND;
-  if (hasStarted(start, now)) throw new NotAsked(startedWords(game.gameId));
+  const entry = entrySchema.safeParse({ ...game, read: block.time });
+  if (!entry.success) throw new NotAsked(`The board's entry of game ${game.gameId} has another form (${faultsOf(entry.error)}).`);
+  const { identity } = entry.data;
+  const start = Number(entry.data.start) * MS_PER_SECOND;
+  const read = Number(entry.data.read) * MS_PER_SECOND;
+  if (hasStarted(start, Math.max(now, read))) throw new NotAsked(startedWords(game.gameId));
   if (!identity.shown) throw new NotAsked(`The board does not show the teams of game ${game.gameId} (${identity.why}).`);
   const input = {
     league: game.league,
-    home: identity.value.home,
     away: identity.value.away,
-    start: utc(start),
-    read: { time: utc(Number(block.time) * MS_PER_SECOND), block: block.number },
-    markets: Object.fromEntries(asked.map(({ market, line }) => [market, { ours: ourNumbers(market, line), outside: outsideNumbers(market, reference) }])),
+    home: identity.value.home,
+    now: easternTime(read),
+    start: easternTime(start),
+    startsIn: durationOf(start - read),
+    markets: Object.fromEntries(asked.map(({ market, number }) => [market, shownNumber(market, number, read)])),
     notebook: { version: NOT_GIVEN },
     sheet: { version: NOT_GIVEN },
   };
@@ -73,36 +68,26 @@ export const hasStarted = (start: number, now: number): boolean => start <= now;
 /** What is said of a game that is not asked because it has started. */
 export const startedWords = (game: string): string => `Game ${game} has started.`;
 
-function ourNumbers(market: MarketKey, { lineTicks, prices }: BoardLine) {
-  const price = Object.fromEntries(SIDES_OF_MARKET[market].map((side) => [side, american(prices[side]?.priceAmerican)]));
+function shownNumber(market: MarketKey, { lineTicks, sides: [first, second], changedAt }: MarketNumber, read: number) {
+  const [chance, otherChance] = fairChances(first.price, second.price);
   const line = lineTicks / TICKS_PER_POINT;
-  if (market === 'moneyline') return { price };
-  return { line: market === 'spread' ? { home: line, away: -line } : line, price };
+  const priced = {
+    price: { [first.side]: first.price, [second.side]: second.price },
+    chance: { [first.side]: chance, [second.side]: otherChance },
+    lastMoved: `${durationOf(read - changedAt)} ago`,
+  };
+  if (market === 'moneyline') return priced;
+  return { line: market === 'spread' ? { away: -line, home: line } : line, ...priced };
 }
 
-function american(price: string | undefined): number {
-  if (price === undefined || !AMERICAN.test(price)) throw new NotAsked(`The board gives a price that is not an American one: ${price}.`);
-  return Number(price);
+/** A length of time in whole minutes, rounded down, without the parts that are zero. */
+function durationOf(ms: number): string {
+  const minutes = Math.floor(ms / MS_PER_MINUTE);
+  if (minutes < 1) return UNDER_A_MINUTE;
+  const hours = Math.floor(minutes / MINUTES_PER_HOUR);
+  const parts = { day: Math.floor(hours / HOURS_PER_DAY), hour: hours % HOURS_PER_DAY, minute: minutes % MINUTES_PER_HOUR };
+  return Object.entries(parts)
+    .filter(([, count]) => count > 0)
+    .map(([unit, count]) => `${count} ${unit}${count === 1 ? '' : 's'}`)
+    .join(' ');
 }
-
-function outsideNumbers(market: MarketKey, reference: Entry['reference']) {
-  if (!reference.shown) return null;
-  const { moneyline, spread, total } = reference.value;
-  if (market === 'moneyline') return moneyline && { price: teamPricesOf(moneyline), changed: changeOf(moneyline) };
-  if (market === 'spread') {
-    return spread && { line: { home: spread.homeLine, away: spread.awayLine }, price: teamPricesOf(spread), changed: changeOf(spread) };
-  }
-  return total && { line: total.line, price: { over: total.overOddsAmerican, under: total.underOddsAmerican }, changed: changeOf(total) };
-}
-
-const teamPricesOf = ({ homeOddsAmerican, awayOddsAmerican }: { homeOddsAmerican: number | null; awayOddsAmerican: number | null }) => ({
-  home: homeOddsAmerican,
-  away: awayOddsAmerican,
-});
-
-const changeOf = ({ changedAt }: { changedAt: string }): string => utc(Date.parse(changedAt));
-
-/** A time to the second, in UTC. */
-const utc = (ms: number): string => new Date(ms).toISOString().replace(/\.[0-9]{3}Z$/, 'Z');
-
-const faultsOf = (error: z.ZodError): string => error.issues.map(({ path, message }) => `${path.join('.')}: ${message}`).join('; ');

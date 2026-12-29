@@ -25,6 +25,28 @@ export function easternCalendarDay(isoUtc: string): string {
   return ET_DAY_FORMAT.format(date);
 }
 
+const ET_TIME_FORMAT = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  weekday: 'long',
+  year: 'numeric',
+  month: 'long',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  hour12: true,
+});
+
+/**
+ * An instant in milliseconds as the US East says it, to the minute: "Monday, December 28, 2026, 7:30 PM Eastern".
+ * It is put together from the formatter's parts, so that no version of the formatter changes what stands between them.
+ */
+export function easternTime(ms: number): string {
+  const { weekday, month, day, year, hour, minute, dayPeriod } = Object.fromEntries(
+    ET_TIME_FORMAT.formatToParts(ms).map(({ type, value }) => [type, value]),
+  );
+  return `${weekday}, ${month} ${day}, ${year}, ${hour}:${minute} ${dayPeriod} Eastern`;
+}
+
 /** True only for a well-formed, actually-existing calendar day. */
 export function isValidSlateDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;

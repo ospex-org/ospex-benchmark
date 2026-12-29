@@ -1,5 +1,6 @@
 import { z } from 'zod/v4';
 import { plainLine } from './console.js';
+import { isAmericanPrice } from './odds.js';
 import { SIDES_OF_MARKET } from './publicBoard.js';
 import type { MarketKey } from './types.js';
 
@@ -9,39 +10,50 @@ export const ANSWER_VERSION = 'answer-v1';
 /** The league whose games have a goalie to name. */
 const HOCKEY = 'nhl';
 const MOST_PLAYERS = 6;
+const NAME_LENGTH = 60;
 const NOTE_WORDS = 15;
+const NOTE_LENGTH = 160;
 const EXPECTS_WORDS = 40;
+const EXPECTS_LENGTH = 400;
 const REASONS_WORDS = 80;
+const REASONS_LENGTH = 800;
 const LOWEST_RATING = 1;
 const HALF_POINT = 0.5;
-const EVEN_MONEY = 100;
 
 /** Every string of a JSON text, whole, with its colon when it is the name of a field. */
 const STRINGS = /"[^"\\]*(?:\\.[^"\\]*)*"(\s*:)?/g;
+
+/** A control or a format character, among them a tab and the marks that turn the reading direction, or a break of a line. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 const RATINGS = ['valuation', 'trend', 'consensus', 'news', 'softness'] as const;
 /** The driver of a pick whose number has nothing that moves it. */
 const NO_DRIVER = 'none';
 const TEAMS = SIDES_OF_MARKET.spread;
 
-const nameForm = z.string().refine((name) => name.trim() !== '', 'a name is not empty');
+/** A text of an answer: its length is bounded and it stays on its line. It can hold markup, so a page shows it as plain text. */
+const textForm = (most: number) =>
+  z.string().max(most, `at most ${most} characters`).refine((text) => !UNSEEN.test(text), 'it holds a character that cannot be seen');
+const nameForm = textForm(NAME_LENGTH).refine((name) => name.trim() !== '', 'a name is not empty');
 const chanceForm = z.number().min(0).max(1);
 const ratingForm = z.literal([LOWEST_RATING, 2, 3, 4, 5]);
-const wordsForm = (most: number) => z.string().refine((text) => isWithin(wordsOf(text), most), `1 to ${most} words`);
+const wordsForm = (most: number, length: number) => textForm(length).refine((text) => isWithin(wordsOf(text), most), `1 to ${most} words`);
 
-/** What a market's outside number can be: a line in half points, or an American price. */
+/** What the market's number can be at a game's start: a line in half points, or an American price. */
 const CLOSE_FORMS = {
-  moneyline: z.int().refine((price) => Math.abs(price) >= EVEN_MONEY, 'an American price is +100 or more, or -100 or less'),
+  moneyline: z.int().refine(isAmericanPrice, 'an American price is +100 or more, or -100 or less'),
   spread: z.number().multipleOf(HALF_POINT),
   total: z.number().positive().multipleOf(HALF_POINT),
 };
 
-const playerForm = z.strictObject({ team: z.enum(TEAMS), name: nameForm, plays: z.boolean(), note: wordsForm(NOTE_WORDS) });
+const playerForm = z.strictObject({ team: z.enum(TEAMS), name: nameForm, plays: z.boolean(), note: wordsForm(NOTE_WORDS, NOTE_LENGTH) });
+/** The players of a game. A list that is too long is one fault, however many of its entries have one of their own. */
+const playersForm = z.array(z.unknown()).max(MOST_PLAYERS, { abort: true }).pipe(z.array(playerForm));
 
 function factsForm(league: string) {
   const goalie = nameForm.nullable();
   return z.strictObject({
-    players: z.array(playerForm).max(MOST_PLAYERS),
+    players: playersForm,
     ...(league === HOCKEY ? { goalies: z.strictObject({ home: goalie, away: goalie }) } : {}),
   });
 }
@@ -64,12 +76,12 @@ const pickForm = (market: MarketKey) =>
     news: ratingForm,
     softness: ratingForm,
     driver: z.enum([...RATINGS, NO_DRIVER]),
-    expects: wordsForm(EXPECTS_WORDS),
+    expects: wordsForm(EXPECTS_WORDS, EXPECTS_LENGTH),
     close: CLOSE_FORMS[market],
     wins: chanceForm,
     beatsClose: chanceForm,
     wouldPass: z.boolean(),
-    reasons: wordsForm(REASONS_WORDS),
+    reasons: wordsForm(REASONS_WORDS, REASONS_LENGTH),
   }).refine(driverFits, DRIVER_RULE);
 
 /** The form of an answer for a game of a league: its facts, and one pick for each market that is asked. */
@@ -90,8 +102,8 @@ const REFUSED_LIMITS = ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaxi
 
 /**
  * The same form as a JSON schema that the models' provider takes. It leaves out the limits of a number and of a list,
- * how many words a text may have, what an American price is and when a pick has no driver: the check alone holds an
- * answer to those.
+ * how many words a text may have and which characters, what an American price is and when a pick has no driver. The
+ * check alone holds an answer to those, and to the length of a text, which the schema names.
  */
 export function answerSchema(league: string, markets: readonly MarketKey[]) {
   const { $schema: _, ...schema } = z.toJSONSchema(answerForm(league, markets), {

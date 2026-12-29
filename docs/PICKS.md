@@ -100,7 +100,8 @@ open game places the picks of the six alone.
 
 A kept answer holds `version`, which is `kept-answer-v1`, `entrant`, `game`, `market`, `side`, `lineTicks` and
 `block`: the line in tenths of a point, 0 for a moneyline, and the board's block, both as the model was shown them.
-A `side` of null says that the model gave no pick. Any other field is ignored.
+A `side` of null says that the model gave no pick. Any other field is ignored. [`ask`](ASK.md) keeps its answers as
+`kept-answer-v2` now, which this command does not use: for each of those there is no bet.
 
 The bet is the answer's side, and only while the board offers the line that the model was shown. With no answer,
 one that cannot be used, or another line there is no bet, and the reason is kept. No line holds back a moneyline

@@ -24,20 +24,26 @@ const CAPTURED: [League, string][] = (['nba', 'nhl'] as const).flatMap((league) 
   (capturedBoard()[league][0]?.body as { value: Listing }).value.games.map(({ gameId }): [League, string] => [league, gameId]),
 );
 
+const PISTONS_START = '2026-12-28T00:00:00Z';
 const PISTONS_INPUT = {
   league: 'nba',
-  home: 'Detroit Pistons',
   away: 'Portland Trail Blazers',
-  start: '2026-12-28T00:00:00Z',
-  read: { time: '2026-12-27T18:32:47Z', block: '99793890' },
+  home: 'Detroit Pistons',
+  now: 'Sunday, December 27, 2026, 1:32 PM Eastern',
+  start: 'Sunday, December 27, 2026, 7:00 PM Eastern',
+  startsIn: '5 hours 27 minutes',
   markets: {
     spread: {
-      ours: { line: { home: -2, away: 2 }, price: { home: -105, away: -102 } },
-      outside: { line: { home: -2, away: 2 }, price: { home: -111, away: -108 }, changed: '2026-12-27T18:29:50Z' },
+      line: { away: 2, home: -2 },
+      price: { away: -108, home: -111 },
+      chance: { away: 0.497, home: 0.503 },
+      lastMoved: '2 minutes ago',
     },
     total: {
-      ours: { line: 218, price: { over: -104, under: -104 } },
-      outside: { line: 218, price: { over: -110, under: -110 }, changed: '2026-12-27T15:29:45Z' },
+      line: 218,
+      price: { over: -110, under: -110 },
+      chance: { over: 0.5, under: 0.5 },
+      lastMoved: '3 hours 3 minutes ago',
     },
   },
   notebook: { version: 'none' },
@@ -45,14 +51,62 @@ const PISTONS_INPUT = {
 };
 const CANADIENS_MARKETS = {
   moneyline: {
-    ours: { price: { home: 109, away: -118 } },
-    outside: { price: { home: 106, away: -122 }, changed: '2026-12-27T17:19:51Z' },
+    price: { away: -122, home: 106 },
+    chance: { away: 0.531, home: 0.469 },
+    lastMoved: '1 hour 12 minutes ago',
   },
   total: {
-    ours: { line: 5.5, price: { over: 107, under: -115 } },
-    outside: { line: 5.5, price: { over: 103, under: -121 }, changed: '2026-12-27T17:19:52Z' },
+    line: 5.5,
+    price: { over: 103, under: -121 },
+    chance: { over: 0.474, under: 0.526 },
+    lastMoved: '1 hour 12 minutes ago',
   },
 };
+
+/** What is sent for a made-up evening's game, whole. */
+const RAPTORS_INPUT = `{
+  "league": "nba",
+  "away": "New Orleans Pelicans",
+  "home": "Toronto Raptors",
+  "now": "Monday, December 28, 2026, 11:25 AM Eastern",
+  "start": "Monday, December 28, 2026, 7:30 PM Eastern",
+  "startsIn": "8 hours 5 minutes",
+  "markets": {
+    "spread": {
+      "line": {
+        "away": 4,
+        "home": -4
+      },
+      "price": {
+        "away": -110,
+        "home": -110
+      },
+      "chance": {
+        "away": 0.5,
+        "home": 0.5
+      },
+      "lastMoved": "2 hours 40 minutes ago"
+    },
+    "total": {
+      "line": 223,
+      "price": {
+        "over": -110,
+        "under": -110
+      },
+      "chance": {
+        "over": 0.5,
+        "under": 0.5
+      },
+      "lastMoved": "5 hours ago"
+    }
+  },
+  "notebook": {
+    "version": "none"
+  },
+  "sheet": {
+    "version": "none"
+  }
+}`;
 
 const show = (bench: Bench, game: string, entrant = SEARCH, over: Partial<AskWorld> = {}): Promise<AskEnd> =>
   ask(bench, ['--game', game, '--entrant', entrant, '--show'], over);
@@ -65,21 +119,45 @@ function keepAnswer(bench: Bench, name: string, text = '{}'): void {
   writeFileSync(join(bench.home, 'answers', `${name}.json`), text);
 }
 
-function changeGame(bench: Bench, league: League, id: string, change: (game: BoardGame) => void): void {
+function changeGame(bench: Bench, league: League, id: string, change: (game: BoardGame, listing: Listing) => void): void {
   bench.board = capturedBoard();
-  bench.board[league][0] = page(changed(league, (listing) => change(gameOf(listing, id))));
+  bench.board[league][0] = page(changed(league, (listing) => change(gameOf(listing, id), listing)));
 }
+
+type Numbers = Record<string, unknown>;
+
+/** The market's number for each market of a game, as the board wrote it. */
+const numbersOf = ({ reference }: BoardGame): Record<string, Numbers> => (reference as { value: Record<string, Numbers> }).value;
+
+const secondsOf = (time: string): string => String(Date.parse(time) / 1000);
+
+const SHA256 = {
+  'full-draft-2.txt': '5acda4d223cfbf3520dcab2d213cf79145ec96b071f2712f64b8d4d17720db1a',
+  'plain-draft-2.txt': '0f7e7364811381f3ca91dd3fb6de711ad4ea19984ae49a4f94c95e8fc77fb251',
+};
 
 test('what is sent: the prompt by its name, version and SHA-256, the settings of the call, and the input of an NBA game, whole', () =>
   Bench.use(async (bench) => {
     const end = await show(bench, BLAZERS_AT_PISTONS);
-    const sha256 = createHash('sha256').update(readFileSync(join(PROMPTS, 'full-draft-1.txt'))).digest('hex');
     assert.deepEqual([end.code, end.err], [0, []]);
     assert.deepEqual(end.out, [
-      `prompt full-draft-1.txt, version draft-1, SHA-256 ${sha256}`,
+      `prompt full-draft-2.txt, version draft-2, SHA-256 ${SHA256['full-draft-2.txt']}`,
       'model claude-opus-5-6, effort medium, at most 32000 tokens out, search on, at most 5 times',
       JSON.stringify(PISTONS_INPUT, null, 2),
     ]);
+  }));
+
+test('what is sent: the example of the form as a whole text, from a captured entry with its numbers', () =>
+  Bench.use(async (bench) => {
+    changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game, { block }) => {
+      block.time = secondsOf('2026-12-28T16:25:00Z');
+      game.start = secondsOf('2026-12-29T00:30:00Z');
+      game.identity = { shown: true, value: { home: 'Toronto Raptors', away: 'New Orleans Pelicans' } };
+      const prices = { homeOddsAmerican: -110, awayOddsAmerican: -110 };
+      Object.assign(numbersOf(game)['spread'] ?? {}, { homeLine: -4, awayLine: 4, ...prices, changedAt: '2026-12-28T13:45:00+00:00' });
+      Object.assign(numbersOf(game)['total'] ?? {}, { line: 223, changedAt: '2026-12-28T06:25:00-05:00' });
+    });
+    assert.deepEqual(await show(bench, BLAZERS_AT_PISTONS).then(({ out, err }) => [out.at(-1), err]), [RAPTORS_INPUT, []]);
   }));
 
 test('what is sent: an NHL game with its moneyline, which has a price and no line, and its total', () =>
@@ -93,18 +171,14 @@ function pathsIn(value: unknown, path = ''): string[] {
   return Object.entries(value).flatMap(([key, child]) => pathsIn(child, path === '' ? key : `${path}.${key}`));
 }
 
-const GAME_PATHS = ['league', 'home', 'away', 'start', 'read.time', 'read.block'];
+const GAME_PATHS = ['league', 'away', 'home', 'now', 'start', 'startsIn'];
 const PLACES = ['notebook.version', 'sheet.version'];
 const pathsOf = (market: string, sides: string[], line: string[]): string[] =>
-  ['ours', 'outside'].flatMap((whose) => [
-    ...line.map((path) => `markets.${market}.${whose}.${path}`),
-    ...sides.map((side) => `markets.${market}.${whose}.price.${side}`),
-    ...(whose === 'outside' ? [`markets.${market}.outside.changed`] : []),
-  ]);
+  [...line, ...['price', 'chance'].flatMap((what) => sides.map((side) => `${what}.${side}`)), 'lastMoved'].map((path) => `markets.${market}.${path}`);
 const TOTAL_PATHS = pathsOf('total', ['over', 'under'], ['line']);
 const LEAGUE_PATHS: Record<League, string[]> = {
-  nba: [...GAME_PATHS, ...pathsOf('spread', ['home', 'away'], ['line.home', 'line.away']), ...TOTAL_PATHS, ...PLACES],
-  nhl: [...GAME_PATHS, ...pathsOf('moneyline', ['home', 'away'], []), ...TOTAL_PATHS, ...PLACES],
+  nba: [...GAME_PATHS, ...pathsOf('spread', ['away', 'home'], ['line.away', 'line.home']), ...TOTAL_PATHS, ...PLACES],
+  nhl: [...GAME_PATHS, ...pathsOf('moneyline', ['away', 'home'], []), ...TOTAL_PATHS, ...PLACES],
 };
 
 test('never a field beyond those named, and never another input for the other way of entering: every captured game', () =>
@@ -127,53 +201,77 @@ test("never a market that is not the league's: a spread is not asked in the NHL,
     }
   }));
 
-/** Ways in which the board does not offer a market whole. */
-const NOT_WHOLE: Record<string, { change: (game: BoardGame, market: string) => void; why: string }> = {
-  'one side has no price': {
-    change: (game, market) => changeLevels(game, market, { shown: true, value: [] }),
-    why: 'no line is priced whole on both sides',
-  },
-  'one side is not shown': {
-    change: (game, market) => changeLevels(game, market, { shown: false, why: 'not-read-in-time' }),
-    why: 'no line is priced whole on both sides',
-  },
-  'one side is not complete': {
-    change: (game, market) => {
-      for (const side of Object.values(linesOf(game).find((line) => line.market === market)?.sides ?? {})) side.complete = false;
-    },
-    why: 'no line is priced whole on both sides',
-  },
-  'it has two lines': {
-    change: (game, market) => {
-      const line = linesOf(game).find((each) => each.market === market);
-      assert.ok(line);
-      linesOf(game).push({ ...line, lineTicks: line.lineTicks + 10 });
-    },
-    why: 'more than one line is priced on both sides',
-  },
+const NOT_A_PRICE = 'it is not an American price';
+const NOT_IN_TENTHS = 'it is not a whole number of tenths';
+const NOT_ABOVE_ZERO = 'a total is above 0';
+const NOT_MIRRORED = 'its two lines do not mirror each other';
+const NO_NUMBER = 'Expected number, received null';
+const NO_INSTANT = 'it is no time that can be read';
+
+type Market = 'spread' | 'moneyline' | 'total';
+const GAME_OF_MARKET: Record<Market, [League, string]> = {
+  spread: ['nba', BLAZERS_AT_PISTONS],
+  moneyline: ['nhl', STARS_AT_CANADIENS],
+  total: ['nba', BLAZERS_AT_PISTONS],
 };
 
-function linesOf({ markets }: BoardGame) {
-  assert.ok(markets.shown);
-  return markets.value.markets;
-}
+/** Changes to the market's number that leave it not whole, each with what is then said to be wrong with it. */
+const NOT_WHOLE: [Market, Numbers, string][] = [
+  ['spread', { awayOddsAmerican: null }, `awayOddsAmerican: ${NO_NUMBER}`],
+  ['spread', { homeOddsAmerican: null }, `homeOddsAmerican: ${NO_NUMBER}`],
+  ['spread', { homeOddsAmerican: '-110' }, 'homeOddsAmerican: Expected number, received string'],
+  ['spread', { awayOddsAmerican: 99 }, `awayOddsAmerican: ${NOT_A_PRICE}`],
+  ['spread', { awayOddsAmerican: -99 }, `awayOddsAmerican: ${NOT_A_PRICE}`],
+  ['spread', { homeOddsAmerican: 0 }, `homeOddsAmerican: ${NOT_A_PRICE}`],
+  ['spread', { homeOddsAmerican: -110.5 }, `homeOddsAmerican: ${NOT_A_PRICE}`],
+  ['spread', { awayLine: null }, `awayLine: ${NO_NUMBER}`],
+  ['spread', { homeLine: null }, `homeLine: ${NO_NUMBER}`],
+  ['spread', { homeLine: null, awayLine: null }, `awayLine: ${NO_NUMBER}; homeLine: ${NO_NUMBER}`],
+  ['spread', { awayLine: 2.5 }, NOT_MIRRORED],
+  ['spread', { awayLine: -2 }, NOT_MIRRORED],
+  ['spread', { awayLine: 2.25, homeLine: -2.25 }, `awayLine: ${NOT_IN_TENTHS}; homeLine: ${NOT_IN_TENTHS}`],
+  ['spread', { changedAt: null }, 'changedAt: Expected string, received null'],
+  ['spread', { changedAt: 'yesterday' }, 'changedAt: Invalid datetime'],
+  ['spread', { changedAt: '2026-12-28T00:00:00+99:00' }, `changedAt: ${NO_INSTANT}`],
+  ['moneyline', { changedAt: '2026-12-28T00:00:00-24:00' }, `changedAt: ${NO_INSTANT}`],
+  ['total', { changedAt: '2026-12-28T00:00:00+05:60' }, `changedAt: ${NO_INSTANT}`],
+  ['moneyline', { homeOddsAmerican: null }, `homeOddsAmerican: ${NO_NUMBER}`],
+  ['moneyline', { awayOddsAmerican: 50 }, `awayOddsAmerican: ${NOT_A_PRICE}`],
+  ['total', { overOddsAmerican: null }, `overOddsAmerican: ${NO_NUMBER}`],
+  ['total', { underOddsAmerican: -5 }, `underOddsAmerican: ${NOT_A_PRICE}`],
+  ['total', { line: null }, `line: ${NO_NUMBER}`],
+  ['total', { line: 218.25 }, `line: ${NOT_IN_TENTHS}`],
+  ['total', { line: 0 }, `line: ${NOT_ABOVE_ZERO}`],
+  ['total', { line: -218 }, `line: ${NOT_ABOVE_ZERO}`],
+  ['total', { line: 1e300 }, 'line: Number must be less than or equal to 9007199254740991'],
+];
 
-function changeLevels(game: BoardGame, market: string, levels: { shown: true; value: [] } | { shown: false; why: string }): void {
-  const sides = Object.values(linesOf(game).find((line) => line.market === market)?.sides ?? {});
-  assert.equal(sides.length, 2);
-  if (sides[0] !== undefined) sides[0].levels = levels;
-}
-
-for (const [name, { change, why }] of Object.entries(NOT_WHOLE)) {
-  test(`never a market that is not offered whole: ${name}, so the other one is asked alone, and with neither nothing is`, () =>
+for (const [market, change, why] of NOT_WHOLE) {
+  test(`never a market whose number is not whole, and the other one is asked as before: ${market} ${JSON.stringify(change)}`, () =>
     Bench.use(async (bench) => {
-      changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game) => change(game, 'total'));
-      const one = await show(bench, BLAZERS_AT_PISTONS);
-      assert.deepEqual([one.code, marketsIn(one), one.err], [0, ['spread'], [`The total is not asked: ${why}.`]]);
-      changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game) => {
-        change(game, 'total');
-        change(game, 'spread');
-      });
+      const [league, id] = GAME_OF_MARKET[market];
+      const { [market]: _, ...others } = inputOf(await show(bench, id)).markets as Record<string, unknown>;
+      changeGame(bench, league, id, (game) => Object.assign(numbersOf(game)[market] ?? {}, change));
+      const end = await show(bench, id);
+      assert.deepEqual([end.code, end.err], [0, [`The ${market} is not asked: the market's number is not whole (${why}).`]]);
+      assert.deepEqual([Object.keys(others).length, inputOf(end).markets], [1, others]);
+    }));
+}
+
+/** What the board can say of a game that has no number of the market's, and what is then said of each market. */
+const NO_NUMBERS: Record<string, { reference: unknown; why: string }> = {
+  'none is shown': { reference: { shown: false, why: 'no-row' }, why: "the market's numbers are not shown (no-row)" },
+  'none for either market': {
+    reference: { shown: true, value: { moneyline: null, spread: null, total: null } },
+    why: "the market's number is not whole (Expected object, received null)",
+  },
+  'another form': { reference: { shown: true, value: 'soon' }, why: "the market's numbers have another form (value: Expected object, received string)" },
+};
+
+for (const [name, { reference, why }] of Object.entries(NO_NUMBERS)) {
+  test(`never a number made up for a market that has none, though our book holds quotes for both: ${name}`, () =>
+    Bench.use(async (bench) => {
+      changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game) => (game.reference = reference));
       assert.deepEqual(await show(bench, BLAZERS_AT_PISTONS), {
         code: 1,
         out: [],
@@ -181,6 +279,172 @@ for (const [name, { change, why }] of Object.entries(NOT_WHOLE)) {
       });
     }));
 }
+
+/** Numbers at the edge of what is whole, and what is then shown of the line and the prices. */
+const STILL_WHOLE: [Market, Numbers, unknown][] = [
+  ['spread', { awayLine: 0, homeLine: 0 }, { line: { away: 0, home: 0 }, price: { away: -108, home: -111 } }],
+  ['spread', { awayLine: -2.3, homeLine: 2.3 }, { line: { away: -2.3, home: 2.3 }, price: { away: -108, home: -111 } }],
+  ['spread', { awayOddsAmerican: 100, homeOddsAmerican: -100 }, { line: { away: 2, home: -2 }, price: { away: 100, home: -100 } }],
+  ['moneyline', { awayOddsAmerican: 2500, homeOddsAmerican: -10000 }, { price: { away: 2500, home: -10000 } }],
+  ['total', { line: 218.1 }, { line: 218.1, price: { over: -110, under: -110 } }],
+  ['total', { line: 0.1 }, { line: 0.1, price: { over: -110, under: -110 } }],
+];
+
+for (const [market, change, expected] of STILL_WHOLE) {
+  test(`a market at the edge of what is whole is asked at just that number: ${market} ${JSON.stringify(change)}`, () =>
+    Bench.use(async (bench) => {
+      const [league, id] = GAME_OF_MARKET[market];
+      changeGame(bench, league, id, (game) => Object.assign(numbersOf(game)[market] ?? {}, change));
+      const end = await show(bench, id);
+      const { chance: _, lastMoved: __, ...number } = (inputOf(end).markets as Record<string, Numbers>)[market] ?? {};
+      assert.deepEqual([end.code, end.err, number], [0, [], expected]);
+    }));
+}
+
+/** What our own book can hold of a game, in the place of its lines. */
+const OUR_BOOK: Record<string, (lines: BoardGame['markets']) => unknown> = {
+  'other lines and prices': (markets) =>
+    JSON.parse(JSON.stringify(markets).replace(/"lineTicks":-?\d+/g, '"lineTicks":777').replace(/"price(Decimal|American)":"[^"]+"/g, '"price$1":"+777"')),
+  'no quote': (markets) => JSON.parse(JSON.stringify(markets).replace(/"levels":\{"shown":true,"value":\[[^\]]*\]/g, '"levels":{"shown":true,"value":[]')),
+  'no line': () => ({ shown: true, value: { markets: [], marketsNotRead: 0, listComplete: true } }),
+  'a list that is not whole': () => ({ shown: true, value: { markets: [], marketsNotRead: 3, listComplete: false } }),
+  'nothing that is shown': () => ({ shown: false, why: 'not-read-in-time' }),
+};
+
+for (const [name, change] of Object.entries(OUR_BOOK)) {
+  test(`never a number of our own book in what is sent, and a market is asked whatever our book holds: ${name}`, () =>
+    Bench.use(async (bench) => {
+      for (const [league, id] of [GAME_OF_MARKET.spread, GAME_OF_MARKET.moneyline]) {
+        bench.board = capturedBoard();
+        const before = await show(bench, id);
+        changeGame(bench, league, id, (game) => {
+          const book = change(game.markets);
+          assert.notDeepEqual(book, game.markets);
+          Object.assign(game, { markets: book });
+        });
+        assert.deepEqual([await show(bench, id), before.err], [before, []], id);
+      }
+    }));
+}
+
+/**
+ * Pairs of prices, and the two chances in thousandths. The last six end in a half that is rounded up. The products of
+ * the last three are past what a number holds exactly: the first two of these come out wrong when the products are
+ * worked in numbers, and the third also when only the division is.
+ */
+const CHANCES: [number, number, number, number][] = [
+  [-120, 100, 522, 478],
+  [100, -120, 478, 522],
+  [-110, -110, 500, 500],
+  [766, -1312, 111, 889],
+  [100, 100, 500, 500],
+  [-104, 750, 813, 187],
+  [103, 1697, 899, 101],
+  [750, -104, 188, 812],
+  [7903289580455585, 892803441754215, 102, 898],
+  [892803441754215, 7903289580455585, 899, 101],
+  [30786325577621, 8765306696628179, 997, 3],
+];
+
+test('the chances: the implied chance of each price that is shown over the sum of the two, and they add to 1', () =>
+  Bench.use(async (bench) => {
+    for (const [away, home, first, second] of CHANCES) {
+      changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game) => {
+        Object.assign(numbersOf(game)['spread'] ?? {}, { awayOddsAmerican: away, homeOddsAmerican: home });
+        Object.assign(numbersOf(game)['total'] ?? {}, { overOddsAmerican: away, underOddsAmerican: home });
+      });
+      const { spread, total } = inputOf(await show(bench, BLAZERS_AT_PISTONS)).markets as Record<string, Numbers>;
+      assert.deepEqual([spread?.['price'], total?.['price']], [{ away, home }, { over: away, under: home }]);
+      const [chance, other] = [first / 1000, second / 1000];
+      assert.deepEqual([spread?.['chance'], total?.['chance']], [{ away: chance, home: other }, { over: chance, under: other }], `${away} ${home}`);
+    }
+  }));
+
+const impliedOf = (price: number): number => (price < 0 ? -price / (100 - price) : 100 / (100 + price));
+
+test('never two chances that do not add to 1, or that are not from the prices beside them: every captured game', () =>
+  Bench.use(async (bench) => {
+    for (const [, game] of CAPTURED) {
+      for (const { price, chance } of Object.values(inputOf(await show(bench, game)).markets as Record<string, Record<string, Record<string, number>>>)) {
+        const [first = NaN, second = NaN] = Object.values(price ?? {}).map(impliedOf);
+        const [one = NaN, other = NaN] = Object.values(chance ?? {});
+        assert.deepEqual([Object.keys(chance ?? {}), one + other], [Object.keys(price ?? {}), 1], game);
+        assert.ok(Math.abs(one - first / (first + second)) < 0.000501, game);
+      }
+    }
+  }));
+
+const MINUTE = 60;
+const READ = '2026-12-27T18:32:00Z';
+
+/** Lengths of time in seconds, and how each is said. */
+const DURATIONS: [number, string][] = [
+  [1, 'less than a minute'],
+  [MINUTE - 1, 'less than a minute'],
+  [MINUTE, '1 minute'],
+  [59 * MINUTE, '59 minutes'],
+  [60 * MINUTE - 1, '59 minutes'],
+  [60 * MINUTE, '1 hour'],
+  [61 * MINUTE, '1 hour 1 minute'],
+  [1440 * MINUTE, '1 day'],
+  [1445 * MINUTE, '1 day 5 minutes'],
+  [3 * 1440 * MINUTE + 125 * MINUTE, '3 days 2 hours 5 minutes'],
+];
+
+/** The three texts of time in what is sent, when the start is so many seconds after the board's read and the change so many before it. */
+async function timesOf(bench: Bench, read: string, startsIn: number, movedAgo: number): Promise<{ now: unknown; start: unknown; startsIn: unknown; lastMoved: unknown }> {
+  changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game, { block }) => {
+    block.time = secondsOf(read);
+    game.start = String(Number(block.time) + startsIn);
+    Object.assign(numbersOf(game)['spread'] ?? {}, { changedAt: new Date(Date.parse(read) - movedAgo * 1000).toISOString() });
+  });
+  const input = inputOf(await show(bench, BLAZERS_AT_PISTONS, SEARCH, { clock: () => Date.parse(read) }));
+  const { lastMoved } = (input['markets'] as Record<string, Numbers>)['spread'] ?? {};
+  return { now: input['now'], start: input['start'], startsIn: input['startsIn'], lastMoved };
+}
+
+test('how long until the start and since the last change: whole minutes rounded down, and a part of zero is left out', () =>
+  Bench.use(async (bench) => {
+    for (const [seconds, said] of DURATIONS) {
+      const { startsIn, lastMoved } = await timesOf(bench, READ, seconds, seconds);
+      assert.deepEqual([startsIn, lastMoved], [said, `${said} ago`], String(seconds));
+    }
+    for (const movedAgo of [0, -1, -3600]) assert.equal((await timesOf(bench, READ, MINUTE, movedAgo)).lastMoved, 'less than a minute ago');
+  }));
+
+test('the days on which the clocks change in New York: each time by the clock of its own moment, and the time between as it passes', () =>
+  Bench.use(async (bench) => {
+    assert.deepEqual(await timesOf(bench, '2027-03-14T06:30:00Z', 60 * MINUTE, 120 * MINUTE), {
+      now: 'Sunday, March 14, 2027, 1:30 AM Eastern',
+      start: 'Sunday, March 14, 2027, 3:30 AM Eastern',
+      startsIn: '1 hour',
+      lastMoved: '2 hours ago',
+    });
+    assert.deepEqual(await timesOf(bench, '2026-11-01T04:30:00Z', 14 * 60 * MINUTE, 30 * MINUTE), {
+      now: 'Sunday, November 1, 2026, 12:30 AM Eastern',
+      start: 'Sunday, November 1, 2026, 1:30 PM Eastern',
+      startsIn: '14 hours',
+      lastMoved: '30 minutes ago',
+    });
+  }));
+
+test("never a time that a model must do sums on: no time in UTC or in seconds, and no block, in any captured game's text", () =>
+  Bench.use(async (bench) => {
+    for (const [, game] of CAPTURED) {
+      const { out } = await show(bench, game);
+      assert.doesNotMatch(out.at(-1) ?? '', /\d{4}-\d{2}|\dT\d|\d:\d{2}:\d{2}|UTC|GMT|\d{5}/, game);
+      const { now, start } = inputOf({ code: 0, out, err: [] });
+      for (const time of [now, start]) assert.match(String(time), /^[A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2}, 2026, \d{1,2}:\d{2} [AP]M Eastern$/, game);
+    }
+  }));
+
+test("never another input from the same read: this machine's clock has no part in it", () =>
+  Bench.use(async (bench) => {
+    const first = await show(bench, BLAZERS_AT_PISTONS);
+    for (const clock of [0, Date.parse(PISTONS_START) - 1]) {
+      assert.deepEqual(await show(bench, BLAZERS_AT_PISTONS, SEARCH, { clock: () => clock }), first);
+    }
+  }));
 
 test('never a second ask for a market that has a kept answer: whatever that file holds, and only for its own entrant and game', () =>
   Bench.use(async (bench) => {
@@ -197,7 +461,7 @@ test('never a second ask for a market that has a kept answer: whatever that file
     assert.deepEqual([none.code, none.out, none.err.at(-1)], [1, [], 'No market of game 769 is left to ask.']);
   }));
 
-test('a trial asks every market that is offered whole, and so does a draft: neither looks at the kept answers', () =>
+test('a trial asks every market whose number is whole, and so does a draft: neither looks at the kept answers', () =>
   Bench.use(async (bench) => {
     for (const market of ['spread', 'total']) keepAnswer(bench, `${SEARCH}.769.${market}`);
     const argv = ['--game', BLAZERS_AT_PISTONS, '--entrant', SEARCH, '--show'];
@@ -238,10 +502,15 @@ test('a prompt that is no draft needs the home folder, to know what is answered:
 
 test('a game that has started is not asked: not at its start, and still a second before it', () =>
   Bench.use(async (bench) => {
-    const start = Date.parse(PISTONS_INPUT.start);
+    const start = Date.parse(PISTONS_START);
+    const started = { code: 1, out: [], err: ['Game 769 has started.'] };
     assert.equal((await show(bench, BLAZERS_AT_PISTONS, SEARCH, { clock: () => start - 1000 })).code, 0);
-    for (const now of [start, start + 1000]) {
-      assert.deepEqual(await show(bench, BLAZERS_AT_PISTONS, SEARCH, { clock: () => now }), { code: 1, out: [], err: ['Game 769 has started.'] });
+    for (const now of [start, start + 1000]) assert.deepEqual(await show(bench, BLAZERS_AT_PISTONS, SEARCH, { clock: () => now }), started);
+    for (const [read, code] of [[start - 1000, 0], [start, 1]] as const) {
+      changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (_, { block }) => (block.time = String(read / 1000)));
+      const end = await show(bench, BLAZERS_AT_PISTONS, SEARCH, { clock: () => start - 1000 });
+      if (code === 0) assert.deepEqual([end.code, inputOf(end)['startsIn']], [0, 'less than a minute']);
+      else assert.deepEqual(end, started);
     }
   }));
 
@@ -261,53 +530,13 @@ test('a game that the board does not give is not asked: absent, of another leagu
     assert.match(await said(BLAZERS_AT_PISTONS), /^The board was not read: nba: a page failed \(.*503.*\)\.$/);
   }));
 
-/** What the board can say of the outside numbers, and what a model is then shown for the spread. */
-const OUTSIDE: Record<string, { reference: unknown; shown: unknown }> = {
-  'none is shown': { reference: { shown: false, why: 'no-row' }, shown: null },
-  'none for this market': { reference: { shown: true, value: { moneyline: null, spread: null, total: null } }, shown: null },
-  'a number is missing': {
-    reference: {
-      shown: true,
-      value: {
-        moneyline: null,
-        spread: { homeLine: null, awayLine: null, homeOddsAmerican: -110, awayOddsAmerican: null, changedAt: '2026-12-27T13:29:50.7-05:00' },
-        total: null,
-      },
-    },
-    shown: { line: { home: null, away: null }, price: { home: -110, away: null }, changed: '2026-12-27T18:29:50Z' },
-  },
-};
-
-for (const [name, { reference, shown }] of Object.entries(OUTSIDE)) {
-  test(`an outside number that the board does not have is null, and the market is still asked: ${name}`, () =>
-    Bench.use(async (bench) => {
-      changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game) => {
-        game.reference = reference;
-      });
-      const markets = inputOf(await show(bench, BLAZERS_AT_PISTONS)).markets as typeof PISTONS_INPUT.markets;
-      assert.deepEqual([markets.spread.ours, markets.spread.outside], [PISTONS_INPUT.markets.spread.ours, shown]);
-    }));
-}
-
 /** Entries that cannot be read: each stops the ask, and leaves `picks` as it was. */
 const UNREADABLE: Record<string, { change: (game: BoardGame) => void; words: RegExp }> = {
   'no start': { change: (game) => delete game.start, words: /another form \(start: Required\)/ },
   'a start that is no number': { change: (game) => (game.start = 'soon'), words: /another form \(start: / },
   'no teams': { change: (game) => delete game.identity, words: /another form \(identity: / },
   'teams that are not shown': { change: (game) => (game.identity = { shown: false, why: 'chain' }), words: /does not show the teams of game 769 \(chain\)/ },
-  'no outside numbers at all': { change: (game) => delete game.reference, words: /another form \(reference: / },
-  'an outside line as a text': {
-    change: (game) => (game.reference = { shown: true, value: { moneyline: null, spread: null, total: { line: '218' } } }),
-    words: /another form \(reference\.value\.total\.line: .*; reference\.value\.total\.overOddsAmerican: /,
-  },
-  'a price of ours that is not American': {
-    change: (game) => {
-      for (const { sides } of linesOf(game)) {
-        for (const { levels } of Object.values(sides)) if (levels.shown && levels.value[0]) levels.value[0].priceAmerican = '1.95';
-      }
-    },
-    words: /a price that is not an American one: 1\.95/,
-  },
+  'a team with no name': { change: (game) => (game.identity = { shown: true, value: { home: '', away: 'x' } }), words: /another form \(identity\.value\.home: / },
 };
 
 for (const [name, { change, words }] of Object.entries(UNREADABLE)) {
@@ -335,26 +564,30 @@ test('never a prompt sent changed: its text is its bytes, its SHA-256 is of them
   }));
 
 test('the name of a prompt ends in its version: a draft says so, and any other name is refused before a file is opened', () => {
-  for (const { prompt } of MODELS) assert.deepEqual([readPrompt(PROMPTS, prompt).version, readPrompt(PROMPTS, prompt).isDraft], ['draft-1', true]);
+  for (const { prompt } of MODELS) assert.deepEqual([readPrompt(PROMPTS, prompt).version, readPrompt(PROMPTS, prompt).isDraft], ['draft-2', true]);
   for (const name of ['full.txt', 'full-draft.txt', 'full-draft-1-v1.txt', 'full-v0.txt', 'full-v1.md', '../full-v1.txt', 'Draft-v1.txt\n']) {
     assert.throws(() => readPrompt(PROMPTS, name), /does not end in a version/, name);
   }
 });
 
-test('the two drafts: at most 450 words, plain lines, the same words but for searching, and the limit that the entrant has', () => {
+test("never a prompt file with other bytes: the folder holds the entrants' two drafts alone, each by its SHA-256", () => {
+  const files = MODELS.map(({ prompt }) => [prompt, createHash('sha256').update(readFileSync(join(PROMPTS, prompt))).digest('hex')]);
+  assert.deepEqual(Object.fromEntries(files), SHA256);
+  assert.deepEqual(readdirSync(PROMPTS).sort(), Object.keys(SHA256));
+});
+
+test('the two drafts: plain lines, the same words but for searching and the two places, and the limit that the entrant has', () => {
   const [full, plain] = [SEARCH, PLAIN].map((name) => {
     const model = MODELS.find(({ entrant }) => entrant === name);
     assert.ok(model);
     return { model, text: readPrompt(PROMPTS, model.prompt).text };
   });
   assert.ok(full && plain);
-  for (const { text } of [full, plain]) {
-    assert.ok(text.split(/\s+/).length <= 451, `${text.split(/\s+/).length}`);
-    assert.match(text, /^[\x20-\x7e\n]*\n$/);
-  }
+  for (const { text } of [full, plain]) assert.match(text, /^[\x20-\x7e\n]*[^\n]\n$/);
   assert.deepEqual([full.model.search, plain.model.search], [{ on: true, most: 5 }, { on: false, most: 0 }]);
-  assert.match(full.text, /You may search the web, at most five times\./);
-  assert.match(plain.text, /you cannot search\./);
+  assert.match(full.text, /You can search the web, up to five times\./);
+  assert.match(plain.text, /You can't search\./);
+  assert.doesNotMatch(plain.text, /"sheet"|"notebook"/);
   const linesOnlyIn = (one: string, other: string): number => one.split('\n').filter((line) => !other.split('\n').includes(line)).length;
   assert.deepEqual([linesOnlyIn(full.text, plain.text), linesOnlyIn(plain.text, full.text)], [2, 2]);
 });
@@ -398,9 +631,10 @@ test('the command itself, with no setting but the board: it prints the prompt an
     const { code, out, err } = await ended(bench.askCommand(['--game', BLAZERS_AT_PISTONS, '--entrant', PLAIN, '--show']));
     assert.deepEqual([code, err], [0, '']);
     const [first, second, ...rest] = out.split('\n');
-    assert.match(first ?? '', /^prompt plain-draft-1\.txt, version draft-1, SHA-256 [0-9a-f]{64}$/);
+    assert.equal(first, `prompt plain-draft-2.txt, version draft-2, SHA-256 ${SHA256['plain-draft-2.txt']}`);
     assert.equal(second, 'model claude-opus-5-6, effort medium, at most 32000 tokens out, search off');
-    assert.deepEqual(JSON.parse(rest.join('\n')), { ...PISTONS_INPUT, start: '2100-01-01T00:00:00Z' });
+    const start = 'Thursday, December 31, 2099, 7:00 PM Eastern';
+    assert.deepEqual(JSON.parse(rest.join('\n')), { ...PISTONS_INPUT, start, startsIn: '26667 days 5 hours 27 minutes' });
   }));
 
 const runOf = (bench: Bench, ...flags: string[]): ReturnType<typeof ended> =>

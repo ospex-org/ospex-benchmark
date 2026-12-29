@@ -20,8 +20,8 @@ const CALL = { effort: 'medium', mostOutput: 32_000 } as const;
 
 /** The entrants whose picks a model decides. The two of one model differ in their prompt and in search alone. */
 export const MODELS: readonly ModelEntrant[] = deepFreeze([
-  { entrant: 'claude-opus-5-6-search', model: 'claude-opus-5-6', prompt: 'full-draft-1.txt', search: { on: true, most: 5 }, ...CALL },
-  { entrant: 'claude-opus-5-6-plain', model: 'claude-opus-5-6', prompt: 'plain-draft-1.txt', search: { on: false, most: 0 }, ...CALL },
+  { entrant: 'claude-opus-5-6-search', model: 'claude-opus-5-6', prompt: 'full-draft-2.txt', search: { on: true, most: 5 }, ...CALL },
+  { entrant: 'claude-opus-5-6-plain', model: 'claude-opus-5-6', prompt: 'plain-draft-2.txt', search: { on: false, most: 0 }, ...CALL },
 ]);
 
 /** Their names. `picks` places for one of them only when it is named. */
