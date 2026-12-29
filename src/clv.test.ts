@@ -114,6 +114,7 @@ test('a corrupt close is refused for EVERY participant and side — validation i
   // Sums to 1 and in range, but BOTH sides disagree with the raw recompute
   // (2.0/2.0 → 0.5/0.5) — only the raw comparison catches this class.
   refusedBothSides(close({ awayPNovig: 0.6, homePNovig: 0.4 }), 'raw-vs-stored mismatch');
+  refusedBothSides(close({ awayPNovig: 0.500001, homePNovig: 0.499999 }), 'raw-vs-stored mismatch of a millionth');
   // p-only rows (no raw quotes) get the full stored-pair validation: a
   // malformed pair must never enter any metric (this row previously scored
   // economic AND margin-adjusted at +80).

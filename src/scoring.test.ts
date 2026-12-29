@@ -1535,11 +1535,12 @@ test('margin-adjusted CLV rides every scored surface: rows, aggregates, run meta
 test('a run whose games close from two sources: each pick has its own close\'s method and names it', () => {
   const { lines } = fixtureRun();
   const run = parseRunRecords(lines);
-  // Game A's close is a blend at +104 and -122; game B's is the one feed's.
+  // Game A's close is a blend at +104 and -122; game B's two are the one feed's.
   const chance = (1 + 100 / 204 - 122 / 222) / 2;
   const closes = [
     closeRow(GAME_A, 'moneyline', { source: BLEND_CLOSE_SOURCE, away_odds_decimal: 2.04, home_odds_decimal: 1.81967, away_p_novig: chance, home_p_novig: 1 - chance }),
     closeRow(GAME_B, 'moneyline'),
+    closeRow(GAME_B, 'total'),
   ];
   const scored = scoreRun(run, closes, TEST_LADDER);
   const stats = aggregateByParticipant(scored, run, TEST_LADDER);
@@ -1553,15 +1554,18 @@ test('a run whose games close from two sources: each pick has its own close\'s m
   const entry = (1 + 100 / 217 - 134 / 234) / 2;
   assert.equal(blended?.['marginAdjustedClvPct'], Math.round(100 * ((1 - chance) / entry - 1) * 1e4) / 1e4);
   const counted = (source: string): number => scored.filter((p) => p.close?.source === source).length;
-  assert.ok(counted(BLEND_CLOSE_SOURCE) > 0 && counted(CLOSE_SOURCE) > 0);
+  assert.ok(counted(BLEND_CLOSE_SOURCE) > 0 && counted(CLOSE_SOURCE) > counted(BLEND_CLOSE_SOURCE));
   assert.deepEqual(records.find((r) => r['recordType'] === 'scored_run_meta')?.['closeSources'], {
     [CLOSE_SOURCE]: counted(CLOSE_SOURCE),
     [BLEND_CLOSE_SOURCE]: counted(BLEND_CLOSE_SOURCE),
   });
   const model = stats.find((s) => s.participantId === 'model-arm');
-  assert.deepEqual([model?.primaryScoreable, model?.sensitivity.pairedPicksMarginAdjusted], [2, 1]);
+  assert.deepEqual([model?.primaryScoreable, model?.sensitivity.pairedPicksMarginAdjusted], [3, 2]);
   const markdown = buildScorecardMarkdown(run, scored, stats, '2026-07-12T21:00:00.000Z', TEST_LADDER);
-  assert.ok(markdown.includes(`made from several bookmakers' prices (${counted(BLEND_CLOSE_SOURCE)} picks) has \`half-margin-v1\``));
+  assert.deepEqual([...markdown.matchAll(/A close (of one feed|made from several bookmakers' prices) \((\d+) picks\) has `([^`]+)`/g)].map(([, ...told]) => told), [
+    ['of one feed', String(counted(CLOSE_SOURCE)), 'proportional-v1'],
+    ["made from several bookmakers' prices", String(counted(BLEND_CLOSE_SOURCE)), 'half-margin-v1'],
+  ]);
   assert.throws(() => scoreRun(run, [closeRow(GAME_A, 'moneyline', { source: 'another' })], TEST_LADDER), /source "another"/);
 });
 
