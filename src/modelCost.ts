@@ -25,12 +25,12 @@ export type Prices = Readonly<Record<string, Price>>;
 /** The file's prices. Throws for a file of another form. */
 export const readPrices = (): Prices => pricesForm.parse(JSON.parse(readFileSync(PRICES_FILE, 'utf8')));
 
-/** A count that has a price of its own, which the file does not have. */
+/** A count that the cost is not reckoned with here, whether or not it has a price: with any of it the cost is not known. */
 const NONE = z.literal(0).nullish();
 
 /**
- * A provider's count of a turn that costs the published price. One that has any of these at another price, or a count
- * missing, does not fit. A field that is not named here is passed over.
+ * A provider's count of a turn whose cost is reckoned here. One with a cache, a fetched page, another region, tier or
+ * speed in it, or with a count missing, does not fit. A field that is not named here is passed over.
  */
 const countForm = z.object({
   input_tokens: z.int().positive(),

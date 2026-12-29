@@ -8,11 +8,13 @@ import {
   ANOTHER_TYPE,
   argvOf,
   ask,
+  COST_OF_TWO,
   filesUnder,
   keptOf,
   KEYS,
   LINE_ENDS,
   PASSED_OVER,
+  PASSED_OVER_BY_NAME,
   PISTONS,
   PISTONS_ANSWER,
   PLAIN,
@@ -28,7 +30,6 @@ import {
 } from './testFixtures/askBench.js';
 import { Bench, capturedBoard, changed, gameOf, page } from './testFixtures/picksBench.js';
 
-const COST_OF_TWO = 0.052552;
 const START_MS = Date.parse('2026-12-28T00:00:00Z');
 const GOOD = JSON.stringify(PISTONS_ANSWER);
 const REFUSED = GOOD.replace('{"side":"away"', '{"side":"over"').replace('"news":5', '"news":6');
@@ -51,7 +52,7 @@ const errorEvent = 'event: error\ndata: {"type":"error","error":{"type":"overloa
 const LAST_EVENT = 'event: message_stop\ndata: {"type":"message_stop"}\n\n';
 const CUT_OFF = streamOf(GOOD).slice(0, -200);
 
-const ONE_OF_ANOTHER_TYPE = { type: ANOTHER_TYPE, count: 1 };
+const TWO_OF_ANOTHER_TYPE = { type: ANOTHER_TYPE, count: 2 };
 
 /** What comes of a call that gives no finished answer. Where it can, the body holds a whole good answer. */
 const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unknown; kept: BodyRead }> = {
@@ -70,7 +71,7 @@ const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unkn
   'the call broke off': {
     came: { body: CUT_OFF, broken: 'aborted' },
     why: 'the call broke off: aborted',
-    kept: keptOf(GOOD, { stop: null, passedOver: [...PASSED_OVER, ONE_OF_ANOTHER_TYPE] }),
+    kept: keptOf(GOOD, { stop: null, passedOver: [...PASSED_OVER_BY_NAME, TWO_OF_ANOTHER_TYPE] }),
   },
   'there was no connection': {
     came: { status: null, id: null, broken: 'connect ECONNREFUSED' },
@@ -96,7 +97,7 @@ const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unkn
   'JSON of another form in the place of an answer': {
     came: { body: '{"type":"made-up","text":"Made up."}' },
     why: 'the answer stopped before the turn ended',
-    kept: readAs({ passedOver: [ONE_OF_ANOTHER_TYPE], bytes: 36 }),
+    kept: readAs({ passedOver: [{ type: ANOTHER_TYPE, count: 1 }], bytes: 36 }),
   },
   'a good answer under a status that is not 200': {
     came: { status: 500, body: streamOf(GOOD) },
@@ -120,7 +121,7 @@ const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unkn
     came: { body: `data: null\n\n${streamOf(GOOD).replace(LAST_EVENT, 'event: message_stop\n\n')}` },
     why: 'the answer stopped before the turn ended',
     used: USED,
-    kept: keptOf(GOOD, { passedOver: [ONE_OF_ANOTHER_TYPE, ...PASSED_OVER] }),
+    kept: keptOf(GOOD, { passedOver: [TWO_OF_ANOTHER_TYPE, ...PASSED_OVER_BY_NAME] }),
   },
   'the provider says an error in JSON, with no stream': {
     came: { body: '{"type":"error","error":{"type":"api_error","message":"Made up"}}' },
