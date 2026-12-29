@@ -1,12 +1,15 @@
-import { statSync } from 'node:fs';
+import { mkdirSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { agentsHome, HOME_NOT_THERE, isFolder } from './agentsHome.js';
+import { agentsHome, answersFolder, HOME_NOT_THERE, isFolder } from './agentsHome.js';
 import { decideBaselines } from './baselinePicks.js';
 import { BASELINE_RULES_LEAGUES, BASELINE_RULES_PARTICIPANTS, BaselineRulesError } from './baselineRules.js';
 import { DEFAULT_OSPEX_API_URL, describeError, describeErrorWithStack, envValue, PROVIDER_KEY_VARS } from './config.js';
 import { printError, printLine } from './console.js';
+import { OWNER_ONLY_FOLDER } from './durableFile.js';
+import { ENTRANTS_FILE, readEntrants } from './entrants.js';
+import { entryName } from './entry.js';
 import { decideFromAnswers } from './keptAnswer.js';
 import { kernelLock, type FileLock } from './kernelGuard.js';
 import { MODEL_ENTRANTS } from './modelEntrants.js';
@@ -15,12 +18,14 @@ import { decisionOf, isNewEnding, newPick, readPick, withNoBet, type Ask, type D
 import { GAME_ID } from './pickName.js';
 import { now, placePick, saves, standingBeside, type Placement } from './pickPlacement.js';
 import { failureOf, hasChanged, jsonLine, plainLines, type PickReport } from './picksReport.js';
-import { gameName, marketSchema, readGame, readOpenGame, readOpenGames, type GameRead } from './publicBoard.js';
+import { readListed } from './plannedGame.js';
+import { gameName, marketSchema, readGame, readOpenGame, readOpenGames, type GameRead, type OpenGame } from './publicBoard.js';
+import { allWritten, writeRuleEntries, type RuleEntries } from './ruleEntries.js';
 import { HANDED_ON, RUN_LIMIT_MS } from './takeRun.js';
 
 /**
- * What a pass gets from outside: its two outputs, its lock on a file, how long one run of `take` may last, and
- * the time now in milliseconds.
+ * What a pass gets from outside: its two outputs, its lock on a file, how long one run of `take` may last, the time now
+ * in milliseconds, and the file of the list of entrants.
  */
 export interface PicksWorld {
   out: (line: string) => void;
@@ -28,10 +33,11 @@ export interface PicksWorld {
   lock: (path: string) => FileLock;
   runLimitMs: number;
   clock: () => number;
+  entrants: string;
 }
 
 const EVERY_OPEN_GAME = 'every-open-game';
-const USAGE = `usage: yarn -s picks --game <id> [--entrant <entrant>], or yarn -s picks --${EVERY_OPEN_GAME}`;
+const USAGE = `usage: yarn -s picks [--bet] --game <id> [--entrant <entrant>], or yarn -s picks [--bet] --${EVERY_OPEN_GAME}`;
 const SETTING_NAMES = ['OSPEX_AGENTS_HOME', 'OSPEX_TAKE_MAIN', 'OSPEX_API_URL', ...HANDED_ON];
 const NOTHING_RUN = 'Nothing was run.';
 const PICKS_FOLDER = 'picks';
@@ -54,6 +60,12 @@ interface OneGame {
   entrants: readonly string[];
 }
 
+/** What a pass is asked for: its games, and whether it bets. Without that it writes the rules' entries and never runs `take`. */
+interface Asked {
+  games: OneGame | typeof EVERY_OPEN_GAME;
+  bet: boolean;
+}
+
 interface Settings {
   home: string;
   picks: string;
@@ -73,17 +85,24 @@ interface Manner {
   attempt: (pick: PickName, work: () => Promise<void>) => Promise<void>;
 }
 
-/** One pass, for one game or for every open game. Its exit code is 0 when it ran to its end. */
+/**
+ * One pass, for one game or for every open game: it writes the rules' entries or, with `--bet` alone, places bets. Its
+ * exit code is 0 when it ran to its end.
+ */
 export async function runPicks(argv: readonly string[], given: PicksWorld): Promise<number> {
   let world = given;
   let lock: FileLock | null = null;
   try {
     refuseProviderKeys();
-    const args = readArguments(argv);
-    if (args === EVERY_OPEN_GAME) world = withoutValues(given);
+    const { games, bet } = readArguments(argv);
+    if (games === EVERY_OPEN_GAME) world = withoutValues(given);
+    if (!bet) {
+      await writeEntries(games, world);
+      return DONE;
+    }
     const settings = readSettings();
     lock = openLock(world, settings.picks);
-    await (args === EVERY_OPEN_GAME ? passOverEveryGame(settings, world) : passOverOneGame(args, settings, world));
+    await (games === EVERY_OPEN_GAME ? passOverEveryGame(settings, world) : passOverOneGame(games, settings, world));
     return DONE;
   } catch (error) {
     if (error instanceof PassStopped) world.err(error.message);
@@ -121,42 +140,50 @@ function namingSettings(line: string): string {
   return values.reduce((named, { name, text }) => named.replaceAll(text, `[${name}]`), line);
 }
 
-function readArguments(argv: readonly string[]): OneGame | typeof EVERY_OPEN_GAME {
-  const flags = readFlags(argv);
-  if (flags === EVERY_OPEN_GAME) return flags;
+function readArguments(argv: readonly string[]): Asked {
+  const { flags, bet } = readFlags(argv);
+  if (flags === EVERY_OPEN_GAME) return { games: flags, bet };
   const { game, entrant } = flags;
-  const entrants = entrant === undefined ? BASELINE_RULES_PARTICIPANTS : NAMED_ENTRANTS.filter((id) => id === entrant);
+  const named = bet ? NAMED_ENTRANTS : BASELINE_RULES_PARTICIPANTS;
+  const entrants = entrant === undefined ? BASELINE_RULES_PARTICIPANTS : named.filter((id) => id === entrant);
   if (entrants.length === 0) {
-    throw new PassStopped(`--entrant must be one of: ${NAMED_ENTRANTS.join(', ')}. ${NOTHING_RUN}`);
+    throw new PassStopped(`--entrant must be one of: ${named.join(', ')}. ${NOTHING_RUN}`);
   }
   if (!canBeNamed({ game, entrants })) {
     throw new PassStopped(`--game must be a game's number: digits with no leading zero, and short enough for a decision's name. ${NOTHING_RUN}`);
   }
-  return { game, entrants };
+  return { games: { game, entrants }, bet };
 }
 
 const canBeNamed = ({ game, entrants }: OneGame): boolean =>
   GAME_ID.test(game) && picksOf(game, entrants).every((pick) => DECISION.test(decisionOf(pick)));
 
-function readFlags(argv: readonly string[]): { game: string; entrant: string | undefined } | typeof EVERY_OPEN_GAME {
-  const flag = { type: 'string', multiple: true } as const;
-  let read: { game?: string[] | undefined; entrant?: string[] | undefined; [EVERY_OPEN_GAME]?: boolean | undefined };
+function readFlags(argv: readonly string[]): { flags: { game: string; entrant: string | undefined } | typeof EVERY_OPEN_GAME; bet: boolean } {
+  const named = { type: 'string', multiple: true } as const;
+  const flag = { type: 'boolean' } as const;
+  let read: { game?: string[] | undefined; entrant?: string[] | undefined; [EVERY_OPEN_GAME]?: boolean | undefined; bet?: boolean | undefined };
   try {
-    read = parseArgs({ args: [...argv], options: { game: flag, entrant: flag, [EVERY_OPEN_GAME]: { type: 'boolean' } }, strict: true }).values;
+    read = parseArgs({ args: [...argv], options: { game: named, entrant: named, [EVERY_OPEN_GAME]: flag, bet: flag }, strict: true }).values;
   } catch {
     read = {};
   }
   const [game, ...otherGames] = read.game ?? [];
   const [entrant, ...otherEntrants] = read.entrant ?? [];
   const every = read[EVERY_OPEN_GAME] === true;
-  if (every && game === undefined && entrant === undefined) return EVERY_OPEN_GAME;
+  const bet = read.bet === true;
+  if (every && game === undefined && entrant === undefined) return { flags: EVERY_OPEN_GAME, bet };
   if (every || game === undefined || otherGames.length + otherEntrants.length > 0) throw new PassStopped(`${USAGE}\n${NOTHING_RUN}`);
-  return { game, entrant };
+  return { flags: { game, entrant }, bet };
+}
+
+function homeFolder(): string {
+  const home = agentsHome();
+  if (home === null) throw new PassStopped(`${HOME_NOT_THERE} ${NOTHING_RUN}`);
+  return home;
 }
 
 function readSettings(): Settings {
-  const home = agentsHome();
-  if (home === null) throw new PassStopped(`${HOME_NOT_THERE} ${NOTHING_RUN}`);
+  const home = homeFolder();
   const main = envValue('OSPEX_TAKE_MAIN');
   if (main === undefined || !isAbsolute(main) || !isFile(main)) {
     throw new PassStopped(`OSPEX_TAKE_MAIN must be the full path of by-hand's built main.js. ${NOTHING_RUN}`);
@@ -186,6 +213,37 @@ const picksOf = (game: string, entrants: readonly string[]): PickName[] =>
 
 const boardUrl = (): string => envValue('OSPEX_API_URL') ?? DEFAULT_OSPEX_API_URL;
 
+/**
+ * Writes the rules' entries that are not there yet. For one game it says all that it does. For every open game it reads
+ * the game anew at its turn, asks nothing of one whose entries are all there, and says what is new.
+ */
+async function writeEntries(games: Asked['games'], world: PicksWorld): Promise<void> {
+  const home = homeFolder();
+  const rows = readEntrants(world.entrants);
+  if (typeof rows === 'string') throw new PassStopped(`${rows} ${NOTHING_RUN}`);
+  const to = (own: Pick<RuleEntries, 'fails' | 'stands'>): RuleEntries => ({
+    home,
+    rows,
+    clock: world.clock,
+    wrote: (pick, side) => world.out(`${entryName(pick)}: ${side}`),
+    ...own,
+  });
+  if (games !== EVERY_OPEN_GAME) {
+    const read = await readListed(games.game);
+    if (typeof read === 'string') throw new PassStopped(`${read} No entry was written.`);
+    const fails = (what: string, why: string): void => world.err(`${what}: ${why}`);
+    return writeRuleEntries(read.game, read.block, games.entrants, to({ fails, stands: (pick) => world.err(`${entryName(pick)} is there already, and stays.`) }));
+  }
+  const folder = answersFolder(home);
+  mkdirSync(folder, { recursive: true, mode: OWNER_ONLY_FOLDER });
+  await overOpenGames(folder, world, async (game, { fail }) => {
+    if (allWritten(home, BASELINE_RULES_PARTICIPANTS, game)) return;
+    const read = await readOpenGame(boardUrl(), game);
+    if (read.kind === 'not read') throw new PassStopped(`The board was not read: ${read.why}.`);
+    writeRuleEntries(read.game, read.block, BASELINE_RULES_PARTICIPANTS, to({ fails: fail, stands: () => undefined }));
+  });
+}
+
 /** One pass for one game. It says all that it does, and a pick's file that cannot be written ends it. */
 async function passOverOneGame(args: OneGame, settings: Settings, world: PicksWorld): Promise<void> {
   const manner: Manner = {
@@ -206,51 +264,33 @@ async function passOverOneGame(args: OneGame, settings: Settings, world: PicksWo
   await passOver(args, settings, world, manner, () => readGame(boardUrl(), args.game, BASELINE_RULES_LEAGUES));
 }
 
+/** What a pass over every open game says of a failure: `fail` prints one that is new, and `note` says whether one is. */
+interface Failing {
+  fail: (what: string, why: string) => void;
+  note: (failure: string) => boolean;
+}
+
 /**
- * One pass for each game that the board lists and that has not started, soonest start first. The first read of
- * the board gives the games and their order, and each game is decided from a read of its own at its turn. It says
- * what is new: a pick's status, how its run ended or its reason for no bet, and a failure that the pass before
- * did not have. A failure ends the one pick or the one game that it is in.
+ * One visit to each game that the board lists and that has not started, soonest start first. A failure ends the one game
+ * that it is in, and is said when the pass before did not have it.
  */
-async function passOverEveryGame(settings: Settings, world: PicksWorld): Promise<void> {
-  const missing = HANDED_ON.filter((name) => envValue(name) === undefined);
-  if (missing.length > 0) throw new PassStopped(`Without ${missing.join(' and ')}, take can place nothing. ${NOTHING_RUN}`);
+async function overOpenGames(folder: string, world: PicksWorld, visit: (game: OpenGame, failing: Failing) => Promise<void>): Promise<void> {
   const { games, gaps, pages } = await readOpenGames(boardUrl(), BASELINE_RULES_LEAGUES);
   if (pages === 0) throw new PassStopped(`The board was not read: ${gaps.map(({ what, why }) => `${what}: ${why}`).join('; ')}. ${NOTHING_RUN}`);
 
-  const failures = new PassFailures(settings.picks);
+  const failures = new PassFailures(folder);
+  const note = (failure: string): boolean => failures.note(namingSettings(failure));
   const fail = (what: string, why: string): void => {
-    const line = namingSettings(`${what}: ${why}`.replace(/[\s\p{Cc}]+/gu, ' '));
-    if (failures.note(line)) world.err(line);
-  };
-  const tell = (report: PickReport): void => {
-    const failure = failureOf(report);
-    const isNew = failure !== null && failures.note(namingSettings(`${decisionOf(report.pick)}: ${failure}`));
-    if (isNew || hasChanged(report)) world.out(jsonLine(report));
+    const line = `${what}: ${why}`.replace(/[\s\p{Cc}]+/gu, ' ');
+    if (note(line)) world.err(line);
   };
 
   for (const { what, why } of gaps) fail(what, why);
   for (const game of games) {
-    const args = { game: game.gameId, entrants: BASELINE_RULES_PARTICIPANTS };
-    let { startsAt } = game;
-    const hasStarted = (): boolean => world.clock() >= startsAt;
-    const readBoard = async (): Promise<GameRead> => {
-      const read = await readOpenGame(boardUrl(), game);
-      if (read.kind === 'listed') startsAt = read.startsAt;
-      return read;
-    };
-    const attempt: Manner['attempt'] = async (pick, work) => {
-      if (hasStarted()) return;
-      try {
-        await work();
-      } catch (error) {
-        fail(decisionOf(pick), whyOf(error));
-      }
-    };
-    if (hasStarted()) continue;
+    if (world.clock() >= game.startsAt) continue;
     try {
-      if (!canBeNamed(args)) throw new PassStopped('no pick can be named by its number');
-      await passOver(args, settings, world, { say: () => undefined, tell, attempt }, readBoard);
+      if (!canBeNamed({ game: game.gameId, entrants: BASELINE_RULES_PARTICIPANTS })) throw new PassStopped('no pick can be named by its number');
+      await visit(game, { fail, note });
     } catch (error) {
       fail(gameName(game.gameId), whyOf(error));
     }
@@ -260,6 +300,38 @@ async function passOverEveryGame(settings: Settings, world: PicksWorld): Promise
   } catch (error) {
     world.err(`What failed could not be kept, so the next pass says it again: ${describeError(error)}`);
   }
+}
+
+/**
+ * The bets of every open game. The first read of the board gives the games and their order, and each game is decided
+ * from a read of its own at its turn. It says what is new: a pick's status, how its run ended, its reason for no bet, or
+ * a failure. A failure of one pick ends that pick alone.
+ */
+async function passOverEveryGame(settings: Settings, world: PicksWorld): Promise<void> {
+  const missing = HANDED_ON.filter((name) => envValue(name) === undefined);
+  if (missing.length > 0) throw new PassStopped(`Without ${missing.join(' and ')}, take can place nothing. ${NOTHING_RUN}`);
+  await overOpenGames(settings.picks, world, async (game, { fail, note }) => {
+    let { startsAt } = game;
+    const readBoard = async (): Promise<GameRead> => {
+      const read = await readOpenGame(boardUrl(), game);
+      if (read.kind === 'listed') startsAt = read.startsAt;
+      return read;
+    };
+    const attempt: Manner['attempt'] = async (pick, work) => {
+      if (world.clock() >= startsAt) return;
+      try {
+        await work();
+      } catch (error) {
+        fail(decisionOf(pick), whyOf(error));
+      }
+    };
+    const tell = (report: PickReport): void => {
+      const failure = failureOf(report);
+      const isNew = failure !== null && note(`${decisionOf(report.pick)}: ${failure}`);
+      if (isNew || hasChanged(report)) world.out(jsonLine(report));
+    };
+    await passOver({ game: game.gameId, entrants: BASELINE_RULES_PARTICIPANTS }, settings, world, { say: () => undefined, tell, attempt }, readBoard);
+  });
 }
 
 const whyOf = (error: unknown): string =>
@@ -360,7 +432,7 @@ async function place(
 
 const entry = process.argv[1];
 if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
-  runPicks(process.argv.slice(2), { out: printLine, err: printError, lock: kernelLock, runLimitMs: RUN_LIMIT_MS, clock: Date.now }).then(
+  runPicks(process.argv.slice(2), { out: printLine, err: printError, lock: kernelLock, runLimitMs: RUN_LIMIT_MS, clock: Date.now, entrants: ENTRANTS_FILE }).then(
     (code) => {
       process.exitCode = code;
     },

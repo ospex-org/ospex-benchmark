@@ -2,7 +2,8 @@ import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, renameSync, rmSync
 import { dirname } from 'node:path';
 
 const OWNER_ONLY = 0o600;
-const OWNER_ONLY_FOLDER = 0o700;
+/** The mode of a folder that its owner alone reads. */
+export const OWNER_ONLY_FOLDER = 0o700;
 
 /**
  * Flushes a directory's entries to the disk, so that a file just put there stays there. Windows cannot

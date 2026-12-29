@@ -1,15 +1,15 @@
-# Picks: one game's six baseline bets
+# Picks: the entries and the bets of the six rules
 
 ```bash
-yarn -s picks --game <id> [--entrant <entrant>]
+yarn -s picks [--bet] --game <id> [--entrant <entrant>]
+yarn -s picks [--bet] --every-open-game
 ```
 
-The command makes one pass for one game. It reads the public board once, asks the rules of
-[`src/baselineRules.ts`](../src/baselineRules.ts) what each of the six baseline entrants takes, and places
-each answer by running the `take` command of by-hand once. Each entrant bets from its own account. The
-stake is 0.01 USDC.
+The command makes one pass, for one game or for every open game. It asks the rules of
+[`src/baselineRules.ts`](../src/baselineRules.ts) what each of the six baseline entrants takes.
 
-These are real bets with real money.
+Without `--bet` it writes each answer as an entry for the recorder, and runs `take` for nothing, a bet that is fixed
+included. With `--bet` it places bets with real money, and writes no entry.
 
 | Entrant | What it takes |
 | --- | --- |
@@ -17,20 +17,44 @@ These are real bets with real money.
 | `baseline-favorite`, `baseline-underdog` | the team that the first prices or the spread favor, and the other one |
 | `baseline-over`, `baseline-under` | that side of the total |
 
-In the NHL the first four bet on the moneyline. In the NBA they bet on the spread.
+In the NHL the first four pick on the moneyline. In the NBA they pick on the spread.
+
+## The entries
+
+A pass without `--bet` decides from the market's number on the board, whatever our own book offers, and writes
+`answers/<entrant>.<game>.<market>.entry` for each pick that has none yet. [`ENTRIES.md`](ENTRIES.md) says what such a file
+holds, and which address it is written under. Nothing that is there is written over, and a second pass changes nothing.
+Each market is decided alone: one with no whole number is a line with its reason, and holds up no other.
+
+For one game it prints each entry that it wrote on stdout, and on stderr each one that was there already and each reason
+for none. Over every open game it prints the new entries, and a reason only when the pass before did not have it. The exit
+code is 1 only when the pass could not run: the arguments, the home folder, the list of entrants or the board.
+
+It needs `OSPEX_AGENTS_HOME` alone, takes no lock, reads no account, and runs on any system.
+
+[`picks.service`](../operations/picks.service) runs the pass over every open game once, and
+[`picks.timer`](../operations/picks.timer) starts it every 10 minutes. Nothing here installs the two files. Neither names
+`--bet` or a setting that a bet needs. One start reads each league's listing to its end, and then the board once more for
+each game that still lacks an entry of a rule. It looks at the games of the next 48 hours alone, so its cost does not
+grow with what was written before.
+
+The rest of this page is about the bets.
+
+## The bets
+
+`yarn -s picks --bet --game <id>` reads the public board once and places each answer by running the `take` command of
+by-hand once. Each entrant bets from its own account. The stake is 0.01 USDC.
+
+These are real bets with real money. No file here starts a pass with `--bet`: a person does.
 
 ## Every open game
 
-`yarn -s picks --every-open-game` makes one pass over the games that the board lists for the next 48 hours and that
+`yarn -s picks --bet --every-open-game` makes one pass over the games that the board lists for the next 48 hours and that
 have not started: both leagues, soonest start first. It decides and places each game's picks as the pass for one game
 does, from a read of the board at that game's turn. A pick or a game that fails is one line with its reason, and holds
 up no other. So is a part of a listing that cannot be read: the pass goes on with the games that it has, and does not
 say that it saw every game. It asks nothing of a game that has started. A pick that is still fixed at its game's
-start stays fixed until a later `yarn -s picks --game <id>`.
-
-[`picks.service`](../operations/picks.service) runs that pass once, and [`picks.timer`](../operations/picks.timer)
-starts it every 10 minutes. Nothing here installs the two files, which name the settings and hold no value. To stop
-the picks, stop the timer and, if a pass is running, the service too.
+start stays fixed until a later `yarn -s picks --bet --game <id>`.
 
 ## Settings
 
@@ -56,9 +80,9 @@ In `OSPEX_AGENTS_HOME`, for an entrant whose label is `ospex-<entrant>`:
 | `secrets/<label>.password` | the password of one keystore | a person |
 | `take-<label>/` | what `take` knows of that account's bets | `take` |
 | `picks/` | one file for each pick, the lock, and what failed in the last pass over every open game | this command |
-| `answers/` | the kept answers of the models' entrants | never this command |
+| `answers/` | the kept answers of the models' entrants, and the entries | `ask`, `write-entry`, and a pass without `--bet` |
 
-The command makes none of these folders. Without `picks/` it says so and runs nothing. Without an account's
+A pass that bets makes none of these folders. Without `picks/` it says so and runs nothing. Without an account's
 folder, `take` refuses.
 
 It needs a system with `/usr/bin/flock`, so it runs on Linux. Elsewhere it says so and runs nothing.
@@ -167,7 +191,7 @@ settings, the lock or the board.
 - It reads no keystore, key or password file. It gives `take` their paths.
 - It does not run with a provider's key in its environment.
 - It prints and writes neither the node's address nor the courier's, and puts nothing secret in an argument.
-- It writes nothing outside `picks/`.
+- A pass that bets writes nothing outside `picks/`, and one that does not writes nothing outside `answers/`.
 
 ## What bounds a fault
 

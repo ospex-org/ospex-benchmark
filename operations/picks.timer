@@ -2,7 +2,7 @@
 # one is started. To stop the picks, stop this timer and, if a pass is running, picks.service too.
 
 [Unit]
-Description=The picks over every open game, at each interval
+Description=The rules' entries for every open game, at each interval
 
 [Timer]
 OnCalendar=*:0/10

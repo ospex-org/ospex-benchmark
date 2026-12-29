@@ -1,0 +1,1 @@
+{"author":"0xf02b60da7631b1ed43d7d98220265e1212fb3321","format":"ospex.rule-pick.v1","game":{"away":"Lakeside Otters","home":"Granite Bay Bears","id":783,"league":"nhl"},"line":5.5,"market":"total","price":{"over":103,"under":-121},"read":{"block":99822831,"taken":1798439740,"time":1798439779},"rule":"baseline-under","rules":"baseline-rules-v1","side":"under","units":1}

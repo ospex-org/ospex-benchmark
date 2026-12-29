@@ -7,8 +7,7 @@ import type { Ask } from './ask.js';
 import { keepAsk, type KeptFiles } from './askKeep.js';
 import { takeLock } from './askLock.js';
 import { askTwice, type Tried, type TryWorld } from './askTries.js';
-import { BASELINE_RULES_LEAGUES } from './baselineRules.js';
-import { DEFAULT_OSPEX_API_URL, describeErrorWithStack, envValue, redactSecretsInJson } from './config.js';
+import { describeErrorWithStack, envValue, redactSecretsInJson } from './config.js';
 import { printError, printLine } from './console.js';
 import { gameInput, NotAsked, type AskedMarket } from './gameInput.js';
 import { kernelLock, type FileLock } from './kernelGuard.js';
@@ -17,8 +16,9 @@ import { callProvider, PROVIDER } from './modelCall.js';
 import { readPrices } from './modelCost.js';
 import { MODELS, type ModelEntrant } from './modelEntrants.js';
 import { GAME_ID, marketsOf, pickPath } from './pickName.js';
+import { readListed } from './plannedGame.js';
 import { readPrompt, type PromptFile } from './promptFile.js';
-import { readGame, type BoardBlock, type BoardGame } from './publicBoard.js';
+import type { BoardGame } from './publicBoard.js';
 
 /**
  * What an ask gets from outside, beside what a try does: its two outputs, its lock on a file, the models' entrants
@@ -133,7 +133,9 @@ function planOf(args: Arguments, { prompts }: AskWorld): Plan {
 
 async function makeAsk({ entrant, prompt, trial, game: id }: Plan, world: AskWorld): Promise<Ask> {
   const answers = trial ? null : answersFolder(homeFolder());
-  const { game, block } = await readBoard(id);
+  const read = await readListed(id);
+  if (typeof read === 'string') throw new NotAsked(read);
+  const { game, block } = read;
   const asked = marketsToAsk(game, entrant.entrant, answers, world.err);
   const at = world.clock();
   return { entrant, game: game.gameId, league: game.league, block, asked, prompt, ...gameInput(game, block, asked, at), at, trial };
@@ -143,13 +145,6 @@ function homeFolder(): string {
   const home = agentsHome();
   if (home === null) throw new NotAsked(HOME_NOT_THERE);
   return home;
-}
-
-async function readBoard(id: string): Promise<{ game: BoardGame; block: BoardBlock }> {
-  const read = await readGame(envValue('OSPEX_API_URL') ?? DEFAULT_OSPEX_API_URL, id, BASELINE_RULES_LEAGUES);
-  if (read.kind === 'listed') return read;
-  if (read.kind === 'not read') throw new NotAsked(`The board was not read: ${read.why}.`);
-  throw new NotAsked(`Game ${id} is not on the board, which was read to its end for ${BASELINE_RULES_LEAGUES.join(' and ')}.`);
 }
 
 /** The league's two markets, without those whose number is not whole and those that have a kept answer in `answers`. */
