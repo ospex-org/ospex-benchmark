@@ -181,7 +181,7 @@ test('never more of a body than its most bytes: with one byte more the call brea
     async (port) => {
       const { body, ...rest } = await through(port, 3_000)(BODY, KEY);
       assert.deepEqual(rest, { status: 200, id: 'req_made_up', broken: tooLong() });
-      assert.ok(body.length <= MOST_BYTES);
+      assert.ok(body.length <= MOST_BYTES, 'more is kept of a body than its most bytes');
       assert.notEqual(await Promise.race([...closed, sleep(3_000, 'open')]), 'open');
     },
   );
@@ -222,7 +222,7 @@ test('never an ask with no record over a body that is too long: the try is kept 
         assert.deepEqual([got.length, got[1]?.body], [2, got[0]?.body]);
         const files = filesUnder(bench);
         const texts = files.map((file) => readFileSync(join(bench.home, file), 'utf8'));
-        assert.ok(![...texts, ...out, ...err].join('\n').includes(late));
+        assert.ok(![...texts, ...out, ...err].join('\n').includes(late), 'what came after the most bytes is kept or said');
         const { tries } = JSON.parse(texts[files.findIndex((file) => file.includes('/records/'))] ?? '') as { tries: Record<string, unknown>[] };
         assert.deepEqual(tries.map(({ call, status, broken, cost, noAnswer }) => [call, status, broken, cost === 'not known', noAnswer]), [
           ['req_made_up', 200, tooLong(), true, why],

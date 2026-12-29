@@ -289,6 +289,9 @@ const FIELDS_OF_A_TRY = [
   ...['used', 'usedLeftOut', 'cost', 'price', 'searches', 'noAnswer', 'faults'],
 ];
 const formOf = ({ version, tries }: RecordRead): unknown[] => [version, ...tries.map((each) => Object.keys(each))];
+/** What an assertion says that fails for a thing that is not there. With no message Node looks for one in the source, for minutes. */
+const MISSING = 'a thing that this case needs is not there';
+
 const ONE_TRY = [RECORD, FIELDS_OF_A_TRY];
 const TWO_TRIES = [...ONE_TRY, FIELDS_OF_A_TRY];
 const NOT_KNOWN = 'not known';
@@ -337,7 +340,7 @@ function secondThrows(thrown: unknown, call: Call): Call {
 /** The published prices, which throw when the model's is asked for, from the ask of this number on. */
 function pricesThatThrow(thrown: unknown, from: number): Prices {
   const { [MODEL]: price } = readPrices();
-  assert.ok(price);
+  assert.ok(price, MISSING);
   let asks = 0;
   return {
     get [MODEL]() {
@@ -351,7 +354,7 @@ function pricesThatThrow(thrown: unknown, from: number): Prices {
 /** The published prices, of which one number throws at its second read. The first is the cost's, and the second is the public record's. */
 function priceThatThrowsOnce(thrown: unknown): Prices {
   const { [MODEL]: price } = readPrices();
-  assert.ok(price);
+  assert.ok(price, MISSING);
   let reads = 0;
   return {
     [MODEL]: {
@@ -368,7 +371,7 @@ function priceThatThrowsOnce(thrown: unknown): Prices {
 /** What the one public record of an ask says of how each try ended, of a second call that was not made, and of the cost. */
 function saidInPublic(bench: Bench): unknown {
   const [file, ...others] = publicIn(bench);
-  assert.ok(file !== undefined && others.length === 0);
+  assert.ok(file !== undefined && others.length === 0, 'the ask has another number of public records than one');
   const { tries, notAgain, cost: { usd } } = readPublicRecord(readFileSync(join(bench.home, file))).record;
   return { tries: tries.map((each) => [each.end, each.why, each.usd]), notAgain, usd };
 }
@@ -396,7 +399,7 @@ test('never a call that came back with no record: where its body cannot be read 
     const record = recordOf(bench);
     assert.deepEqual([formOf(record), record.cost, record.notAgain], [TWO_TRIES, NOT_KNOWN, null]);
     const [first] = record.tries;
-    assert.ok(first);
+    assert.ok(first, MISSING);
     const { at, sent: request } = first;
     const back = { call: 'req_made_up', status: 200, came: readAs({ bytes: Buffer.byteLength(streamOf(GOOD)) }), broken: null };
     const nothing = { turn: null, model: null, used: NOT_KNOWN, usedLeftOut: 0, cost: NOT_KNOWN, price: null, searches: [], faults: null };
@@ -418,7 +421,7 @@ test('never a call that came back with no record: where the check of its answer 
     const record = recordOf(bench);
     assert.deepEqual([formOf(record), record.answer.came, record.check], [TWO_TRIES, GOOD, { passed: true, faults: [] }]);
     const [first, second] = record.tries;
-    assert.ok(first && second);
+    assert.ok(first && second, MISSING);
     assert.deepEqual([first.came.stop, first.came.blocks.at(-1)?.text === unchecked], ['end_turn', true]);
     const { at, sent: request, came } = first;
     assert.deepEqual([first, record.cost], [{ ...second, at, sent: request, came, noAnswer, faults: null }, COST_OF_TWO]);
@@ -471,7 +474,7 @@ test('never a call that came back with no record: where the second call itself t
     assert.deepEqual([end.code, end.err.at(-1), keptIn(bench)], [1, `Try 2 gave no answer: ${noAnswer}.`, []]);
     const record = recordOf(bench);
     const { tries: [first, second], answer, notAgain, cost } = record;
-    assert.ok(first && second);
+    assert.ok(first && second, MISSING);
     assert.deepEqual([formOf(record), first.cost, answer.came, notAgain, cost], [TWO_TRIES, COST, REFUSED, null, NOT_KNOWN]);
     assert.deepEqual([second.call, second.status, second.came, second.broken, second.cost, second.noAnswer], [null, null, readAs({ bytes: 0 }), broken, NOT_KNOWN, noAnswer]);
     assert.deepEqual(saidInPublic(bench), { tries: [['faults', null, COST], ['no answer', 'broke off', null]], notAgain: null, usd: null });
