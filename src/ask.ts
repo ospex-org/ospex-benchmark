@@ -7,8 +7,13 @@ import type { BoardBlock } from './publicBoard.js';
 /** One ask: a game, the markets of it that one entrant's model is asked, and what it is sent. */
 export interface Ask {
   entrant: ModelEntrant;
+  /** The address that its entries stand under, or null for an ask that makes none. */
+  author: string | null;
   game: string;
   league: string;
+  /** The two teams, as the board names them. */
+  away: string;
+  home: string;
   /** The start of the game, in milliseconds. */
   start: number;
   block: BoardBlock;

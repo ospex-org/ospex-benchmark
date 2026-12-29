@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { runAsk } from '../askMain.js';
 import { printError, printLine } from '../console.js';
+import { ENTRANTS_FILE } from '../entrants.js';
 import { kernelLock } from '../kernelGuard.js';
 import { readPrices } from '../modelCost.js';
 import { MODELS } from '../modelEntrants.js';
@@ -21,6 +22,7 @@ process.exitCode = await runAsk(argv, {
   clock: () => Number(process.env.PICKS_CLOCK_MS),
   models: MODELS,
   prompts: PROMPTS,
+  entrants: ENTRANTS_FILE,
   prices: readPrices(),
   call: neverAnswers,
   lock: kernelLock,

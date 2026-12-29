@@ -7,6 +7,7 @@ import type { AskWorld } from './askMain.js';
 import type { Call, Came } from './modelCall.js';
 import { readPrices, type Price, type Prices } from './modelCost.js';
 import type { BodyRead } from './modelTurn.js';
+import { readPublicRecord } from './publicRecord.js';
 import {
   ANOTHER_TYPE,
   argvOf,
@@ -23,6 +24,7 @@ import {
   PISTONS_ANSWER,
   PLAIN,
   provider,
+  publicIn,
   readAs,
   readJson,
   scored,
@@ -40,6 +42,7 @@ const REFUSED = GOOD.replace('{"side":"away"', '{"side":"over"').replace('"news"
 
 type RecordRead = {
   version: string;
+  public: { file: string | null; why?: string };
   tries: {
     at: string;
     seconds: number;
@@ -67,7 +70,8 @@ type RecordRead = {
 const recordOf = (bench: Bench, entrant = SEARCH): RecordRead =>
   readJson(join(bench.home, 'answers', 'records', `${entrant}.769.${STAMP}.json`)) as RecordRead;
 
-const keptIn = (bench: Bench): string[] => filesUnder(bench).filter((path) => !path.includes('/records/'));
+/** The kept answers and the entries: every file but the records. */
+const keptIn = (bench: Bench): string[] => filesUnder(bench).filter((path) => !/\/(records|public)\//.test(path));
 
 const errorEvent = 'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n';
 
@@ -168,7 +172,7 @@ for (const [name, { came, why, used = 'not known', kept: read }] of Object.entri
 
       const once = provider(came, GOOD);
       const end = await ask(bench, argvOf(PISTONS), { ...over, call: once.call });
-      assert.deepEqual([end.code, end.err, keptIn(bench).length], [0, [`Try 1 gave no answer: ${why}.`], 2]);
+      assert.deepEqual([end.code, end.err, keptIn(bench).length], [0, [`Try 1 gave no answer: ${why}.`], 4]);
       assert.deepEqual([once.sent.length, once.sent[1]?.text], [2, once.sent[0]?.text]);
     }));
 }
@@ -178,7 +182,7 @@ for (const [name, lineEnd] of Object.entries(LINE_ENDS)) {
     Bench.use(async (bench) => {
       const { call, sent } = provider({ body: streamOf(GOOD).replaceAll('\n', lineEnd), broken: 'aborted' });
       const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call });
-      assert.deepEqual([end.code, end.err, sent.length, keptIn(bench).length], [0, [], 1, 2]);
+      assert.deepEqual([end.code, end.err, sent.length, keptIn(bench).length], [0, [], 1, 4]);
       assert.deepEqual(recordOf(bench).tries.map(({ came, broken }) => [came, broken]), [[keptOf(GOOD), 'aborted']]);
     }));
 }
@@ -238,9 +242,9 @@ test('never a second call once the game has started: the first try is kept, and 
     const late: typeof call = (...args) => call(...args).finally(() => (now = START_MS));
     const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), clock: () => now, call: late });
     assert.deepEqual([end.code, sent.length, end.err.at(-1)], [1, 1, 'There was no other try: Game 769 has started.']);
-    const [file = ''] = filesUnder(bench);
+    const file = filesUnder(bench).find((path) => path.includes('/records/')) ?? '';
     const { tries, notAgain } = readJson(join(bench.home, file)) as RecordRead;
-    assert.deepEqual([filesUnder(bench).length, tries.length, tries[0]?.seconds, notAgain], [1, 1, 0.001, 'Game 769 has started.']);
+    assert.deepEqual([filesUnder(bench).length, tries.length, tries[0]?.seconds, notAgain], [2, 1, 0.001, 'Game 769 has started.']);
   }));
 
 test('never a call with an input that holds a key of this program, plainly or under escapes: nothing is sent, and nothing is kept', () =>
@@ -272,7 +276,7 @@ for (const value of ['null', '1', '{"prototype":null}']) {
     Bench.use(async (bench) => {
       const { call, sent } = provider({ body: streamOf(GOOD).replaceAll('"usage":{', `"usage":{"constructor":${value},`) });
       const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call });
-      assert.deepEqual([end.code, end.err, sent.length, keptIn(bench).length], [0, [], 1, 2]);
+      assert.deepEqual([end.code, end.err, sent.length, keptIn(bench).length], [0, [], 1, 4]);
       const { tries, cost } = recordOf(bench);
       assert.deepEqual([tries.map(({ used }) => used), cost], [[{ ...USED, constructor: JSON.parse(value) as unknown }], COST]);
     }));
@@ -344,6 +348,31 @@ function pricesThatThrow(thrown: unknown, from: number): Prices {
   };
 }
 
+/** The published prices, of which one number throws at its second read. The first is the cost's, and the second is the public record's. */
+function priceThatThrowsOnce(thrown: unknown): Prices {
+  const { [MODEL]: price } = readPrices();
+  assert.ok(price);
+  let reads = 0;
+  return {
+    [MODEL]: {
+      ...price,
+      get perThousandSearches() {
+        reads += 1;
+        if (reads === 2) throw thrown;
+        return price.perThousandSearches;
+      },
+    },
+  };
+}
+
+/** What the one public record of an ask says of how each try ended, of a second call that was not made, and of the cost. */
+function saidInPublic(bench: Bench): unknown {
+  const [file, ...others] = publicIn(bench);
+  assert.ok(file !== undefined && others.length === 0);
+  const { tries, notAgain, cost: { usd } } = readPublicRecord(readFileSync(join(bench.home, file))).record;
+  return { tries: tries.map((each) => [each.end, each.why, each.usd]), notAgain, usd };
+}
+
 /** A call, and a clock that is read once after it for its seconds, and throws at the next read, which the second request makes. */
 function clockThatThrows(thrown: unknown, call: Call): Pick<AskWorld, 'call' | 'clock'> {
   let left = Infinity;
@@ -362,7 +391,7 @@ test('never a call that came back with no record: where its body cannot be read 
     const { call, sent } = provider(GOOD);
     const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call: firstGives(() => unreadable(CHOKED), call) });
     const noAnswer = 'the reading of what came failed (TypeError)';
-    assert.deepEqual([end.code, end.err, keptIn(bench).length], [0, [`Try 1 gave no answer: ${noAnswer}.`], 2]);
+    assert.deepEqual([end.code, end.err, keptIn(bench).length], [0, [`Try 1 gave no answer: ${noAnswer}.`], 4]);
     assert.deepEqual([sent.length, sent[1]?.text], [2, sent[0]?.text]);
     const record = recordOf(bench);
     assert.deepEqual([formOf(record), record.cost, record.notAgain], [TWO_TRIES, NOT_KNOWN, null]);
@@ -372,6 +401,7 @@ test('never a call that came back with no record: where its body cannot be read 
     const back = { call: 'req_made_up', status: 200, came: readAs({ bytes: Buffer.byteLength(streamOf(GOOD)) }), broken: null };
     const nothing = { turn: null, model: null, used: NOT_KNOWN, usedLeftOut: 0, cost: NOT_KNOWN, price: null, searches: [], faults: null };
     assert.deepEqual(first, { at, seconds: 0, sent: request, ...back, ...nothing, noAnswer });
+    assert.deepEqual(saidInPublic(bench), { tries: [['no answer', 'not read', null], ['kept', null, COST]], notAgain: null, usd: null });
   }));
 
 /** More escapes in one text of an answer than the check's own pattern has room for. */
@@ -383,7 +413,7 @@ test('never a call that came back with no record: where the check of its answer 
     const { call, sent } = provider(unchecked, GOOD);
     const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call });
     const noAnswer = 'the check of the answer failed (RangeError)';
-    assert.deepEqual([end.code, end.err, keptIn(bench).length], [0, [`Try 1 gave no answer: ${noAnswer}.`], 2]);
+    assert.deepEqual([end.code, end.err, keptIn(bench).length], [0, [`Try 1 gave no answer: ${noAnswer}.`], 4]);
     assert.deepEqual([sent.length, sent[1]?.text === sent[0]?.text], [2, true]);
     const record = recordOf(bench);
     assert.deepEqual([formOf(record), record.answer.came, record.check], [TWO_TRIES, GOOD, { passed: true, faults: [] }]);
@@ -392,6 +422,7 @@ test('never a call that came back with no record: where the check of its answer 
     assert.deepEqual([first.came.stop, first.came.blocks.at(-1)?.text === unchecked], ['end_turn', true]);
     const { at, sent: request, came } = first;
     assert.deepEqual([first, record.cost], [{ ...second, at, sent: request, came, noAnswer, faults: null }, COST_OF_TWO]);
+    assert.deepEqual(saidInPublic(bench), { tries: [['no answer', 'not checked', COST], ['kept', null, COST]], notAgain: null, usd: COST_OF_TWO });
   }));
 
 for (const [name, from] of [['the cost', 1], ['the price alone', 2]] as const) {
@@ -399,13 +430,25 @@ for (const [name, from] of [['the cost', 1], ['the price alone', 2]] as const) {
     Bench.use(async (bench) => {
       const { call, sent } = provider(GOOD);
       const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call, prices: pricesThatThrow(CHOKED, from) });
-      assert.deepEqual([end.code, end.err, sent.length, keptIn(bench).length], [0, ['The cost of try 1 is not known: its reckoning failed (TypeError).'], 1, 2]);
+      assert.deepEqual([end.code, end.err, sent.length, keptIn(bench).length], [0, ['The cost of try 1 is not known: its reckoning failed (TypeError).'], 1, 4]);
       const record = recordOf(bench);
       const { tries, answer, check, cost } = record;
       assert.deepEqual([formOf(record), answer.came, check, cost], [ONE_TRY, GOOD, { passed: true, faults: [] }, NOT_KNOWN]);
       assert.deepEqual(tries.map((each) => [each.cost, each.price, each.used, each.noAnswer, each.faults]), [[NOT_KNOWN, null, USED, null, []]]);
+      assert.deepEqual(saidInPublic(bench), { tries: [['kept', null, null]], notAgain: null, usd: null });
     }));
 }
+
+test('never a call that came back with no record: where the making of its public record throws there is none and no pick is kept, and its own record says why', () =>
+  Bench.use(async (bench) => {
+    const { call, sent } = provider(GOOD);
+    const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), call, prices: priceThatThrowsOnce(CHOKED) });
+    const why = 'The making of the public record failed (TypeError).';
+    assert.deepEqual([end.code, end.err, sent.length], [1, [`No pick is kept. ${why}`], 1]);
+    assert.deepEqual([keptIn(bench), publicIn(bench)], [[], []]);
+    const record = recordOf(bench);
+    assert.deepEqual([formOf(record), record.public, record.answer.came, record.cost], [ONE_TRY, { file: null, why }, GOOD, COST]);
+  }));
 
 test('never a call that came back with no record: where the making of the second request throws there is no second try, and the record says why', () =>
   Bench.use(async (bench) => {
@@ -416,6 +459,7 @@ test('never a call that came back with no record: where the making of the second
     const record = recordOf(bench);
     const { tries, answer, notAgain, cost } = record;
     assert.deepEqual([formOf(record), tries[0]?.faults?.length, answer.came, notAgain, cost], [ONE_TRY, 2, REFUSED, why, COST]);
+    assert.deepEqual(saidInPublic(bench), { tries: [['faults', null, COST]], notAgain: 'failed', usd: COST });
   }));
 
 test('never a call that came back with no record: where the second call itself throws it is kept as one that broke off, so what the ask cost is not known', () =>
@@ -430,6 +474,7 @@ test('never a call that came back with no record: where the second call itself t
     assert.ok(first && second);
     assert.deepEqual([formOf(record), first.cost, answer.came, notAgain, cost], [TWO_TRIES, COST, REFUSED, null, NOT_KNOWN]);
     assert.deepEqual([second.call, second.status, second.came, second.broken, second.cost, second.noAnswer], [null, null, readAs({ bytes: 0 }), broken, NOT_KNOWN, noAnswer]);
+    assert.deepEqual(saidInPublic(bench), { tries: [['faults', null, COST], ['no answer', 'broke off', null]], notAgain: null, usd: null });
   }));
 
 /** Each step after a call that can throw what a case gives it: where it does, and where the reason then stands. */

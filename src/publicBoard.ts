@@ -24,9 +24,12 @@ export const MOST_OF_A_TIME = 40;
 /** A game's start in seconds, as a decimal string. */
 export const startSchema = z.string().regex(/^[0-9]+$/);
 
+/** A block's hash as the chain writes one. */
+export const BLOCK_HASH = /^0x[0-9a-f]{64}$/;
+
 const shortDecimal = startSchema.max(MOST_OF_A_TIME);
-/** A block as the board names it: its number and its time in seconds as decimal strings, and its hash as the chain writes one. */
-export const blockSchema = z.object({ number: shortDecimal, hash: z.string().regex(/^0x[0-9a-f]{64}$/), time: shortDecimal });
+/** A block as the board names it: its number and its time in seconds as decimal strings, and its hash. */
+export const blockSchema = z.object({ number: shortDecimal, hash: z.string().regex(BLOCK_HASH), time: shortDecimal });
 const levelSchema = z.object({ priceDecimal: z.string(), priceAmerican: z.string() });
 
 const shownPageSchema = shown(z.object({ block: blockSchema, final: blockSchema }));
