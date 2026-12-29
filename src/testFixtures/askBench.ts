@@ -93,18 +93,21 @@ export const USED = { ...AT_START, ...AT_END };
 /** What such a turn cost in dollars: 1,234 tokens in at 4 a million, 567 out at 20 a million, and one search at 10 a thousand. */
 export const COST = 0.026276;
 
+/** What two such turns cost. */
+export const COST_OF_TWO = 0.052552;
+
 /** The one search of a made-up turn, as a record keeps it. */
 export const SEARCHED = { query: 'a made-up query', found: [{ url: 'https://example.com/a', title: 'A made-up page' }], failed: null };
 
-/** What a record says in the place of a type that is no plain word. */
+/** What a record says in the place of a type that the provider's reference does not name. */
 export const ANOTHER_TYPE = 'another type';
 
-/** The events of a made-up stream that are not read. */
-export const PASSED_OVER = [
+/** The events of a made-up stream that are not read: those with a type of the reference, and all. */
+export const PASSED_OVER_BY_NAME = [
   { type: 'ping', count: 1 },
   { type: 'content_block_stop', count: 5 },
-  { type: 'an_event_of_later', count: 1 },
 ];
+export const PASSED_OVER = [...PASSED_OVER_BY_NAME, { type: ANOTHER_TYPE, count: 1 }];
 
 /** The stream of a turn, with one search before its last text. `stop` is how the turn ends. */
 export function streamOf(text: string, stop = 'end_turn'): string {
