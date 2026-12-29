@@ -152,8 +152,10 @@ test('never an entry written over: its file holds the bytes of the first one and
   const text = entryText(TEST_AUTHOR, SPREAD, said('away', 5, 'Déjà vu 🏀'));
   try {
     assert.equal(hasEntry(home, pick), false);
-    assert.equal(keepEntry(home, pick, text), true);
-    assert.equal(keepEntry(home, pick, entryText(TEST_AUTHOR, SPREAD, said('home', 1, null))), false);
+    const { startsAt } = NBA_GAME;
+    const clock = (): number => startsAt - 1;
+    assert.equal(keepEntry(home, pick, text, startsAt, clock), true);
+    assert.equal(keepEntry(home, pick, entryText(TEST_AUTHOR, SPREAD, said('home', 1, null)), startsAt, clock), false);
     assert.deepEqual([hasEntry(home, pick), readdirSync(home), readdirSync(join(home, 'answers'))], [true, ['answers'], ['made-up-person.782.spread.entry']]);
     assert.deepEqual(readFileSync(join(home, 'answers', 'made-up-person.782.spread.entry')), Buffer.from(text, 'utf8'));
   } finally {

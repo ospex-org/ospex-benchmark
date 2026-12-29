@@ -18,7 +18,7 @@ is refused whole, and a line says why without the key.
 
 Every entry holds the market's number as the public board gave it: both prices, the line, and under `read` the block and
 the time of the read and the time when the number was last taken. No entry is made for a game that has started, by the
-clock or by the time of the read.
+clock or by the time of the read. The clock is read once more for each entry, when its file is whole and has no name yet.
 
 ## The list of entrants
 
@@ -56,6 +56,7 @@ in one line. A character that cannot be seen is named with its place, and the wo
 
 Then it shows the entry's exact text. Only the word `write` keeps it. After that word the board is read once more, and the
 entry holds that read, so its block and its two times are newer than those on the screen. When the line or a price has
-moved, it says so and shows the entry again. At the end it prints the text that it wrote.
+moved, it says so and shows the entry again. It shows it again under a new address of the person too. When the person's
+row does not count any more, it ends and writes nothing. At the end it prints the text that it wrote.
 
 The exit code is 0 when an entry was written, and 1 when none was.

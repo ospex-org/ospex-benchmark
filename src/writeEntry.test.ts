@@ -218,6 +218,13 @@ test('never an entry for a game that has started: at the first read, before the 
     assert.equal((await write(bench, [...PICK, 'write'])).code, 0);
   }));
 
+test('never an entry for a game that starts while its file is written: the start is looked at before the file gets its name', () =>
+  Bench.use(async (bench) => {
+    bench.clock = () => (bench.answerFiles().length > 0 ? START * 1000 : START * 1000 - 1);
+    const { code, lines } = await write(bench, [...PICK, 'write']);
+    assert.deepEqual([code, lines.at(-1), bench.answerFiles()], [1, `Game ${CANADIENS} has started. Nothing was written.`, []]);
+  }));
+
 test('never an entry written over: a second one for the market stops, also when the first came while it was typed', () =>
   Bench.use(async (bench) => {
     const standing = 'You have an entry for the total of this game already, which stays. Nothing was written.';
@@ -274,6 +281,32 @@ for (const [name, rows, why] of WHO) {
       assert.deepEqual([code, lines, bench.entries()], [1, [why], {}]);
     }));
 }
+
+const NEXT = BLOCK.number + 20;
+const OTHER_ADDRESS = `0x${'ab'.repeat(20)}`;
+
+test("never an entry in one person's file under another's row: an address that passes to another while it is typed ends it", () =>
+  Bench.use(async (bench) => {
+    bench.lists([{ ...personRow, last: NEXT - 1 }, { ...personRow, entrant: 'another-person', first: NEXT }]);
+    const readAt = (seconds: number, type: string): Typed => ({ type, first: () => later(bench, seconds) });
+    for (const typed of [['6', '3', readAt(20, WORDS)], [...PICK, readAt(20, 'write')]]) {
+      bench.board = capturedBoard();
+      const { code, lines } = await write(bench, typed);
+      assert.deepEqual([code, lines.at(-1)], [1, `The row of ${PERSON} in the list of entrants does not count any more. Nothing was written.`]);
+      assert.deepEqual(bench.answerFiles(), []);
+    }
+    bench.board = capturedBoard();
+    assert.equal((await write(bench, [...PICK, readAt(19, 'write')])).code, 0);
+    assert.deepEqual(Object.keys(bench.entries()), [FILE]);
+  }));
+
+test("a person's new address is on a screen of its own before the entry is kept under it", () =>
+  Bench.use(async (bench) => {
+    bench.lists([{ ...personRow, last: NEXT - 1 }, { ...personRow, address: OTHER_ADDRESS, first: NEXT }]);
+    const { code, lines } = await write(bench, [...PICK, { type: 'write', first: () => later(bench, 20) }, 'write']);
+    const text = textOf(readAfter(20), PRICES, JSON.stringify(WORDS)).replace(TEST_AUTHOR, OTHER_ADDRESS);
+    assert.deepEqual([code, bench.entries(), lines.filter((line) => line === text).length], [0, { [FILE]: text }, 2]);
+  }));
 
 test('a market with no number is left out by name with the reason, and its number that goes away ends it', () =>
   Bench.use(async (bench) => {

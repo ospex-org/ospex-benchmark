@@ -45,8 +45,8 @@ export function writeRuleEntries(game: BoardGame, block: BoardBlock, entrants: r
   }
 }
 
-function writeMarket(read: ReadMarket, entrants: readonly string[], { home, rows, wrote, stands, fails }: RuleEntries): void {
-  const { planned: { gameId, league, block }, market, number } = read;
+function writeMarket(read: ReadMarket, entrants: readonly string[], { home, rows, clock, wrote, stands, fails }: RuleEntries): void {
+  const { planned: { gameId, league, block, startsAt }, market, number } = read;
   const counting = rowsAt(rows, block);
   for (const { participantId: entrant, policyVersion: rules, side } of rulePicks(league, market, number)) {
     if (!entrants.includes(entrant)) continue;
@@ -54,7 +54,7 @@ function writeMarket(read: ReadMarket, entrants: readonly string[], { home, rows
     const row = counting.find((each) => each.entrant === entrant);
     if (hasEntry(home, pick)) stands(pick);
     else if (row === undefined) fails(entrant, 'it is not in the list of entrants');
-    else if (keepEntry(home, pick, entryText(row.address, read, { format: RULE_PICK, rule: entrant, rules, side, units: 1 }))) wrote(pick, side);
+    else if (keepEntry(home, pick, entryText(row.address, read, { format: RULE_PICK, rule: entrant, rules, side, units: 1 }), startsAt, clock)) wrote(pick, side);
     else stands(pick);
   }
 }

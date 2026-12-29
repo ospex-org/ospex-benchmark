@@ -78,7 +78,11 @@ async function writeOne(gameId: string, world: EntryWorld): Promise<void> {
     words: await askWords(world),
   };
 
-  const draft = async (): Promise<Drafted> => draftOf(await seeBoard(gameId, rows, world), market, chosen);
+  const draft = async (): Promise<Drafted> => {
+    const now = await seeBoard(gameId, rows, world);
+    if (now.person.entrant !== pick.entrant) throw new NotWritten(`The row of ${pick.entrant} in the list of entrants does not count any more.`);
+    return draftOf(now, market, chosen);
+  };
   let before: ReadMarket = { planned: seen.planned, market, number };
   let shown = await draft();
   for (;;) {
@@ -86,7 +90,7 @@ async function writeOne(gameId: string, world: EntryWorld): Promise<void> {
     if ((await askLine(world, `Type "${KEEP}" to keep it. Anything else leaves nothing behind: `)) !== KEEP) throw new NotWritten('You did not keep it.');
     const last = await draft();
     if (numberOf(last) === numberOf(shown)) {
-      if (!keepEntry(home, pick, last.text)) throw new NotWritten(standing);
+      if (!keepEntry(home, pick, last.text, last.read.planned.startsAt, world.clock)) throw new NotWritten(standing);
       for (const line of ['', `Written, as ${entryName(pick)}:`, last.text, '', 'This command sends nothing. The pass that sends entries signs it and sends it when it runs.']) world.say(line);
       return;
     }

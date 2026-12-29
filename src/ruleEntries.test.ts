@@ -148,6 +148,20 @@ test('never an entry for a game that has started, by the clock or by the time of
     assert.equal((await bench.run(['--game', CANADIENS])).out.length, 6);
   }));
 
+test('never an entry for a game that starts while the pass writes: the start is looked at when the file is whole and has no name yet', () =>
+  Bench.use(async (bench) => {
+    const start = 1798416000 * 1000;
+    const started = ['moneyline', 'total'].map((market) => `game "${CANADIENS}", ${market}: Game ${CANADIENS} has started.`);
+
+    bench.clock = () => (bench.answerFiles().some((name) => name.endsWith('.new')) ? start : start - 1);
+    assert.deepEqual(await bench.run(['--game', CANADIENS]), { code: 0, out: [], err: started });
+    assert.deepEqual(bench.answerFiles().filter((name) => /\.(entry|new)$/.test(name)), []);
+
+    bench.clock = () => (Object.keys(bench.entries()).length > 0 ? start : start - 1);
+    const { out } = await bench.run(['--game', CANADIENS]);
+    assert.deepEqual([out.length, Object.keys(bench.entries()).length], [1, 1]);
+  }));
+
 const HOME = 'baseline-home';
 const address = RULE_ADDRESSES[HOME];
 const OTHER_ADDRESS = `0x${'ab'.repeat(20)}`;
