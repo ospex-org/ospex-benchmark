@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod/v4';
 import type { Ask } from './ask.js';
 import type { Tried, Try } from './askTries.js';
-import { canonicalize, sha256Hex } from './canonical.js';
+import { canonicalize, SHA256_HEX, sha256Hex } from './canonical.js';
 import { redactSecretsInJson } from './config.js';
 import { createFile } from './durableFile.js';
 import { heldText, NO_AUTHOR, NotWritten } from './entry.js';
@@ -24,8 +24,7 @@ export const PUBLIC_RECORD = 'public-ask-v1';
 export const OTHER_MODEL = 'another model';
 
 const MODEL_NAME = /^(?=.{1,64}$)[a-z0-9]+([.-][a-z0-9]+)*$/;
-const HASH = /^[0-9a-f]{64}$/;
-const HASH_OF_NOTHING_YET = '0'.repeat(64);
+const HASH_OF_NOTHING_YET = sha256Hex('');
 
 const countForm = z.int().min(0);
 const secondsForm = z.int().min(0);
@@ -65,7 +64,7 @@ const recordForm = z.strictObject({
       changed: secondsForm,
     }),
   ),
-  prompt: z.strictObject({ file: z.string(), version: z.string(), sha256: z.string().regex(HASH) }),
+  prompt: z.strictObject({ file: z.string(), version: z.string(), sha256: z.string().regex(SHA256_HEX) }),
   settings: z.strictObject({ model: z.string(), effort: z.string(), mostOutput: countForm, mostSearches: countForm }),
   input: z.strictObject({ version: z.string(), text: z.string() }),
   tries: z.array(tryForm).min(1),
@@ -212,7 +211,7 @@ function entryValue({ author, game, read, prompt, sha256 }: Asked, on: PublicRec
 
 /**
  * Why the entries of an answer would not fit their format, by market, while the record that they will name is not there
- * yet: 64 zeros stand in the place of its hash, which has the same length.
+ * yet: the hash of an empty text, which has the same length, stands in the place of its own.
  */
 export function misfitsOf(ask: Ask, said: { facts: object; picks: Record<string, ModelPick> }): { market: MarketKey; why: string }[] {
   const { markets, ...asked } = askedOf(ask);

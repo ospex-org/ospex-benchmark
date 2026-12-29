@@ -19,7 +19,9 @@ export const EXPECTS_WORDS = 40;
 export const EXPECTS_LENGTH = 400;
 export const REASONS_WORDS = 80;
 export const REASONS_LENGTH = 800;
-const LOWEST_RATING = 1;
+/** A rating says how likely a thing is to move the number: the lowest that it is no factor, the highest that it is dominant. */
+export const LOWEST_RATING = 1;
+export const HIGHEST_RATING = 5;
 const HALF_POINT = 0.5;
 const CHANCE_PARTS = 10_000;
 
@@ -42,7 +44,7 @@ export const nameForm = textForm(NAME_LENGTH).refine((name) => name.trim() !== '
 /** Whether a chance has at most four decimal places. */
 export const fitsDecimals = (chance: number): boolean => Math.round(chance * CHANCE_PARTS) / CHANCE_PARTS === chance;
 const chanceForm = z.number().min(0).max(1).refine(fitsDecimals, 'at most four decimal places');
-const ratingForm = z.literal([LOWEST_RATING, 2, 3, 4, 5]);
+const ratingForm = z.literal([LOWEST_RATING, 2, 3, 4, HIGHEST_RATING]);
 const wordsForm = (most: number, length: number) => textForm(length).refine((text) => isWithin(wordsOf(text), most), `1 to ${most} words`);
 
 /** What the market's number can be at a game's start: a line in half points, or an American price. */

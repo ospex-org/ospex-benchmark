@@ -15,8 +15,9 @@ import type { MarketKey } from './types.js';
 /** The most bytes of an entry, which is the most that the recorder takes. */
 export const MOST_BYTES = 4096;
 
+const ADDRESS_DIGITS = 40;
 /** The address that stands for an author where only the form of an entry counts, and none is written. */
-export const NO_AUTHOR = `0x${'0'.repeat(40)}`;
+export const NO_AUTHOR = `0x${'0'.repeat(ADDRESS_DIGITS)}`;
 
 /** An entry that is not written. Its message says why, and holds nothing of a key. */
 export class NotWritten extends Error {}

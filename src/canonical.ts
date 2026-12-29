@@ -31,6 +31,9 @@ export function canonicalize(value: unknown): string {
   }
 }
 
+/** What `sha256Hex` gives. */
+export const SHA256_HEX = /^[0-9a-f]{64}$/;
+
 /** The SHA-256 of some bytes, or of a text's in UTF-8, as 64 hex digits in lower case. */
 export function sha256Hex(bytes: string | Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');

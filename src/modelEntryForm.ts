@@ -1,10 +1,13 @@
 import { z } from 'zod';
+import { SHA256_HEX } from './canonical.js';
 import { formOf, pointsForm, pricedForm, textForm, totalPointsForm } from './entryForm.js';
 import {
   EXPECTS_LENGTH,
   EXPECTS_WORDS,
   fitsDecimals,
+  HIGHEST_RATING,
   HOCKEY,
+  LOWEST_RATING,
   MOST_PLAYERS,
   NAME_LENGTH,
   NO_DRIVER,
@@ -21,8 +24,8 @@ import {
 /** The format of an entry whose pick a model made. */
 export const MODEL_PICK = 'ospex.model-pick.v1';
 
-const hashForm = z.string().regex(/^[0-9a-f]{64}$/, 'it is not 64 hex digits in lower case');
-const ratingForm = z.number().int().min(1).max(5);
+const hashForm = z.string().regex(SHA256_HEX, 'it is not 64 hex digits in lower case');
+const ratingForm = z.number().int().min(LOWEST_RATING).max(HIGHEST_RATING);
 const chanceForm = z.number().min(0).max(1).refine(fitsDecimals, 'it has more than four decimal places');
 const wordedForm = (most: number, length: number) => textForm(length).refine((text) => isWithin(wordsOf(text), most), `it is not 1 to ${most} words`);
 const nameForm = textForm(NAME_LENGTH);
@@ -55,5 +58,5 @@ export const MODEL_ENTRY_FORM = formOf(SAID, {
   spread: { closeLine: pointsForm },
   total: { closeLine: totalPointsForm },
 })
-  .refine(driverFits, { path: ['driver'], message: `it is "${NO_DRIVER}" exactly when every rating is 1` })
+  .refine(driverFits, { path: ['driver'], message: `it is "${NO_DRIVER}" exactly when every rating is ${LOWEST_RATING}` })
   .refine(({ game, goalies }) => (game.league === HOCKEY) === (goalies !== undefined), { path: ['goalies'], message: `they are there exactly in the league ${HOCKEY}` });

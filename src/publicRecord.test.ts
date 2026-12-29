@@ -10,6 +10,7 @@ import { heldText, NotWritten } from './entry.js';
 import { readPrices } from './modelCost.js';
 import { MODEL_ENTRY_FORM } from './modelEntryForm.js';
 import { MODELS } from './modelEntrants.js';
+import { MS_PER_SECOND } from './publicBoard.js';
 import { entryOf, readPublicRecord, type PublicRecord } from './publicRecord.js';
 import {
   argvOf,
@@ -162,10 +163,10 @@ test('what a public record holds, whole, and how it is written: the bytes of RFC
     let now = CAPTURED_AT_MS;
     assert.equal((await ask(bench, argvOf(PISTONS), { ...over, clock: () => now, call: (...args) => call(...args).finally(() => (now += 61_500)) })).code, 0);
     const text = textAt(bench, publicIn(bench)[0] ?? '');
-    const at = CAPTURED_AT_MS / 1000;
+    const at = CAPTURED_AT_MS / MS_PER_SECOND;
     const price = readPrices()[MODEL];
     const each = { model: MODEL, why: null, tokens: TOKENS, searches: 1, usd: COST, price };
-    const taken = Math.floor(Date.parse('2026-12-27T18:31:50Z') / 1000);
+    const taken = Math.floor(Date.parse('2026-12-27T18:31:50Z') / MS_PER_SECOND);
     assert.deepEqual(JSON.parse(text), {
       version: 'public-ask-v1',
       at,
@@ -173,8 +174,8 @@ test('what a public record holds, whole, and how it is written: the bytes of RFC
       game: { id: 769, league: 'nba', away: 'Portland Trail Blazers', home: 'Detroit Pistons' },
       read: { block: Number(BLOCK.number), hash: BLOCK.hash, time: Number(BLOCK.time) },
       markets: [
-        { market: 'spread', line: { away: 2, home: -2 }, price: { away: -108, home: -111 }, taken, changed: Date.parse('2026-12-27T18:29:50Z') / 1000 },
-        { market: 'total', line: 218, price: { over: -110, under: -110 }, taken, changed: Date.parse('2026-12-27T15:29:45Z') / 1000 },
+        { market: 'spread', line: { away: 2, home: -2 }, price: { away: -108, home: -111 }, taken, changed: Date.parse('2026-12-27T18:29:50Z') / MS_PER_SECOND },
+        { market: 'total', line: 218, price: { over: -110, under: -110 }, taken, changed: Date.parse('2026-12-27T15:29:45Z') / MS_PER_SECOND },
       ],
       prompt: { file: 'full-v1.txt', version: 'v1', sha256: sha256Of(readFileSync(join(over.prompts, 'full-v1.txt'), 'utf8')) },
       settings: { model: MODEL, effort: 'medium', mostOutput: 32000, mostSearches: 5 },
@@ -237,9 +238,9 @@ test("the provider's name for its model is there as a plain token, and any other
   Bench.use(async (bench) => {
     for (const [index, [name = '', kept]] of MODEL_NAMES.entries()) {
       const body = streamOf(GOOD).replace(`"model":"${MODEL}"`, `"model":${JSON.stringify(name)}`);
-      const clock = (): number => CAPTURED_AT_MS + index * 1000;
+      const clock = (): number => CAPTURED_AT_MS + index * MS_PER_SECOND;
       assert.equal((await ask(bench, argvOf(PISTONS, SEARCH, '--trial'), { ...scored(bench), clock, call: provider({ body }).call })).code, 0, name);
-      const [open] = publicIn(bench, 'trials').map((path) => readPublicRecord(textAt(bench, path)).record).filter(({ at }) => at === clock() / 1000);
+      const [open] = publicIn(bench, 'trials').map((path) => readPublicRecord(textAt(bench, path)).record).filter(({ at }) => at === clock() / MS_PER_SECOND);
       assert.deepEqual([open?.tries[0]?.model, open?.tries[0]?.usd], [kept, null], name);
     }
   }));
@@ -395,7 +396,7 @@ for (const [field, within, beyond] of EDGES) {
       const refused = await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider(inSpread({ [field]: beyond })).call });
       assert.deepEqual([refused.code, refused.err.length], [1, 2]);
       assert.match(refused.err[0] ?? '', new RegExp(`^The answer of try 1 is not used: picks\\.spread\\.${field}: `));
-      const taken = await ask(bench, argvOf(PISTONS), { ...scored(bench), clock: () => CAPTURED_AT_MS + 1000, call: provider(inSpread({ [field]: within })).call });
+      const taken = await ask(bench, argvOf(PISTONS), { ...scored(bench), clock: () => CAPTURED_AT_MS + MS_PER_SECOND, call: provider(inSpread({ [field]: within })).call });
       assert.deepEqual([taken.code, taken.err], [0, []]);
       assert.deepEqual((JSON.parse(textAt(bench, `answers/${SEARCH}.769.spread.entry`)) as ModelEntry)[field], within);
     }));
