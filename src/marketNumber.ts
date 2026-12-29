@@ -21,6 +21,10 @@ export interface MarketNumber {
   sides: readonly [PricedSide, PricedSide];
   /** When it last changed, in milliseconds. */
   changedAt: number;
+  /** When the board last fetched it, in milliseconds. */
+  pollCapturedAt: number;
+  /** The two times as the board writes them. */
+  asWritten: { changedAt: string; pollCapturedAt: string };
 }
 
 const ticksOf = (line: number): number => Math.round(line * TICKS_PER_POINT);
@@ -28,7 +32,9 @@ const isInTenths = (line: number): boolean => ticksOf(line) / TICKS_PER_POINT ==
 
 const lineForm = z.number().safe().refine(isInTenths, 'it is not a whole number of tenths');
 const priceForm = z.number().safe().refine(isAmericanPrice, 'it is not an American price');
-const changedAt = z.string().datetime({ offset: true }).transform((time) => Date.parse(time)).refine(Number.isFinite, 'it is no time that can be read');
+const instantForm = z.string().datetime({ offset: true }).transform((time) => Date.parse(time)).refine(Number.isFinite, 'it is no time that can be read');
+const times = { changedAt: instantForm, pollCapturedAt: instantForm };
+const writtenForm = z.object({ changedAt: z.string(), pollCapturedAt: z.string() });
 const teamPrices = { awayOddsAmerican: priceForm, homeOddsAmerican: priceForm };
 
 const teamSides = (read: { awayOddsAmerican: number; homeOddsAmerican: number }): MarketNumber['sides'] => [
@@ -36,24 +42,26 @@ const teamSides = (read: { awayOddsAmerican: number; homeOddsAmerican: number })
   { side: 'home', price: read.homeOddsAmerican },
 ];
 
+const timesOf = ({ changedAt, pollCapturedAt }: { changedAt: number; pollCapturedAt: number }) => ({ changedAt, pollCapturedAt });
+
 /** The market's number as the board writes it for each market, read only when it is whole. */
-const NUMBER_FORMS: Record<MarketKey, z.ZodType<MarketNumber, z.ZodTypeDef, unknown>> = {
+const NUMBER_FORMS: Record<MarketKey, z.ZodType<Omit<MarketNumber, 'asWritten'>, z.ZodTypeDef, unknown>> = {
   moneyline: z
-    .object({ ...teamPrices, changedAt })
-    .transform((read) => ({ lineTicks: MONEYLINE_TICKS, sides: teamSides(read), changedAt: read.changedAt })),
+    .object({ ...teamPrices, ...times })
+    .transform((read) => ({ ...timesOf(read), lineTicks: MONEYLINE_TICKS, sides: teamSides(read) })),
   spread: z
-    .object({ ...teamPrices, awayLine: lineForm, homeLine: lineForm, changedAt })
+    .object({ ...teamPrices, awayLine: lineForm, homeLine: lineForm, ...times })
     .refine(({ awayLine, homeLine }) => awayLine + homeLine === 0, 'its two lines do not mirror each other')
-    .transform((read) => ({ lineTicks: ticksOf(read.homeLine), sides: teamSides(read), changedAt: read.changedAt })),
+    .transform((read) => ({ ...timesOf(read), lineTicks: ticksOf(read.homeLine), sides: teamSides(read) })),
   total: z
-    .object({ line: lineForm.refine((line) => line > 0, 'a total is above 0'), overOddsAmerican: priceForm, underOddsAmerican: priceForm, changedAt })
+    .object({ line: lineForm.refine((line) => line > 0, 'a total is above 0'), overOddsAmerican: priceForm, underOddsAmerican: priceForm, ...times })
     .transform((read) => ({
+      ...timesOf(read),
       lineTicks: ticksOf(read.line),
       sides: [
         { side: 'over', price: read.overOddsAmerican },
         { side: 'under', price: read.underOddsAmerican },
       ],
-      changedAt: read.changedAt,
     })),
 };
 
@@ -64,8 +72,9 @@ export function marketNumber({ reference }: BoardGame, market: MarketKey): Marke
   const numbers = numbersSchema.safeParse(reference);
   if (!numbers.success) return `the market's numbers have another form (${faultsOf(numbers.error)})`;
   if (!numbers.data.shown) return `the market's numbers are not shown (${numbers.data.why})`;
-  const number = NUMBER_FORMS[market].safeParse(numbers.data.value[market]);
-  return number.success ? number.data : `the market's number is not whole (${faultsOf(number.error)})`;
+  const read = numbers.data.value[market];
+  const number = NUMBER_FORMS[market].safeParse(read);
+  return number.success ? { ...number.data, asWritten: writtenForm.parse(read) } : `the market's number is not whole (${faultsOf(number.error)})`;
 }
 
 /** What is wrong with a part of the board, each fault with its place. */

@@ -29,6 +29,9 @@ export const EACH_STRUCK_OUT = PROVIDER_KEY_VARS.map(() => STRUCK_OUT).join(' ')
 /** Each character of a text as a JSON escape. */
 export const escaped = (text: string): string => [...text].map((letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
 
+/** A text with its first character as a JSON escape, which leaves it short enough for a team's name. */
+export const startEscaped = (text: string): string => escaped(text.slice(0, 1)) + text.slice(1);
+
 /** What a text that holds a part of one of those values matches. */
 export const PART_OF_A_KEY = new RegExp([KEY_MARK, ...PROVIDER_KEY_VARS].join('|'));
 

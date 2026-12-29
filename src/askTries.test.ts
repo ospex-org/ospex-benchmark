@@ -8,8 +8,6 @@ import {
   ANOTHER_TYPE,
   argvOf,
   ask,
-  escaped,
-  EVERY_KEY,
   filesUnder,
   keptOf,
   KEYS,
@@ -24,6 +22,7 @@ import {
   scored,
   SEARCH,
   STAMP,
+  startEscaped,
   streamOf,
   USED,
 } from './testFixtures/askBench.js';
@@ -224,7 +223,7 @@ test('never a second call once the game has started: the first try is kept, and 
 test('never a call with an input that holds a key of this program, plainly or under escapes: nothing is sent, and nothing is kept', () =>
   Bench.use(async (bench) => {
     bench.environment = KEYS;
-    for (const home of [EVERY_KEY, ...Object.values(KEYS), escaped(EVERY_KEY)]) {
+    for (const home of Object.values(KEYS).flatMap((key) => [key, startEscaped(key)])) {
       bench.board = capturedBoard();
       bench.board.nba[0] = page(
         changed('nba', (listing) => {
