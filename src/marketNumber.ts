@@ -30,8 +30,11 @@ export interface MarketNumber {
 const ticksOf = (line: number): number => Math.round(line * TICKS_PER_POINT);
 const isInTenths = (line: number): boolean => ticksOf(line) / TICKS_PER_POINT === line;
 
-const lineForm = z.number().safe().refine(isInTenths, 'it is not a whole number of tenths');
-const priceForm = z.number().safe().refine(isAmericanPrice, 'it is not an American price');
+/** A line in points: a whole number of tenths. */
+export const lineForm = z.number().safe().refine(isInTenths, 'it is not a whole number of tenths');
+/** The line of a total. */
+export const totalForm = lineForm.refine((line) => line > 0, 'a total is above 0');
+export const priceForm = z.number().safe().refine(isAmericanPrice, 'it is not an American price');
 const instantForm = z.string().datetime({ offset: true }).transform((time) => Date.parse(time)).refine(Number.isFinite, 'it is no time that can be read');
 const times = { changedAt: instantForm, pollCapturedAt: instantForm };
 const writtenForm = z.object({ changedAt: z.string(), pollCapturedAt: z.string() });
@@ -54,7 +57,7 @@ const NUMBER_FORMS: Record<MarketKey, z.ZodType<Omit<MarketNumber, 'asWritten'>,
     .refine(({ awayLine, homeLine }) => awayLine + homeLine === 0, 'its two lines do not mirror each other')
     .transform((read) => ({ ...timesOf(read), lineTicks: ticksOf(read.homeLine), sides: teamSides(read) })),
   total: z
-    .object({ line: lineForm.refine((line) => line > 0, 'a total is above 0'), overOddsAmerican: priceForm, underOddsAmerican: priceForm, ...times })
+    .object({ line: totalForm, overOddsAmerican: priceForm, underOddsAmerican: priceForm, ...times })
     .transform((read) => ({
       ...timesOf(read),
       lineTicks: ticksOf(read.line),
@@ -77,6 +80,17 @@ export function marketNumber({ reference }: BoardGame, market: MarketKey): Marke
   return number.success ? { ...number.data, asWritten: writtenForm.parse(read) } : `the market's number is not whole (${faultsOf(number.error)})`;
 }
 
-/** What is wrong with a part of the board, each fault with its place. */
+/** A market's line in points as it is shown: each team's on a spread, one number on a total, and null on a moneyline. */
+export function lineOf(market: MarketKey, { lineTicks }: MarketNumber): { away: number; home: number } | number | null {
+  const line = lineTicks / TICKS_PER_POINT;
+  if (market === 'moneyline') return null;
+  return market === 'spread' ? { away: -line, home: line } : line;
+}
+
+/** A market's two American prices, each under its side. */
+export const pricesOf = ({ sides }: MarketNumber): Partial<Record<SideName, number>> =>
+  Object.fromEntries(sides.map(({ side, price }) => [side, price]));
+
+/** What is wrong with a value that was held to a form, each fault with its place. */
 export const faultsOf = ({ issues }: z.ZodError): string =>
   issues.map(({ path, message }) => (path.length === 0 ? message : `${path.join('.')}: ${message}`)).join('; ');

@@ -1,4 +1,5 @@
 import { printError, printLine } from '../console.js';
+import { ENTRANTS_FILE } from '../entrants.js';
 import { runPicks } from '../picksMain.js';
 import { RUN_LIMIT_MS } from '../takeRun.js';
 import { fileLock } from './picksBench.js';
@@ -19,4 +20,5 @@ process.exitCode = await runPicks(process.argv.slice(2), {
   lock: fileLock,
   runLimitMs: RUN_LIMIT_MS,
   clock: () => Number(PICKS_CLOCK_MS),
+  entrants: ENTRANTS_FILE,
 });

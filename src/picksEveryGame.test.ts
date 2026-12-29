@@ -695,7 +695,7 @@ test('the timer: its two files start one pass every ten minutes, and name each s
   const [service = '', timer = ''] = UNITS;
   assert.deepEqual(settingsOf(service), [
     'Type=oneshot',
-    'PassEnvironment=OSPEX_AGENTS_HOME OSPEX_TAKE_MAIN OSPEX_API_URL POLYGON_RPC_URL OSPEX_COURIER_URL',
+    'PassEnvironment=OSPEX_AGENTS_HOME OSPEX_API_URL',
     'ExecStart=/usr/bin/env yarn -s picks --every-open-game',
   ]);
   assert.deepEqual(settingsOf(timer), ['OnCalendar=*:0/10', 'WantedBy=timers.target']);

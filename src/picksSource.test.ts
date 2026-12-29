@@ -12,7 +12,7 @@ const TAKE_RUN = 'takeRun.ts';
 const LOCK_STEP = 'kernelGuard.ts';
 const SECRET_NAMES = ['secrets', 'agents-keystores', 'OSPEX_TAKE_PASSWORD_FILE'];
 const STARTERS = ['child_process', 'cluster', 'worker_threads'];
-const OUTSIDE_MODULES = ['child_process', 'fs', 'path', 'readline', 'url', 'util', 'zod'];
+const OUTSIDE_MODULES = ['child_process', 'crypto', 'fs', 'path', 'readline', 'url', 'util', 'zod'];
 const NOT_A_WAY_TO_START = ['ChildProcess', '_forkChild', 'default'];
 
 const program = (): Map<string, SourceRead> => reachedFrom(ENTRY, (file) => readFileSync(join(SOURCE, file), 'utf8'));

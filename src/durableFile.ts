@@ -2,7 +2,8 @@ import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, renameSync, rmSync
 import { dirname } from 'node:path';
 
 const OWNER_ONLY = 0o600;
-const OWNER_ONLY_FOLDER = 0o700;
+/** The mode of a folder that its owner alone reads. */
+export const OWNER_ONLY_FOLDER = 0o700;
 
 /**
  * Flushes a directory's entries to the disk, so that a file just put there stays there. Windows cannot
@@ -33,15 +34,17 @@ export function replaceFile(path: string, text: string): void {
  * Makes a new file whole or not at all, and its folder when there is none: a file beside it, flushed, that then gets
  * its name. One that a stopped process left beside it is taken away first: it can be a second name of a kept file.
  *
+ * @param beforeItsName runs when the file is whole on the disk and has no name yet. When it throws, no file is made.
  * @returns false when there is a file already, which stays as it is.
  */
-export function createFile(path: string, text: string): boolean {
+export function createFile(path: string, text: string, beforeItsName: () => void = () => undefined): boolean {
   const folder = dirname(path);
   mkdirSync(folder, { recursive: true, mode: OWNER_ONLY_FOLDER });
   const beside = `${path}.${process.pid}.new`;
   rmSync(beside, { force: true });
   writeFlushed(beside, text);
   try {
+    beforeItsName();
     linkSync(beside, path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;

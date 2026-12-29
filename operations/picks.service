@@ -1,4 +1,5 @@
-# One pass of the picks over every open game: docs/PICKS.md says what it does.
+# One pass over every open game that writes the rules' entries: docs/PICKS.md says what it does. It places no bet,
+# and it does not get the settings that a bet needs.
 #
 # The settings below are named and not given. Their values reach this unit from a private file, which the
 # install names in a drop-in beside the folder of the checkout (EnvironmentFile=, WorkingDirectory=). What
@@ -8,9 +9,9 @@
 # is running, this service too.
 
 [Unit]
-Description=One pass of the picks over every open game
+Description=One pass over every open game that writes the rules' entries
 
 [Service]
 Type=oneshot
-PassEnvironment=OSPEX_AGENTS_HOME OSPEX_TAKE_MAIN OSPEX_API_URL POLYGON_RPC_URL OSPEX_COURIER_URL
+PassEnvironment=OSPEX_AGENTS_HOME OSPEX_API_URL
 ExecStart=/usr/bin/env yarn -s picks --every-open-game

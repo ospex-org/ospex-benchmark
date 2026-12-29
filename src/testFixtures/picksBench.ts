@@ -1,11 +1,13 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { BASELINE_RULES_PARTICIPANTS } from '../baselineRules.js';
 import { PROVIDER_KEY_VARS } from '../config.js';
+import type { EntrantRow } from '../entrants.js';
 import type { FileLock } from '../kernelGuard.js';
 import { runPicks } from '../picksMain.js';
 import type { PickFile } from '../pickFile.js';
@@ -62,6 +64,7 @@ const ASK_WORKER = join(REPO, 'src', 'testFixtures', 'askWorker.ts');
 const LONG_LIMIT_MS = 60_000;
 const POLL_MS = 20;
 const WAIT_MS = 30_000;
+const BET = '--bet';
 const NO_PROVIDER_KEY = Object.fromEntries(PROVIDER_KEY_VARS.map((name) => [name, undefined]));
 const CLEANUP = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 } as const;
 
@@ -146,6 +149,25 @@ export const capturedBoard = (): Record<League, PageAnswer[]> => ({
 /** The time of the capture's first block, in milliseconds: before the start of every game in it. */
 export const CAPTURED_AT_MS = Number(captured('nba').block.time) * 1000;
 
+/** The address of the author in the formats' own examples. Its key is published for tests. */
+export const TEST_AUTHOR = '0xf02b60da7631b1ed43d7d98220265e1212fb3321';
+
+const ADDRESS_DIGITS = 40;
+
+/** A made-up address for each of the rules: the digits of its place in their order, from 1. */
+export const RULE_ADDRESSES: Readonly<Record<string, string>> = Object.fromEntries(
+  BASELINE_RULES_PARTICIPANTS.map((entrant, index) => [entrant, `0x${String(index + 1).repeat(ADDRESS_DIGITS)}`]),
+);
+
+/** The name under which a made-up person stands in the tests' list of entrants. */
+export const PERSON = 'made-up-person';
+
+/** A list of entrants with the six rules and that person, whose addresses count from the first block on. */
+export const EVERY_ROW: readonly EntrantRow[] = [
+  ...Object.entries(RULE_ADDRESSES).map(([entrant, address]) => ({ entrant, address, first: 1, last: null })),
+  { entrant: PERSON, address: TEST_AUTHOR, first: 1, last: null },
+];
+
 /** Made-up addresses for the two settings that a pass hands on to `take`. */
 export const ENDPOINTS = {
   POLYGON_RPC_URL: 'https://node.invalid/v2/a-made-up-node-key',
@@ -191,6 +213,8 @@ export class Bench {
   readonly home = join(this.root, 'home');
   readonly picks = join(this.home, 'picks');
   readonly main = join(this.root, 'main.js');
+  /** The file of this bench's list of entrants. */
+  readonly entrants = join(this.root, 'addresses.json');
   /** What the board answers, by league and in the order of its pages. */
   board = capturedBoard();
   /** The requests that the board got: the league, and the cursor of a page that is not the first. */
@@ -216,6 +240,7 @@ export class Bench {
     mkdirSync(join(bench.root, 'calls'));
     mkdirSync(bench.picks, { recursive: true });
     writeFileSync(bench.main, STAND_IN);
+    bench.lists(EVERY_ROW);
     bench.answers({});
     await new Promise<void>((resolve) => bench.server.listen(0, '127.0.0.1', resolve));
     bench.url = `http://127.0.0.1:${(bench.server.address() as AddressInfo).port}`;
@@ -231,6 +256,23 @@ export class Bench {
   /** The stand-in's next answers, in order. The last one is given for every run after it. */
   answers(...answers: StandInAnswer[]): void {
     writeFileSync(join(this.root, 'answers.json'), JSON.stringify({ from: this.calls().length, answers }));
+  }
+
+  /** Puts these rows in the list of entrants, whatever they are. */
+  lists(rows: unknown): void {
+    writeFileSync(this.entrants, JSON.stringify(rows));
+  }
+
+  /** Every entry that is kept, by its file's name in that order. */
+  entries(): Record<string, string> {
+    const names = this.answerFiles().filter((name) => name.endsWith('.entry'));
+    return Object.fromEntries(names.map((name) => [name, readFileSync(join(this.home, 'answers', name), 'utf8')]));
+  }
+
+  /** The names in the folder of the entries, also of a file that is whole and has not got its own name yet. */
+  answerFiles(): string[] {
+    const folder = join(this.home, 'answers');
+    return existsSync(folder) ? readdirSync(folder).sort() : [];
   }
 
   /** Every run of the stand-in so far. */
@@ -270,8 +312,14 @@ export class Bench {
     }
   }
 
-  /** One pass in this process. */
+  /** One pass in this process that places bets. */
   async pass(argv: string[], over: { lock?: (path: string) => FileLock; runLimitMs?: number } = {}): Promise<PassEnd> {
+    const { code, out, err } = await this.run([BET, ...argv], over);
+    return { code, out: out.map((line) => JSON.parse(line) as Record<string, unknown>), err };
+  }
+
+  /** One run of the command in this process with these arguments alone: it writes entries unless they say otherwise. */
+  async run(argv: string[], over: { lock?: (path: string) => FileLock; runLimitMs?: number } = {}): Promise<{ code: number; out: string[]; err: string[] }> {
     const out: string[] = [];
     const err: string[] = [];
     const code = await this.within(() =>
@@ -281,19 +329,27 @@ export class Bench {
         lock: over.lock ?? fileLock,
         runLimitMs: over.runLimitMs ?? LONG_LIMIT_MS,
         clock: () => this.clock(),
+        entrants: this.entrants,
       }),
     );
-    return { code, out: out.map((line) => JSON.parse(line) as Record<string, unknown>), err };
+    return { code, out, err };
   }
 
-  /** One pass in a process of its own, with the tests' lock. */
+  /** One pass that places bets, in a process of its own, with the tests' lock. */
   passInItsOwnProcess(argv: string[]): ChildProcess {
-    return this.start(WORKER, argv);
+    return this.start(WORKER, [BET, ...argv]);
   }
 
-  /** The command itself, in a process of its own, with the system's lock. */
+  /** The command itself, to place bets, in a process of its own, with the system's lock. */
   command(argv: string[]): ChildProcess {
-    return this.start(join(REPO, 'src', 'picksMain.ts'), argv);
+    return this.start(join(REPO, 'src', 'picksMain.ts'), [BET, ...argv]);
+  }
+
+  /** The command that writes a person's entry, in a process of its own, with lines that are typed to it. */
+  writeEntryCommand(argv: string[], typed: string): ChildProcess {
+    const child = this.start(join(REPO, 'src', 'writeEntryMain.ts'), argv, 'pipe');
+    child.stdin?.end(typed);
+    return child;
   }
 
   /** The command `ask`, in a process of its own. It has the call to the provider itself, so it is started with `--show` or with no key. */
@@ -325,11 +381,11 @@ export class Bench {
     return readFileSync(join(this.root, LIMITS_FILE), 'utf8').trimEnd().split('\n');
   }
 
-  private start(script: string, argv: string[]): ChildProcess {
+  private start(script: string, argv: string[], stdin: 'ignore' | 'pipe' = 'ignore'): ChildProcess {
     return spawn(process.execPath, ['--import', 'tsx', script, ...argv], {
       cwd: REPO,
       env: { ...process.env, PICKS_CLOCK_MS: String(this.clock()), ...this.settings() },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [stdin, 'pipe', 'pipe'],
     });
   }
 }

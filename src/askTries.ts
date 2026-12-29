@@ -1,10 +1,11 @@
 import { correctionOf, requestOf, type Ask, type ModelRequest } from './ask.js';
 import { redactSecretsInJson } from './config.js';
-import { hasStarted, NotAsked, startedWords } from './gameInput.js';
+import { NotAsked } from './gameInput.js';
 import { checkAnswer, type Checked } from './modelAnswer.js';
 import type { Call, Came } from './modelCall.js';
 import { costOf, priceOf, type Price, type Prices } from './modelCost.js';
 import { readTurn, type Turn } from './modelTurn.js';
+import { hasStarted, startedWords } from './plannedGame.js';
 import { MS_PER_SECOND } from './publicBoard.js';
 
 /** The most calls that one ask makes. */

@@ -47,6 +47,24 @@ export function easternTime(ms: number): string {
   return `${weekday}, ${month} ${day}, ${year}, ${hour}:${minute} ${dayPeriod} Eastern`;
 }
 
+const ET_SHORT_FORMAT = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  weekday: 'short',
+  month: 'numeric',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  hour12: true,
+});
+
+/** The same in short, for a line on a screen: "Mon 12/28, 7:30 PM ET". */
+export function shortEasternTime(ms: number): string {
+  const { weekday, month, day, hour, minute, dayPeriod } = Object.fromEntries(
+    ET_SHORT_FORMAT.formatToParts(ms).map(({ type, value }) => [type, value]),
+  );
+  return `${weekday} ${month}/${day}, ${hour}:${minute} ${dayPeriod} ET`;
+}
+
 /** True only for a well-formed, actually-existing calendar day. */
 export function isValidSlateDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
