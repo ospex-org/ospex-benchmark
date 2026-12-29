@@ -117,6 +117,7 @@ test('what is kept of an ask: its record, whole', () =>
         turn: 'msg_made_up',
         model: 'claude-opus-5-6',
         used: USED,
+        usedLeftOut: 0,
         cost: COST,
         price: readPrices()['claude-opus-5-6'],
         searches: [SEARCHED],
@@ -574,8 +575,8 @@ async function keptAfter(bench: Bench, body: string): Promise<{ read: BodyRead[]
   return { read: (JSON.parse(record) as { tries: { came: BodyRead }[] }).tries.map(({ came }) => came), record };
 }
 
-/** Two made-up keys, one of them of digits, and the halves of each. */
-const HALVES = ['a-made-up-key', '-that-is-split'] as const;
+/** Two made-up keys, one of them of digits, and the halves of each. A half is a plain word, as a type can be. */
+const HALVES = ['a_made_up_key', '_that_is_split'] as const;
 const DIGITS_IN_HALVES = ['1234', '5678'] as const;
 const WHOLE = HALVES.join('');
 const SPLIT_KEYS = { BENCHMARK_WRITER: WHOLE, OSPEX_COURIER_URL: DIGITS_IN_HALVES.join('') };
@@ -586,6 +587,8 @@ const eventOf = (data: unknown): string => `data: ${JSON.stringify(data)}\n\n`;
 const inEvents = (dataOf: (half: string, place: number) => object): string => HALVES.map((half, place) => eventOf(dataOf(half, place))).join('');
 const deltaOf = (delta: unknown, index: unknown = 0) => ({ type: 'content_block_delta', index, delta });
 const startOf = (block: unknown, index: unknown = 0) => ({ type: 'content_block_start', index, content_block: block });
+const countIn = (place: number, usage: object) =>
+  place === 0 ? { type: 'message_start', message: { id: 'msg_made_up', model: 'made-up', usage } } : { type: 'message_delta', delta: { stop_reason: null }, usage };
 const PIECES = [`In a caf\u00e9: ${HALVES[0]}`, `${HALVES[1]}, and a caf\u00e9`].map((text) => deltaOf({ type: 'text_delta', text }));
 const [FIRST = '', SECOND = ''] = PIECES.map((piece) => `event: ${piece.type}\n${eventOf(piece)}`);
 
@@ -619,28 +622,29 @@ const IN_PART: Record<string, [body: string, read: BodyRead]> = {
   'two pieces of a kind of later': [inEvents((words) => deltaOf({ type: 'words_delta', words })), blockOf('')],
   'a block that starts twice': [inEvents((text) => startOf({ type: 'text', text })), blockOf(HALVES[1], 'text')],
   'a field that is named twice': [FIRST.replace('"text":', `"text":"${HALVES[1]}","text":`), blockOf(`In a caf\u00e9: ${HALVES[0]}`)],
-  'a count of tokens in two events': [
-    eventOf({ type: 'message_start', message: { id: 'msg_made_up', model: 'made-up', usage: { input_tokens: Number(DIGITS_IN_HALVES[0]) } } }) +
-      eventOf({ type: 'message_delta', delta: { stop_reason: null }, usage: { input_tokens: Number(DIGITS_IN_HALVES[1]) } }),
-    readAs({}),
-  ],
+  'the types of two blocks': [inEvents((type, place) => startOf({ type }, place)), readAs({ blocks: HALVES.map(() => ({ type: ANOTHER_TYPE, text: '' })) })],
+  'a count of tokens in two events': [DIGITS_IN_HALVES.map((digits, place) => eventOf(countIn(place, { input_tokens: Number(digits) }))).join(''), readAs({})],
+  'two texts of a count': [inEvents((half, place) => countIn(place, { [`said_${place}`]: `${half}.` })), readAs({})],
+  'the names of two fields of a count': [inEvents((half, place) => countIn(place, { [`${half}.`]: 1 })), readAs({})],
 };
 
 const LATER = 'an_event_of_later';
+const ONE_OF_ANOTHER_TYPE = { type: ANOTHER_TYPE, count: 1 };
+const TWO_OF_ANOTHER_TYPE = { type: ANOTHER_TYPE, count: 2 };
 
 /** Bodies with the halves of a key of which nothing is read, and the types that are passed over in each. */
 const NOT_READ: Record<string, [body: string, ...passedOver: BodyRead['passedOver']]> = {
-  'two events of a type of later': [inEvents((words) => ({ type: LATER, said: [{ words }] })), { type: LATER, count: 2 }],
-  'two events with a text at the top, and one of its name beside it': [inEvents((text) => ({ type: LATER, index: 0, text, note: { text: '.' } })), { type: LATER, count: 2 }],
+  'two events of a type of later': [inEvents((words) => ({ type: LATER, said: [{ words }] })), TWO_OF_ANOTHER_TYPE],
+  'two events with a text at the top, and one of its name beside it': [inEvents((text) => ({ type: LATER, index: 0, text, note: { text: '.' } })), TWO_OF_ANOTHER_TYPE],
   'two events with a list, at another place in each': [
     inEvents((words, place) => ({ type: LATER, index: 0, note: { words: '.' }, said: [...Array.from({ length: place }, () => ({ words: '.' })), { words }] })),
-    { type: LATER, count: 2 },
+    TWO_OF_ANOTHER_TYPE,
   ],
-  'the types of two events': [inEvents((type) => ({ type })), { type: ANOTHER_TYPE, count: 2 }],
-  'two numbers': [DIGITS_IN_HALVES.map((digits) => eventOf({ type: LATER, count: Number(digits) })).join(''), { type: LATER, count: 2 }],
-  'one JSON list of the events': [JSON.stringify(PIECES), { type: ANOTHER_TYPE, count: 1 }],
-  'a field that is named twice in JSON that is no stream': [`{"text":"${HALVES[1]}","text":"${HALVES[0]}"}`, { type: ANOTHER_TYPE, count: 1 }],
-  'no blank line between the events': [`${FIRST.trimEnd()}\n${SECOND.trimEnd()}`, { type: ANOTHER_TYPE, count: 1 }],
+  'the types of two events': [inEvents((type) => ({ type })), TWO_OF_ANOTHER_TYPE],
+  'two numbers': [DIGITS_IN_HALVES.map((digits) => eventOf({ type: LATER, count: Number(digits) })).join(''), TWO_OF_ANOTHER_TYPE],
+  'one JSON list of the events': [JSON.stringify(PIECES), ONE_OF_ANOTHER_TYPE],
+  'a field that is named twice in JSON that is no stream': [`{"text":"${HALVES[1]}","text":"${HALVES[0]}"}`, ONE_OF_ANOTHER_TYPE],
+  'no blank line between the events': [`${FIRST.trimEnd()}\n${SECOND.trimEnd()}`, ONE_OF_ANOTHER_TYPE],
   'a space before the data': [(FIRST + SECOND).replaceAll('data:', ' data:')],
   'JSON by lines': [PIECES.map((piece) => `${JSON.stringify(piece)}\n`).join('')],
   'the comments of a stream': [HALVES.map((half) => `: ${half}\n\n`).join('')],
@@ -678,14 +682,33 @@ test('the control: a finished turn gives the same record to the last byte, whate
     }
   }));
 
-test('the type of an event that is passed over, and of a block, is kept only where it is plain letters, digits and underscores, 64 at most', () =>
+/** The types that the provider's reference names for this call: of its events, but for the one that has nothing more to read, and of its blocks. */
+const EVENTS_NAMED = ['message_start', 'content_block_start', 'content_block_delta', 'content_block_stop', 'message_delta', 'ping', 'error'];
+const BLOCKS_NAMED = [
+  'text',
+  'thinking',
+  'redacted_thinking',
+  'tool_use',
+  'server_tool_use',
+  'web_search_tool_result',
+  'web_fetch_tool_result',
+  'code_execution_tool_result',
+  'bash_code_execution_tool_result',
+  'text_editor_code_execution_tool_result',
+  'tool_search_tool_result',
+  'container_upload',
+];
+
+test("the type of an event that is passed over, and of a block, is kept only where the provider's reference names it", () =>
   Bench.use(async (bench) => {
-    const long = 'a'.repeat(64);
-    const others = [`${long}a`, 'two\nlines', 'Capitals', 'a-dash', 'a space', '', 1, null, [LATER], { toString: LATER }];
-    const events = [LATER, long, ...others].map((type) => eventOf({ type, said: 'Not kept.' })).join('');
-    const passedOver = [LATER, long].map((type) => ({ type, count: 1 }));
-    const { read, record } = await keptAfter(bench, events + eventOf(startOf({ type: 'two\nlines', text: 'Made up.' })));
-    const kept = { ...blockOf('Made up.'), passedOver: [...passedOver, { type: ANOTHER_TYPE, count: others.length }] };
+    const others = [LATER, 'toString', 'Ping', 'ping ', 'two\nlines', '', 1, null, ['ping'], { toString: 'ping' }];
+    const events = [...EVENTS_NAMED, ...others].map((type) => eventOf({ type, said: 'Not kept.' })).join('');
+    const blocks = [...BLOCKS_NAMED, LATER, 'Text'].map((type, index) => eventOf(startOf({ type, text: 'Made up.' }, index))).join('');
+    const { read, record } = await keptAfter(bench, events + blocks);
+    const kept = readAs({
+      blocks: [...BLOCKS_NAMED, ANOTHER_TYPE, ANOTHER_TYPE].map((type) => ({ type, text: 'Made up.' })),
+      passedOver: [...EVENTS_NAMED.map((type) => ({ type, count: 1 })), { type: ANOTHER_TYPE, count: others.length }],
+    });
     assert.deepEqual([read, record.includes('Not kept.')], [[kept, kept], false]);
   }));
 
@@ -795,10 +818,14 @@ test("never a provider's key written to a file: one of digits alone that an answ
     }
   }));
 
+const [WORD] = HALVES;
+
 /** Ways in which the provider's own count of a turn can hold a made-up key, and what is kept of that count. */
 const COUNTED: Record<string, { key: string; written: string; used: unknown }> = {
-  'the name of a field': { key: 'a-made-up-key', written: '"server_tool_use":{"a-made-up-key":1}', used: { ...USED, server_tool_use: STRUCK_OUT } },
-  'the name of a field, under escapes': { key: 'a-made-up-key', written: `"server_tool_use":{"${escaped('a-made-up-key')}":1}`, used: { ...USED, server_tool_use: STRUCK_OUT } },
+  'the name of a field': { key: WORD, written: `"server_tool_use":{"${WORD}":1}`, used: { ...USED, server_tool_use: STRUCK_OUT } },
+  'the name of a field, under escapes': { key: WORD, written: `"server_tool_use":{"${escaped(WORD)}":1}`, used: { ...USED, server_tool_use: STRUCK_OUT } },
+  'a plain word': { key: WORD, written: `"server_tool_use":{"said":"${WORD}"}`, used: { ...USED, server_tool_use: { said: STRUCK_OUT } } },
+  'a text that is not kept': { key: 'a-made-up-key', written: '"server_tool_use":{"said":"a-made-up-key"}', used: { ...USED, server_tool_use: {} } },
   'a number': { key: DIGITS, written: `"server_tool_use":{"web_search_requests":${DIGITS}}`, used: { ...USED, server_tool_use: { web_search_requests: STRUCK_OUT } } },
 };
 for (const [name, { key, written, used }] of Object.entries(COUNTED)) {
@@ -814,6 +841,29 @@ for (const [name, { key, written, used }] of Object.entries(COUNTED)) {
       assert.deepEqual(tries.map((each) => each.used), [used]);
       const said = filesUnder(bench).map((file) => readFileSync(join(bench.home, file), 'utf8')).join('\n');
       assert.ok(!plainly(said).includes(key));
+    }));
+}
+
+const LONGEST_WORD = 'a'.repeat(64);
+
+/** What the provider's own count of a turn can hold in a field more, what a record keeps of that field, and how much it leaves out. */
+const ONE_FIELD_MORE: Record<string, { more: unknown; kept: { more?: unknown }; leftOut: number }> = {
+  'whole numbers': { more: [0, -7, Number.MAX_SAFE_INTEGER], kept: { more: [0, -7, Number.MAX_SAFE_INTEGER] }, leftOut: 0 },
+  'numbers that are not whole, or too large to be exact': { more: [0.5, Number.MAX_SAFE_INTEGER + 1, 1e300], kept: { more: [] }, leftOut: 3 },
+  'plain words': { more: ['priority', 'a_tier_2', LONGEST_WORD], kept: { more: ['priority', 'a_tier_2', LONGEST_WORD] }, leftOut: 0 },
+  'texts that are no plain word': { more: ['', 'Capitals', 'a-dash', 'a space', 'two\nlines', `${LONGEST_WORD}a`], kept: { more: [] }, leftOut: 6 },
+  'one text': { more: 'A made-up text.', kept: {}, leftOut: 1 },
+  'what is no number and no text': { more: [null, true, false], kept: { more: [] }, leftOut: 3 },
+  'lists and fields in one another': { more: { a: [{ b: 1, c: 'A text.' }, ['d', 'A text.']], e: {} }, kept: { more: { a: [{ b: 1 }, ['d']], e: {} } }, leftOut: 2 },
+  'fields whose names are no plain word': { more: { [LONGEST_WORD]: 1, [`${LONGEST_WORD}a`]: 1, 'A text.': { b: 1, c: 2 } }, kept: { more: { [LONGEST_WORD]: 1 } }, leftOut: 2 },
+};
+for (const [name, { more, kept, leftOut }] of Object.entries(ONE_FIELD_MORE)) {
+  test(`a record keeps the whole numbers and the plain words of the provider's own count, and says how much it leaves out: ${name}`, () =>
+    Bench.use(async (bench) => {
+      const body = streamOf(JSON.stringify(PISTONS_ANSWER)).replace(JSON.stringify(AT_END), () => JSON.stringify({ ...AT_END, more }));
+      assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider({ body }).call })).code, 0);
+      const { tries } = readJson(join(bench.home, 'answers', 'records', `${SEARCH}.769.${STAMP}.json`)) as { tries: { used: unknown; usedLeftOut: unknown; cost: unknown }[] };
+      assert.deepEqual(tries.map(({ used, usedLeftOut, cost }) => [used, usedLeftOut, cost]), [[{ ...USED, ...kept }, leftOut, COST]]);
     }));
 }
 
