@@ -12,6 +12,7 @@ import {
   solveCloseImpliedMean,
   tailProbabilities,
 } from './ladder.js';
+import { BLEND_CLOSE_SOURCE, CLOSE_SOURCE } from './closeSource.js';
 import { CLOSE_QUALITY_REASONS, SELECTION_REASONS } from './clv.js';
 import type { CloseQuote } from './clv.js';
 
@@ -31,6 +32,7 @@ const MU_G3 = 10.486281324642;
 // gates must not fire on any fixture that is not deliberately testing them.
 function close(overrides: Partial<CloseQuote> = {}): CloseQuote {
   return {
+    source: CLOSE_SOURCE,
     line: 8.5,
     awayDecimal: null,
     homeDecimal: null,
@@ -203,6 +205,27 @@ test('integer same-line ladder equals the conditional CLV shrunk by the push mas
     Math.abs((result.economicClvPct ?? 0) - -5 * (1 - 0.089517251326)) < 1e-3,
     'shrinkage identity',
   );
+});
+
+test('against a blend, the ladder takes entry and close by the grade\'s own sum: an unmoved total is 0 on both sides', () => {
+  // Over -120 and under +100: (1 + 120/220 - 100/200) / 2 = 0.5227272727. What is stored is a little off, as it is when
+  // the prices were rounded, and the ladder reads the prices.
+  const prices = { over: 1.83333, under: 2 } as const;
+  const unmoved = close({ source: BLEND_CLOSE_SOURCE, awayDecimal: prices.over, homeDecimal: prices.under, awayPNovig: 0.5235, homePNovig: 0.4765 });
+  for (const [selection, other, chance] of [['over', 'under', 0.5227], ['under', 'over', 0.4773]] as const) {
+    const result = scoreTotalsLadder({
+      league: 'mlb',
+      selection,
+      entryDecimal: prices[selection],
+      entryOppositeDecimal: prices[other],
+      entryLine: 8.5,
+      close: unmoved,
+      gateReason: null,
+      params: PARAMS,
+    });
+    assert.deepEqual([result.unscoredReason, result.qWinEntry], [null, chance], selection);
+    assert.ok(result.marginAdjustedClvPct === 0, selection);
+  }
 });
 
 test('EVERY close-quality gate is honored verbatim, with version stamps riding along', () => {

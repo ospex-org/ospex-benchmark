@@ -22,14 +22,32 @@ const HALVES_IN_ONE = 2n;
 export const isAmericanPrice = (price: number): boolean => Number.isInteger(price) && Math.abs(price) >= EVEN_MONEY;
 
 /**
- * The chances of a market's two sides with the margin taken out: each price's implied chance over the sum of the two.
- * The first is rounded to three places, and the other is 1 less the first. They are worked in whole numbers of any
- * length, so that a half in the fourth place is rounded up whatever the prices are.
+ * The American price that a decimal one was made of by {@link americanToDecimal}, or null where there is none. Two
+ * prices beyond -3200 can have the same decimal. The one given then implies a chance within 0.00001 of the other's.
+ */
+export function decimalToAmerican(decimal: number): number | null {
+  const won = decimal - 1;
+  const price = won >= 1 ? Math.round(won * EVEN_MONEY) : -Math.round(EVEN_MONEY / won);
+  return won > 0 && isAmericanPrice(price) && americanToDecimal(price) === decimal ? price : null;
+}
+
+/**
+ * The chance of the first of a market's two sides with half of the margin taken off each side, from the two prices. It
+ * is a fraction of whole numbers of any length, so nothing in it is rounded.
+ */
+export function halfMarginOff(first: number, second: number): { part: bigint; whole: bigint } {
+  const returns = returned(first) * returned(second);
+  const lead = staked(first) * returned(second) - staked(second) * returned(first);
+  return { part: returns + lead, whole: HALVES_IN_ONE * returns };
+}
+
+/**
+ * The chances of a market's two sides with the margin taken out, by {@link halfMarginOff}. The first is rounded to three
+ * places, a half in the fourth going up, and the other is 1 less the first.
  */
 export function fairChances(first: number, second: number): [number, number] {
-  const weight = staked(first) * returned(second);
-  const sum = weight + staked(second) * returned(first);
-  const thousandths = Number((BigInt(PLACES) * weight + sum / HALVES_IN_ONE) / sum);
+  const { part, whole } = halfMarginOff(first, second);
+  const thousandths = Number((BigInt(PLACES) * part + whole / HALVES_IN_ONE) / whole);
   return [thousandths / PLACES, (PLACES - thousandths) / PLACES];
 }
 

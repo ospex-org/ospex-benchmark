@@ -167,7 +167,7 @@ Generate two records without conflating them: a same-snapshot common-cutoff deci
 4. Provider-specific reasoning settings and output-schema mechanisms.
 5. Exact invalid-output/timeout/retry reason codes.
 6. Exact-line/alternate-line closing history, closing-source fallback/max-age rules, and moved-line reporting.
-7. Independent push probabilities for integer lines and calibration treatment. (The reference-close formulas are settled: economic + margin-adjusted CLV under `proportional-v1`, with a `shin-v1` sensitivity variant — see AGENT_BENCHMARK.md "CLV methodology"; they are stamped on every scored record.)
+7. Independent push probabilities for integer lines and calibration treatment. (The reference-close formulas are settled: economic + margin-adjusted CLV under `proportional-v1`, with a `shin-v1` sensitivity variant, or under `half-margin-v1` where the close is made from several bookmakers' prices — see AGENT_BENCHMARK.md "CLV methodology"; they are stamped on every scored record.)
 8. Stake size and daily/global caps for B1/B2.
 9. Public prompt/rationale redaction policy, if any.
 10. Pilot-powered minimum unique-game sample, clustered inference, and multiple-comparison policy.

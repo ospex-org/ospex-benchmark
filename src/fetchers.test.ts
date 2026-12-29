@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { BLEND_CLOSE_SOURCE, SCORED_CLOSE_SOURCES } from './closeSource.js';
 import {
   fetchClosingLines,
   fetchClosingLinesByMarket,
@@ -276,7 +277,7 @@ test('the closing-line walk continues past a short page — a whole-corpus audit
 
 // ── canonical identity: both fetch paths filter AND verify ───────────────────
 
-test('BOTH closing-line fetch paths filter on the canonical source', async () => {
+test('BOTH closing-line fetch paths filter on their sources: the audit on one feed, the scorer on two', async () => {
   // The scoring path (fetchClosingLines) and the audit path
   // (fetchClosingLinesByMarket) are separate functions; the identity contract
   // has to hold on both, and only one of them was previously exercised here.
@@ -298,7 +299,7 @@ test('BOTH closing-line fetch paths filter on the canonical source', async () =>
       '00000000-0000-4000-8000-000000000001',
     ]);
     assert.ok(
-      byIds.urls.every((u) => u.includes('source=eq.jsonodds')),
+      byIds.urls.every((u) => u.includes(`source=in.(${SCORED_CLOSE_SOURCES.join(',')})`)),
       `byIds urls: ${byIds.urls.join(' | ')}`,
     );
     assert.ok(byIds.urls.every((u) => u.includes('network=eq.polygon')));
@@ -344,6 +345,23 @@ test('a row the server returns in DEFIANCE of the filter is rejected, on both fe
     } finally {
       b.restore();
     }
+  }
+});
+
+test('a close made from several bookmakers\' prices is one to grade against, and is in no audited corpus', async () => {
+  const row = { ...closingWireRow(1, 'total'), source: BLEND_CLOSE_SOURCE };
+  const scorer = stubFetch({ closing_lines: [[row]] });
+  try {
+    const rows = await fetchClosingLines('https://db.example', 'anon-key', 'polygon', ['00000000-0000-4000-8000-000000000001']);
+    assert.deepEqual(rows.map(({ source }) => source), [BLEND_CLOSE_SOURCE]);
+  } finally {
+    scorer.restore();
+  }
+  const audit = stubFetch({ closing_lines: [[row], []] });
+  try {
+    await assert.rejects(() => fetchClosingLinesByMarket('https://db.example', 'anon-key', 'polygon', null), new RegExp(`source "${BLEND_CLOSE_SOURCE}"`));
+  } finally {
+    audit.restore();
   }
 });
 

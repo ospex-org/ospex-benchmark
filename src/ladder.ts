@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { nbPmf, totalsDispersionArtifactSchema } from './dispersion.js';
-import { isCloseQualityReason } from './clv.js';
-import { proportionalTwoWay } from './devig.js';
+import { closingProbabilities, isCloseQualityReason } from './clv.js';
+import { devigFor } from './devig.js';
 import type { CloseQualityReason, CloseQuote, UnscoredReason } from './clv.js';
 
 /**
@@ -283,7 +283,8 @@ export function scoreTotalsLadder(options: {
   // Past the shared gates the close exists, is fresh, was not still being
   // quoted after its own lock, is validated consistent,
   // and (for totals) carries a line — anything else here is a defect.
-  if (close === null || close.line === null || close.awayPNovig === null) {
+  const closing = close === null ? null : closingProbabilities(close);
+  if (close === null || close.line === null || closing === null) {
     return ladderUnscored(params, 'close_not_captured');
   }
   if (
@@ -296,9 +297,9 @@ export function scoreTotalsLadder(options: {
   let mu: number;
   let quantities: TailProbabilities;
   try {
-    // Over occupies the away column upstream; its stored p_novig is the
+    // Over occupies the away column upstream; its no-vig probability is the
     // de-vigged over probability the solve targets.
-    mu = solveCloseImpliedMean(close.line, close.awayPNovig, params.k);
+    mu = solveCloseImpliedMean(close.line, closing.away, params.k);
     quantities = tailProbabilities(mu, params.k, entryLine);
   } catch (error) {
     if (error instanceof LadderError) return ladderUnscored(params, 'ladder_unsolvable');
@@ -306,7 +307,7 @@ export function scoreTotalsLadder(options: {
   }
   const qWin = selection === 'over' ? quantities.above : quantities.below;
   const qPush = quantities.at;
-  const entryNovig = proportionalTwoWay(entryDecimal, entryOppositeDecimal);
+  const entryNovig = devigFor(close.source).twoWay(entryDecimal, entryOppositeDecimal);
   return {
     ladderVersion: LADDER_VERSION,
     parameterVersion: params.parameterVersion,
