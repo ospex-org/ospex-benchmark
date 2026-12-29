@@ -115,7 +115,7 @@ test('what is kept of an ask: its record, whole', () =>
       numbers: PISTONS_TIMES,
       prompt: { file: 'full-v1.txt', version: 'v1', sha256: sha256Of(join(over.prompts, 'full-v1.txt')) },
       given: { search: { on: true, most: 5 }, sheet: 'none', notebook: 'none' },
-      input: { version: 'game-input-v2', sent: shown.out.at(-1) },
+      input: { version: 'game-input-v3', sent: shown.out.at(-1) },
       stoppedBefore: [],
       tries: [{
         at: '2026-12-27T18:32:47.000Z',
