@@ -15,10 +15,6 @@ const BYTE_ORDER_MARK = /^\uFEFF/;
 const LINE_END = /\r\n|\n|\r/;
 const EVENT_END = /(?:\r\n|\n|\r(?!\n)){2}/;
 
-/** The types that are kept by their name, and what is kept in the place of any other. */
-const PLAIN_TYPE = /^[a-z0-9_]{1,64}$/;
-const ANOTHER_TYPE = 'another type';
-
 /** How deep the provider's count may be nested. One that is nested without a bound could not be written to a file. */
 const MOST_NESTED = 20;
 
@@ -41,6 +37,26 @@ const eventForm = z.discriminatedUnion('type', [
 type StreamEvent = z.infer<typeof eventForm>;
 
 const READ_TYPES: ReadonlySet<unknown> = new Set(eventForm.options.map(({ shape }) => shape.type.value));
+
+/** Each type of an event and of a block that the provider's reference names for this call. A record has no other type by its name. */
+const NAMED_TYPES: ReadonlySet<unknown> = new Set([
+  ...READ_TYPES,
+  'content_block_stop',
+  'ping',
+  TEXT,
+  'thinking',
+  'redacted_thinking',
+  'tool_use',
+  SEARCH.type,
+  'web_search_tool_result',
+  'web_fetch_tool_result',
+  'code_execution_tool_result',
+  'bash_code_execution_tool_result',
+  'text_editor_code_execution_tool_result',
+  'tool_search_tool_result',
+  'container_upload',
+]);
+const ANOTHER_TYPE = 'another type';
 
 /** A search that a model ran: its query as it was sent, each result's address and title as the provider gives them, and why there are none. */
 export interface Search {
@@ -99,7 +115,7 @@ export function readTurn(came: Came): Turn {
   const answer = blocks.filter(({ type }) => type === TEXT).at(-1)?.text ?? '';
   const { why, noAnswer } = whyUnfinished(came, stream, answer);
   const read = {
-    blocks: blocks.map(({ type, text }) => ({ type: plainType(type), text })),
+    blocks: blocks.map(({ type, text }) => ({ type: namedType(type), text })),
     stop,
     error,
     passedOver: [...stream.passedOver].map(([type, count]) => ({ type, count })),
@@ -148,7 +164,7 @@ function readStream(body: string): Stream {
   for (const data of eventsIn(body)) {
     const event = readEvent(data);
     if (event === null || event === undefined) {
-      const type = plainType(typeOf(data));
+      const type = namedType(typeOf(data));
       stream.passedOver.set(type, (stream.passedOver.get(type) ?? 0) + 1);
       stream.isWhole &&= event === undefined;
       continue;
@@ -175,7 +191,7 @@ function readStream(body: string): Stream {
 
 const pieceOf = ({ text, partial_json: json, thinking }: z.infer<typeof pieceForm>): string => text ?? json ?? thinking ?? '';
 
-const plainType = (type: unknown): string => (typeof type === 'string' && PLAIN_TYPE.test(type) ? type : ANOTHER_TYPE);
+const namedType = (type: unknown): string => (typeof type === 'string' && NAMED_TYPES.has(type) ? type : ANOTHER_TYPE);
 
 const typeOf = (data: unknown): unknown => ((data ?? {}) as { type?: unknown }).type;
 

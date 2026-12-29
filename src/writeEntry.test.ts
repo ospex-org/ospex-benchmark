@@ -113,7 +113,7 @@ test('one pick from its question to its file: the screen, and an entry that hold
       `Written, as ${FILE}:`,
       text,
       '',
-      'The next pass signs it and sends it.',
+      'This command sends nothing. The pass that sends entries signs it and sends it when it runs.',
     ]);
     assert.deepEqual(bench.entries(), { [FILE]: text });
     assert.deepEqual(bench.calls(), []);

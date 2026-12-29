@@ -87,7 +87,7 @@ async function writeOne(gameId: string, world: EntryWorld): Promise<void> {
     const last = await draft();
     if (numberOf(last) === numberOf(shown)) {
       if (!keepEntry(home, pick, last.text)) throw new NotWritten(standing);
-      for (const line of ['', `Written, as ${entryName(pick)}:`, last.text, '', 'The next pass signs it and sends it.']) world.say(line);
+      for (const line of ['', `Written, as ${entryName(pick)}:`, last.text, '', 'This command sends nothing. The pass that sends entries signs it and sends it when it runs.']) world.say(line);
       return;
     }
     before = shown.read;

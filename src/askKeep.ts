@@ -9,16 +9,20 @@ import { GAME_INPUT_VERSION, NOT_GIVEN } from './gameInput.js';
 import { ANSWER_VERSION } from './modelAnswer.js';
 import { PROVIDER } from './modelCall.js';
 import { dollarsOf, sumOf } from './modelCost.js';
+import type { Turn } from './modelTurn.js';
 import { decisionOf, pickPath } from './pickName.js';
 import { hasStarted, startedWords } from './plannedGame.js';
 import { entryOf, keepPublic, keptAnswerOf, picksIn, publicName, publicRecordOf, publicRecords, type KeptPublic } from './publicRecord.js';
 import type { MarketKey } from './types.js';
 
-/** The form of an ask's record. */
-export const RECORD_VERSION = 'ask-record-v1';
+/** The form of an ask's record. It changes when a field changes what it means, or goes. A field more does not change it. */
+export const RECORD_VERSION = 'ask-record-v2';
 
 const NOT_KNOWN = 'not known';
 const INDENT = 2;
+
+/** The texts that a record keeps of the provider's count, and the names of its fields. */
+const PLAIN_WORD = /^[a-z0-9_]{1,64}$/;
 
 /** What was kept of an ask's picks: each new entry and kept answer, the markets that had an answer by then, which stays, and why an entry is not there. */
 export interface KeptPicks {
@@ -171,13 +175,37 @@ const tryRecord = ({ at, seconds, request, came, turn, checked, cost, price }: T
   broken: came.broken,
   turn: turn.id,
   model: turn.model,
-  used: turn.usage ?? NOT_KNOWN,
+  ...usedKept(turn.usage),
   cost: costWords(cost),
   price,
   searches: turn.searches,
   noAnswer: turn.why,
   faults: checked?.faults ?? null,
 });
+
+/**
+ * The provider's count as a record holds it: its whole numbers, its plain words, and each null, true and false, under
+ * names that are plain words, and how many values and fields are left out. The cost is reckoned from the count as it came.
+ */
+function usedKept(usage: Turn['usage']): { used: unknown; usedLeftOut: number } {
+  if (usage === null) return { used: NOT_KNOWN, usedLeftOut: 0 };
+  let usedLeftOut = 0;
+  const leaveOut = (): [] => {
+    usedLeftOut += 1;
+    return [];
+  };
+  const keptField = ([name, value]: [string, unknown]): [string, unknown][] => (PLAIN_WORD.test(name) ? kept(value).map((one) => [name, one]) : leaveOut());
+  const kept = (value: unknown): unknown[] => {
+    if (Array.isArray(value)) return [value.flatMap(kept)];
+    if (typeof value === 'object' && value !== null) return [Object.fromEntries(Object.entries(value).flatMap(keptField))];
+    return isKept(value) ? [value] : leaveOut();
+  };
+  const [used] = kept(usage);
+  return { used, usedLeftOut };
+}
+
+const isKept = (value: unknown): boolean =>
+  value === null || typeof value === 'boolean' || Number.isSafeInteger(value) || (typeof value === 'string' && PLAIN_WORD.test(value));
 
 /** The text of a file, with any secret of this process struck out of each value in it. */
 const textOf = (value: object): string => `${JSON.stringify(value, withoutSecrets, INDENT)}\n`;
