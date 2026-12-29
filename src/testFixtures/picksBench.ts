@@ -133,6 +133,24 @@ export function changed(league: League, change: (listing: Listing) => void): Lis
   return listing;
 }
 
+/** A number or a time of a block, written with so many digits by the zeros before it. */
+const written = (text: string, digits: number): string => text.padStart(digits, '0');
+
+/** A block whose number and time have the most digits that the board's form takes. */
+export const withMostDigits = ({ number, hash, time }: BoardBlock): BoardBlock => ({ number: written(number, 40), hash, time: written(time, 40) });
+
+/** Changes to a block that give it another form than the chain's. */
+export const OTHER_BLOCKS: Record<string, (block: BoardBlock) => BoardBlock> = {
+  'a time of 41 digits': (block) => ({ ...block, time: written(block.time, 41) }),
+  'a time that is not digits alone': (block) => ({ ...block, time: '2026-12-27T18:32:47Z' }),
+  'a number of 41 digits': (block) => ({ ...block, number: written(block.number, 41) }),
+  'a number that is not digits alone': (block) => ({ ...block, number: '0x5f2b9a2' }),
+  'a hash with a digit less': (block) => ({ ...block, hash: block.hash.slice(0, -1) }),
+  'a hash with a digit more': (block) => ({ ...block, hash: `${block.hash}0` }),
+  'a hash with a line break after it': (block) => ({ ...block, hash: `${block.hash}\n` }),
+  'a hash in capitals': (block) => ({ ...block, hash: block.hash.toUpperCase().replace('0X', '0x') }),
+};
+
 /** The last page of a league: no game, and no further page. */
 export const lastPage = (league: League): Listing =>
   changed(league, (listing) => {

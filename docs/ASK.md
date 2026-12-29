@@ -28,9 +28,11 @@ same read of the public board. No number of our own book is in it, and no time i
 
 A market is asked when its number is whole and it has no kept answer yet; in a trial, whenever its number is whole. It is
 whole when the board shows both prices, each a whole number at or beyond 100 either way, when it last changed and when it
-was last fetched, and the line in whole tenths of a point: for a spread two lines that mirror each other, and for a total
-one above 0. No market is left out because its number is old, and what our own book holds plays no part. A game that has
-started is not asked. Whatever is left out is said with its reason.
+was last fetched, each a time of at most 40 characters, and the line in whole tenths of a point: for a spread two lines
+that mirror each other, and for a total one above 0. No market is left out because its number is old, and what our own
+book holds plays no part. A game that has started is not asked. A page of the board is not read when a block on it is not
+in the chain's form: a number and a time of at most 40 digits each, and a hash of `0x` and 64 hex digits in lower case.
+Whatever is left out is said with its reason.
 
 **The call** goes to `https://api.anthropic.com/v1/messages` with the key in `ANTHROPIC_API_KEY`, at effort `medium` and
 with at most 32,000 tokens out. No call is made while another `ask` of the same entrant and game runs, when a folder
@@ -40,6 +42,12 @@ Linux; `--show` runs anywhere. No limit of time ends a call, but one on which no
 **One more try**, and never a third call. After an answer with a fault, the same request goes out again with that answer
 and each fault, and without search. After no finished answer (a refusal, a turn that was cut off, a call that failed), the
 first request goes out again unchanged. Without a good answer there is no pick.
+
+**A step that fails after a call** does not end the ask, and its try is in the record with the same fields as any other.
+When the reading of what came fails, nothing was read of it. When the check of the answer fails, the turn is kept as it
+was read, with no answer. When the reckoning of the cost fails, the answer stands and its cost is "not known". When the
+second request cannot be made, there is none, and `notAgain` says so. The reason names the step and the kind of error,
+and never the error's message, which can repeat what came.
 
 **The answer** (`answer-v1`) is the last text of a finished turn: one JSON object with nothing beside these fields. The
 same form goes out as a JSON schema, without the limits of numbers and lists, which the provider does not take. The check

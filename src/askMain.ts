@@ -94,9 +94,10 @@ async function askAndKeep(plan: Plan, world: AskWorld): Promise<number> {
 function tell(home: string, { tries, notAgain }: Tried, { record, answers, answeredBefore }: KeptFiles, { out, err }: AskWorld): void {
   out(`record: ${relative(home, record)}`);
   for (const { market, side, file } of answers) out(`${market}: ${side}, ${relative(home, file)}`);
-  for (const [index, { turn, checked }] of tries.entries()) {
+  for (const [index, { turn, checked, noCost }] of tries.entries()) {
     if (turn.why !== null) err(`Try ${index + 1} gave no answer: ${turn.why}.`);
     for (const fault of checked?.faults ?? []) err(`The answer of try ${index + 1} is not used: ${fault}.`);
+    if (noCost !== null) err(`The cost of try ${index + 1} is not known: ${noCost}.`);
   }
   if (notAgain !== null) err(`There was no other try: ${notAgain}`);
   for (const market of answeredBefore) err(`The ${market} got a kept answer from another ask, which stays.`);

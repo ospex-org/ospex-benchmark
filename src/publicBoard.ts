@@ -18,8 +18,15 @@ const WHY_LIMIT = 300;
 export const MS_PER_SECOND = 1000;
 const ANOTHER_FORM = 'a page failed (its answer has another form)';
 
-/** A block as the board names it: its number and its time in seconds as decimal strings, and its hash. */
-export const blockSchema = z.object({ number: z.string(), hash: z.string(), time: z.string() });
+/** The most characters of a time as the board writes it, and of a block's number. Both are kept as they are written. */
+export const MOST_OF_A_TIME = 40;
+
+/** A game's start in seconds, as a decimal string. */
+export const startSchema = z.string().regex(/^[0-9]+$/);
+
+const shortDecimal = startSchema.max(MOST_OF_A_TIME);
+/** A block as the board names it: its number and its time in seconds as decimal strings, and its hash as the chain writes one. */
+export const blockSchema = z.object({ number: shortDecimal, hash: z.string().regex(/^0x[0-9a-f]{64}$/), time: shortDecimal });
 const levelSchema = z.object({ priceDecimal: z.string(), priceAmerican: z.string() });
 
 const shownPageSchema = shown(z.object({ block: blockSchema, final: blockSchema }));
@@ -46,9 +53,6 @@ const gameSchema = z.object({
     }),
   ),
 });
-
-/** A game's start in seconds, as a decimal string. */
-export const startSchema = z.string().regex(/^[0-9]+$/);
 
 /** What an entry says of when its game is played. */
 const plannedSchema = gameSchema.pick({ gameId: true, league: true }).extend({ start: startSchema });

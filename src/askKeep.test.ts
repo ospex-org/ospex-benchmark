@@ -160,6 +160,8 @@ test('the record of an ask holds when the board says that each number last chang
 
 const LONG_AGO = '2001-01-01T00:00:00+00:00';
 const LATER_THAN_THE_BLOCK = '2100-01-01T00:00:00Z';
+/** A time of the 40 characters that one has at most. */
+const OF_THE_MOST_CHARACTERS = '2026-12-28T00:00:00.00000000000000+00:00';
 
 test('never a market refused for the age of its number: it is asked, the record says the age, and a fetch time changes nothing that is sent', () =>
   Bench.use(async (bench) => {
@@ -179,6 +181,7 @@ test('never a market refused for the age of its number: it is asked, the record 
     const text = await askWith({});
     for (const pollCapturedAt of [LONG_AGO, LATER_THAN_THE_BLOCK]) assert.equal(await askWith({ pollCapturedAt }), text);
     await askWith({ changedAt: LONG_AGO, pollCapturedAt: LONG_AGO });
+    await askWith({ changedAt: OF_THE_MOST_CHARACTERS, pollCapturedAt: OF_THE_MOST_CHARACTERS });
   }));
 
 /** What each side of a game is recorded at: the line in tenths of a point, and the market's price for that side. */
@@ -790,7 +793,7 @@ function triesKept(bench: Bench, bodies: readonly string[]): string[] {
   const request = { ...rest, output_config: { ...output, format: { ...output.format, schema: {} } } };
   const tries = bodies.map((body) => {
     const came = { status: 200, id: 'req_made_up', body, broken: null };
-    return { at: made.at, seconds: 1, request, came, turn: readTurn(came), checked: null, cost: null, price: null };
+    return { at: made.at, seconds: 1, request, came, turn: readTurn(came), checked: null, cost: null, price: null, noCost: null };
   });
   mkdirSync(join(bench.home, 'answers', 'records'), { recursive: true });
   const { record } = keepAsk(bench.home, made, { tries, notAgain: null, stoppedBefore: [] });
@@ -912,7 +915,7 @@ for (const [name, { more, kept, leftOut }] of Object.entries(ONE_FIELD_MORE)) {
     Bench.use(async (bench) => {
       const body = streamOf(JSON.stringify(PISTONS_ANSWER)).replace(JSON.stringify(AT_END), () => JSON.stringify({ ...AT_END, more }));
       assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider({ body }).call })).code, 0);
-      const { tries } = readJson(join(bench.home, 'answers', 'records', `${SEARCH}.769.${STAMP}.json`)) as { tries: { used: unknown; usedLeftOut: unknown; cost: unknown }[] };
+      const { tries } = readJson(join(bench.home, 'answers', 'records', `${SEARCH}.${PISTONS}.${STAMP}.json`)) as { tries: { used: unknown; usedLeftOut: unknown; cost: unknown }[] };
       assert.deepEqual(tries.map(({ used, usedLeftOut, cost }) => [used, usedLeftOut, cost]), [[{ ...USED, ...kept }, leftOut, COST]]);
     }));
 }

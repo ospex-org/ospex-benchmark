@@ -18,7 +18,8 @@ const EVENT_END = /(?:\r\n|\n|\r(?!\n)){2}/;
 /** How deep the provider's count may be nested. One that is nested without a bound could not be written to a file. */
 const MOST_NESTED = 20;
 
-const usageForm = z.record(z.string(), z.unknown()).refine((usage) => isNestedWithin(MOST_NESTED, usage));
+/** The provider's count: an object with fields of any name. The library's form of a record throws over one named `constructor`. */
+const usageForm = z.looseObject({}).refine((usage) => isNestedWithin(MOST_NESTED, usage));
 const errorForm = z.object({ type: z.literal('error'), error: z.object({ type: z.string(), message: z.string() }) });
 const pieceForm = z.object({ text: z.string().optional(), partial_json: z.string().optional(), thinking: z.string().optional() });
 const blockForm = pieceForm.extend({ type: z.string(), id: z.unknown(), name: z.unknown(), tool_use_id: z.unknown(), content: z.unknown() });
@@ -119,6 +120,17 @@ export function readTurn(came: Came): Turn {
   };
   return { id, model, usage, read, searches: searchesIn(blocks), answer: why === null ? answer : null, why: why === null ? null : plainLine(why) };
 }
+
+/** The turn of a call whose body could not be read, with why. */
+export const turnNotRead = ({ body }: Came, why: string): Turn => ({
+  id: null,
+  model: null,
+  usage: null,
+  read: { blocks: [], stop: null, error: null, passedOver: [], bytes: Buffer.byteLength(body) },
+  searches: [],
+  answer: null,
+  why,
+});
 
 function searchesIn(blocks: readonly Block[]): Search[] {
   const calls = blocks.filter(({ type, name }) => type === SEARCH.type && name === SEARCH.name);

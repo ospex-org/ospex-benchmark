@@ -6,11 +6,11 @@ stated guarantees are enforced by a test and which are only asserted in prose.
     python tools/mutation-battery.py            # all mutants
     python tools/mutation-battery.py M07-size-bound-in-characters   # named only
 
-Selection is an EXACT match on the whole id, not a prefix: `M07` selects
-nothing and prints only the control, which reads like a clean run. (This line
-used to show the prefix form; it never worked.) Note also that the M00 control
-runs the union of EVERY mutant's test files regardless of the subset chosen,
-and refuses to proceed unless that union is green.
+Selection is an EXACT match on the whole id, not a prefix. A name that is no
+row's id, such as `M07`, stops the run before the control, with an error that
+names it. Note also that the M00 control runs the union of EVERY mutant's test
+files regardless of the subset chosen, and refuses to proceed unless that union
+is green.
 
 Every mutation disables ONE stated guarantee. A guarantee whose mutant SURVIVES
 is a claim no test enforces, and the claim -- not the test -- is what gets
@@ -1682,9 +1682,85 @@ MUTANTS = [
      'return true ? null',
      ['src/askTries.test.ts']),
     ('M283-the-key-is-in-the-request', 'src/askTries.ts',
-     'await call(JSON.stringify(request), key)',
-     'await call(JSON.stringify({ ...request, user: key }), key)',
+     'const came = await call(body, key);',
+     'const came = await call(JSON.stringify({ ...request, user: key }), key);',
      ['src/askTries.test.ts', 'src/askKeep.test.ts']),
+    ('M463-a-count-with-a-field-named-constructor-is-not-read', 'src/modelTurn.ts',
+     'const usageForm = z.looseObject({})',
+     'const usageForm = z.record(z.string(), z.unknown())',
+     ['src/askTries.test.ts']),
+    ('M464-a-reading-that-throws-ends-the-ask', 'src/askTries.ts',
+     '(name) => turnNotRead(came, `the reading of what came failed (${name})`)',
+     '(name) => { throw new Error(name); }',
+     ['src/askTries.test.ts']),
+    ('M465-a-check-that-throws-ends-the-ask', 'src/askTries.ts',
+     '(name) => ({ turn: { ...turn, answer: null, why: `the check of the answer failed (${name})` }, checked: null }),',
+     '(name) => { throw new Error(name); },',
+     ['src/askTries.test.ts']),
+    ('M466-a-cost-that-throws-ends-the-ask', 'src/askTries.ts',
+     '(name) => ({ cost: null, price: null, noCost: `its reckoning failed (${name})` }),',
+     '(name) => { throw new Error(name); },',
+     ['src/askTries.test.ts']),
+    ('M467-a-price-that-throws-ends-the-ask', 'src/askTries.ts',
+     ('price: priceOf(turn.model, prices), noCost: null }),', '...judged, ...costs };'),
+     ('price: null, noCost: null }),', '...judged, ...costs, price: priceOf(turn.model, prices) };'),
+     ['src/askTries.test.ts']),
+    ('M468-a-second-request-that-cannot-be-made-ends-the-ask', 'src/askTries.ts',
+     '(name) => `The making of the second request failed (${name}).`,',
+     '(name) => { throw new Error(name); },',
+     ['src/askTries.test.ts']),
+    ('M469-a-second-call-that-throws-loses-the-first-try', 'src/askTries.ts',
+     '{ ...world, call: orBrokenOff(world.call) }',
+     'world',
+     ['src/askTries.test.ts']),
+    ('M470-the-message-of-an-error-is-in-a-reason', 'src/failedStep.ts',
+     'return instead(nameOf(error));',
+     'return instead(String(error));',
+     ['src/askTries.test.ts']),
+    ('M471-the-message-of-a-second-call-is-in-its-reason', 'src/askTries.ts',
+     'broken: `it failed (${nameOf(error)})`',
+     'broken: `it failed (${String(error)})`',
+     ['src/askTries.test.ts']),
+    ('M472-any-name-of-an-error-is-in-a-reason', 'src/failedStep.ts',
+     'PLAIN_NAME.test(name) ? name',
+     'true ? name',
+     ['src/askTries.test.ts']),
+    ('M473-a-name-of-65-letters-is-in-a-reason', 'src/failedStep.ts',
+     '{1,64}$/;',
+     '{1,65}$/;',
+     ['src/askTries.test.ts']),
+    ('M474-a-try-has-a-field-more', 'src/askKeep.ts',
+     ('checked, cost, price }: Try) => ({', '  faults: checked?.faults ?? null,\n'),
+     ('checked, cost, price, noCost }: Try) => ({', '  faults: checked?.faults ?? null,\n  noCost,\n'),
+     ['src/askTries.test.ts']),
+    ('M475-a-turn-that-was-read-has-no-cost-when-its-check-throws', 'src/askTries.ts',
+     'cost: costOf(turn, prices),',
+     'cost: judged.turn.why === null ? costOf(turn, prices) : null,',
+     ['src/askTries.test.ts']),
+    ('M476-a-time-of-41-characters-is-whole', 'src/publicBoard.ts',
+     'export const MOST_OF_A_TIME = 40;',
+     'export const MOST_OF_A_TIME = 41;',
+     ['src/ask.test.ts']),
+    ('M477-a-time-of-a-number-has-no-bound', 'src/marketNumber.ts',
+     '.max(MOST_OF_A_TIME, `at most ${MOST_OF_A_TIME} characters`);',
+     ';',
+     ['src/ask.test.ts']),
+    ('M478-a-number-and-a-time-of-a-block-have-no-bound', 'src/publicBoard.ts',
+     'startSchema.max(MOST_OF_A_TIME);',
+     'startSchema;',
+     ['src/ask.test.ts', 'src/picks.test.ts']),
+    ('M479-a-hash-of-another-form-is-read', 'src/publicBoard.ts',
+     'hash: z.string().regex(/^0x[0-9a-f]{64}$/)',
+     'hash: z.string()',
+     ['src/ask.test.ts', 'src/picks.test.ts', 'src/picksEveryGame.test.ts']),
+    ('M480-a-name-that-no-row-has-runs-the-control-alone', 'tools/mutation-battery.py',
+     '    if unknown:\n        sys.exit(',
+     '    if False:\n        sys.exit(',
+     ['src/mutationBattery.test.ts']),
+    ('M481-the-names-are-looked-at-after-the-control', 'tools/mutation-battery.py',
+     ('    if unknown:\n        sys.exit(', '    print(control, flush=True)\n'),
+     ('    def refuse():\n        sys.exit(', '    print(control, flush=True)\n    if unknown:\n        refuse()\n'),
+     ['src/mutationBattery.test.ts']),
     ('M284-the-first-try-is-not-counted', 'src/askKeep.ts',
      'tries: tries.map(tryRecord),',
      'tries: tries.slice(-1).map(tryRecord),',
@@ -2275,6 +2351,11 @@ def run(files):
 def main():
     only = sys.argv[1:] or None
     results = []
+
+    ids = {row[0] for row in MUTANTS}
+    unknown = [name for name in only or [] if name not in ids]
+    if unknown:
+        sys.exit('REFUSING: no row has the id %s' % ', '.join(map(repr, unknown)))
 
     # M0: the no-mutation control. If the suite is not green to begin with,
     # every "killed" verdict below is meaningless.
