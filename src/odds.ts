@@ -23,7 +23,7 @@ export const isAmericanPrice = (price: number): boolean => Number.isInteger(pric
 
 /**
  * The American price that a decimal one was made of by {@link americanToDecimal}, or null where there is none. Two
- * prices beyond -3200 can have the same decimal. The one given then implies a chance within 0.00001 of the other's.
+ * prices beyond -3216 can have the same decimal. The one given then implies a chance within 0.00001 of the other's.
  */
 export function decimalToAmerican(decimal: number): number | null {
   const won = decimal - 1;

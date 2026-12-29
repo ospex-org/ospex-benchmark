@@ -1532,17 +1532,23 @@ test('margin-adjusted CLV rides every scored surface: rows, aggregates, run meta
   );
 });
 
+/** An underdog's chance with half of the margin off each side, from its price and the favorite's. */
+const chanceOfTheUnderdog = (underdog: number, favorite: number): number =>
+  (1 + 100 / (100 + underdog) - favorite / (favorite - 100)) / 2;
+
 test('a run whose games close from two sources: each pick has its own close\'s method and names it', () => {
   const { lines } = fixtureRun();
   const run = parseRunRecords(lines);
-  // Game A's close is a blend at +104 and -122; game B's two are the one feed's.
-  const chance = (1 + 100 / 204 - 122 / 222) / 2;
-  const closes = [
-    closeRow(GAME_A, 'moneyline', { source: BLEND_CLOSE_SOURCE, away_odds_decimal: 2.04, home_odds_decimal: 1.81967, away_p_novig: chance, home_p_novig: 1 - chance }),
-    closeRow(GAME_B, 'moneyline'),
-    closeRow(GAME_B, 'total'),
-  ];
-  const scored = scoreRun(run, closes, TEST_LADDER);
+  const chance = chanceOfTheUnderdog(104, -122);
+  const blendOfGameA = closeRow(GAME_A, 'moneyline', {
+    source: BLEND_CLOSE_SOURCE,
+    away_odds_decimal: 2.04,
+    home_odds_decimal: 1.81967,
+    away_p_novig: chance,
+    home_p_novig: 1 - chance,
+  });
+  const oneFeedsOfGameB = [closeRow(GAME_B, 'moneyline'), closeRow(GAME_B, 'total')];
+  const scored = scoreRun(run, [blendOfGameA, ...oneFeedsOfGameB], TEST_LADDER);
   const stats = aggregateByParticipant(scored, run, TEST_LADDER);
   const records = scoredRecords(run, scored, stats, '2026-07-12T21:00:00.000Z', TEST_LADDER);
   const pickOf = (gameId: string): Record<string, unknown> | undefined =>
@@ -1550,9 +1556,8 @@ test('a run whose games close from two sources: each pick has its own close\'s m
   const [blended, one] = [pickOf(GAME_A), pickOf(GAME_B)];
   assert.deepEqual([blended?.['devigMethod'], (blended?.['closing'] as { source: string }).source, blended?.['sensitivity']], ['half-margin-v1', BLEND_CLOSE_SOURCE, null]);
   assert.deepEqual([one?.['devigMethod'], (one?.['closing'] as { source: string }).source], ['proportional-v1', CLOSE_SOURCE]);
-  // The model took the home side of game A at +117, with -134 away.
-  const entry = (1 + 100 / 217 - 134 / 234) / 2;
-  assert.equal(blended?.['marginAdjustedClvPct'], Math.round(100 * ((1 - chance) / entry - 1) * 1e4) / 1e4);
+  const homeEntryOfTheModel = chanceOfTheUnderdog(117, -134);
+  assert.equal(blended?.['marginAdjustedClvPct'], Math.round(100 * ((1 - chance) / homeEntryOfTheModel - 1) * 1e4) / 1e4);
   const counted = (source: string): number => scored.filter((p) => p.close?.source === source).length;
   assert.ok(counted(BLEND_CLOSE_SOURCE) > 0 && counted(CLOSE_SOURCE) > counted(BLEND_CLOSE_SOURCE));
   assert.deepEqual(records.find((r) => r['recordType'] === 'scored_run_meta')?.['closeSources'], {
