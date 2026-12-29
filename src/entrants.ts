@@ -20,10 +20,11 @@ export const nameForm = z
   .max(NAME_LENGTH, `it has more than ${NAME_LENGTH} characters`)
   .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'it is not a name of lower-case letters, digits and single hyphens');
 
-const blockForm = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
+/** A number that counts from 1, such as a block's or a game's, and that JSON holds exactly. */
+export const countForm = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 
 const rowForm = z
-  .object({ entrant: nameForm, address: addressForm, first: blockForm, last: blockForm.nullable() })
+  .object({ entrant: nameForm, address: addressForm, first: countForm, last: countForm.nullable() })
   .strict()
   .refine(({ first, last }) => last === null || last >= first, 'its last block is before its first');
 

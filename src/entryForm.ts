@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { addressForm, nameForm } from './entrants.js';
+import { addressForm, countForm, nameForm } from './entrants.js';
 import { hiddenIn } from './hiddenCharacters.js';
 import { lineForm, priceForm, totalForm } from './marketNumber.js';
 import { SIDES_OF_MARKET } from './publicBoard.js';
@@ -23,7 +23,6 @@ const LAST_TIME = 9_999_999_999;
 const isInBounds = (line: number): boolean => Math.abs(line) < POINTS_BOUND;
 const NOT_IN_BOUNDS = `it is not below ${POINTS_BOUND} either way`;
 
-const countForm = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const timeForm = z.number().int().min(FIRST_TIME).max(LAST_TIME);
 const teamForm = z
   .string()
