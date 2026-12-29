@@ -113,7 +113,7 @@ function tell(home: string, { tries, notAgain }: Tried, kept: KeptFiles, world: 
 function tellPicks(home: string, { entries, answers, noEntry }: KeptPicks, { out, err }: AskWorld): void {
   for (const { market, file } of entries) out(`${market}: entry, ${relative(home, file)}`);
   for (const { market, side, file } of answers) out(`${market}: ${side}, ${relative(home, file)}`);
-  if (noEntry !== null) err(`No entry was written: ${noEntry}`);
+  if (noEntry !== null) err(`No ${entries.length === 0 ? '' : 'other '}entry was written: ${noEntry}`);
 }
 
 function readArguments(argv: readonly string[], models: readonly ModelEntrant[]): Arguments {
@@ -156,15 +156,15 @@ async function makeAsk({ entrant, prompt, trial, show: isShown, game: id }: Plan
   if (typeof planned === 'string') throw new NotAsked(planned);
   checkTeams(planned);
   const author = home === null || isShown ? null : authorOf(entrant.entrant, planned, world);
-  if (home !== null && !isShown) mend(home, entrant.entrant, planned, at, world);
+  if (home !== null && !isShown) mend(home, entrant.entrant, planned, world);
   const asked = marketsToAsk(game, planned, { entrant: entrant.entrant, author, home }, world.err);
   const { gameId, league, away, home: homeTeam, startsAt: start } = planned;
   return { entrant, author, game: gameId, league, away, home: homeTeam, start, block, asked, prompt, input: gameInput(planned, asked), at, trial };
 }
 
 /** Makes what an ask that was stopped left out, and says so. */
-function mend(home: string, entrant: string, { gameId, startsAt }: PlannedGame, now: number, world: AskWorld): void {
-  const { kept, notUsed } = mendStopped(home, entrant, gameId, startsAt, now);
+function mend(home: string, entrant: string, { gameId, startsAt }: PlannedGame, world: AskWorld): void {
+  const { kept, notUsed } = mendStopped(home, entrant, gameId, startsAt, world.clock);
   for (const picks of kept) tellPicks(home, picks, world);
   for (const name of notUsed) world.err(`The public record ${name} is not used: its bytes are not those that its name says.`);
 }

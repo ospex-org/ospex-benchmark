@@ -353,6 +353,15 @@ test('never an entry once the game has started, though it was asked before: the 
     assert.deepEqual([files.length, files.some((path) => path.endsWith('.entry')), existsSync(join(bench.home, `answers/${SEARCH}.769.spread.json`))], [4, false, true]);
   }));
 
+test('never a later entry once the game has started: the one that was written before is told of, and both kept answers are there', () =>
+  Bench.use(async (bench) => {
+    const clock = (): number => (Object.keys(bench.entries()).length > 0 ? START_MS : START_MS - 1);
+    const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), clock, call: provider(GOOD).call });
+    assert.deepEqual([end.code, end.err], [1, ['No other entry was written: Game 769 has started.']]);
+    assert.deepEqual(Object.keys(bench.entries()), [`${SEARCH}.769.spread.entry`]);
+    assert.deepEqual(end.out.filter((line) => /^(spread|total): /.test(line)).map((line) => line.split(',')[0]), ['spread: entry', `spread: ${PISTONS_ANSWER.picks.spread.side}`, `total: ${PISTONS_ANSWER.picks.total.side}`]);
+  }));
+
 /** A letter of three bytes, so that a text within its count of characters can be too long for an entry. */
 const WIDE = '\u5c71';
 const inSpread = (fields: object): string => JSON.stringify({ ...PISTONS_ANSWER, picks: { ...PISTONS_ANSWER.picks, spread: { ...PISTONS_ANSWER.picks.spread, ...fields } } });

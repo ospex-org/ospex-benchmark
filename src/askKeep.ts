@@ -11,7 +11,6 @@ import { PROVIDER } from './modelCall.js';
 import { dollarsOf, sumOf } from './modelCost.js';
 import type { Turn } from './modelTurn.js';
 import { decisionOf, pickPath } from './pickName.js';
-import { hasStarted, startedWords } from './plannedGame.js';
 import { entryOf, keepPublic, keptAnswerOf, picksIn, publicName, publicRecordOf, publicRecords, type KeptPublic } from './publicRecord.js';
 import type { MarketKey } from './types.js';
 
@@ -66,7 +65,7 @@ export function keepAsk(home: string, ask: Ask, told: Told, { clock, recorded }:
   const { path: record, at } = keepRecord(recordsFolder(folder), ask, told, open);
   recorded();
   if (typeof open === 'string') return { record, public: null, noPublic: open, ...NOTHING_KEPT };
-  const kept = ask.trial ? keepTrial(folder, entrant, game, open, stampOf(at)) : keepPicks(home, entrant, game, open, start, clock());
+  const kept = ask.trial ? keepTrial(folder, entrant, game, open, stampOf(at)) : keepPicks(home, entrant, game, open, start, clock);
   return { record, public: join(publicFolder(folder), publicName(entrant, game, open.sha256)), noPublic: null, ...kept };
 }
 
@@ -85,25 +84,31 @@ function publicOf(ask: Ask, told: Told): KeptPublic | string {
  * Makes each entry and each kept answer that is not there from the public records of an entrant's asks about a game.
  * Nothing is made from a file of another content than its name says, and it is named in `notUsed`.
  */
-export function mendStopped(home: string, entrant: string, game: string, start: number, now: number): { kept: KeptPicks[]; notUsed: string[] } {
+export function mendStopped(home: string, entrant: string, game: string, start: number, clock: () => number): { kept: KeptPicks[]; notUsed: string[] } {
   const { records, notUsed } = publicRecords(publicFolder(answersFolder(home)), entrant, game);
-  return { kept: records.map((open) => keepPicks(home, entrant, game, open, start, now)), notUsed };
+  return { kept: records.map((open) => keepPicks(home, entrant, game, open, start, clock)), notUsed };
 }
 
 /** Keeps the entry of each pick of a public record while the game has not started, and then its kept answer. */
-function keepPicks(home: string, entrant: string, game: string, open: KeptPublic, start: number, now: number): KeptPicks {
-  const kept = hasStarted(start, now) && picksIn(open).length > 0 ? { entries: [], noEntry: startedWords(game) } : keepEntries(home, entrant, game, open);
-  return { ...kept, ...keepAnswers(open, entrant, (market) => pickPath(answersFolder(home), { entrant, game, market })) };
-}
+const keepPicks = (home: string, entrant: string, game: string, open: KeptPublic, start: number, clock: () => number): KeptPicks => ({
+  ...keepEntries(home, entrant, game, open, start, clock),
+  ...keepAnswers(open, entrant, (market) => pickPath(answersFolder(home), { entrant, game, market })),
+});
 
-/** Keeps every entry of a public record that is not there yet, or none of them when one of them is not written. */
-function keepEntries(home: string, entrant: string, game: string, open: KeptPublic): Pick<KeptPicks, 'entries' | 'noEntry'> {
+/**
+ * Keeps the entries of a public record that are not there yet: none of them when the text of one cannot be made, and no
+ * later one from the time when the game has started.
+ */
+function keepEntries(home: string, entrant: string, game: string, open: KeptPublic, start: number, clock: () => number): Pick<KeptPicks, 'entries' | 'noEntry'> {
+  const entries: KeptPicks['entries'] = [];
   try {
     const made = picksIn(open).map((market) => ({ pick: { entrant, game, market }, text: entryOf(open, market) }));
-    const kept = made.filter(({ pick, text }) => keepEntry(home, pick, text));
-    return { entries: kept.map(({ pick }) => ({ market: pick.market, file: join(answersFolder(home), entryName(pick)) })), noEntry: null };
+    for (const { pick, text } of made) {
+      if (keepEntry(home, pick, text, start, clock)) entries.push({ market: pick.market, file: join(answersFolder(home), entryName(pick)) });
+    }
+    return { entries, noEntry: null };
   } catch (error) {
-    if (error instanceof NotWritten) return { entries: [], noEntry: error.message };
+    if (error instanceof NotWritten) return { entries, noEntry: error.message };
     throw error;
   }
 }
