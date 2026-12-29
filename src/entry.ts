@@ -8,7 +8,7 @@ import { createFile } from './durableFile.js';
 import { BOARD_FORM, ENTRY_FORMS, type PERSON_PICK, type RULE_PICK } from './entryForm.js';
 import { faultsOf, lineOf, pricesOf, type MarketNumber } from './marketNumber.js';
 import { decisionOf, type PickName } from './pickName.js';
-import type { PlannedGame } from './plannedGame.js';
+import { hasStarted, startedWords, type PlannedGame } from './plannedGame.js';
 import { MS_PER_SECOND, type SideName } from './publicBoard.js';
 import type { MarketKey } from './types.js';
 
@@ -83,8 +83,13 @@ const entryPath = (home: string, pick: PickName): string => join(answersFolder(h
 export const hasEntry = (home: string, pick: PickName): boolean => existsSync(entryPath(home, pick));
 
 /**
- * Keeps an entry in its file, once.
+ * Keeps an entry in its file, once, and only before its game starts: the clock is read when the file is whole and has no
+ * name yet.
  *
  * @returns false when that pick has an entry already, which stays as it is.
+ * @throws {NotWritten} when the game has started.
  */
-export const keepEntry = (home: string, pick: PickName, text: string): boolean => createFile(entryPath(home, pick), text);
+export const keepEntry = (home: string, pick: PickName, text: string, startsAt: number, clock: () => number): boolean =>
+  createFile(entryPath(home, pick), text, () => {
+    if (hasStarted(startsAt, clock())) throw new NotWritten(startedWords(pick.game));
+  });

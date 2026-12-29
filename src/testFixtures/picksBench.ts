@@ -265,9 +265,14 @@ export class Bench {
 
   /** Every entry that is kept, by its file's name in that order. */
   entries(): Record<string, string> {
+    const names = this.answerFiles().filter((name) => name.endsWith('.entry'));
+    return Object.fromEntries(names.map((name) => [name, readFileSync(join(this.home, 'answers', name), 'utf8')]));
+  }
+
+  /** The names in the folder of the entries, also of a file that is whole and has not got its own name yet. */
+  answerFiles(): string[] {
     const folder = join(this.home, 'answers');
-    const names = existsSync(folder) ? readdirSync(folder).filter((name) => name.endsWith('.entry')) : [];
-    return Object.fromEntries(names.sort().map((name) => [name, readFileSync(join(folder, name), 'utf8')]));
+    return existsSync(folder) ? readdirSync(folder).sort() : [];
   }
 
   /** Every run of the stand-in so far. */
