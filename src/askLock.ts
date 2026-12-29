@@ -1,7 +1,7 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { z } from 'zod';
-import { recordsFolder } from './agentsHome.js';
+import { publicFolder, recordsFolder } from './agentsHome.js';
 import { createFile, replaceFile } from './durableFile.js';
 import { NotAsked } from './gameInput.js';
 import type { FileLock } from './kernelGuard.js';
@@ -36,7 +36,7 @@ export function takeLock(
   { lock, clock }: { lock: (path: string) => FileLock; clock: () => number },
 ): AskLock {
   const locks = join(folder, 'locks');
-  for (const each of [folder, recordsFolder(folder), locks]) tryFolder(home, each);
+  for (const each of [folder, publicFolder(folder), recordsFolder(folder), locks]) tryFolder(home, each);
   const held = lock(join(locks, `${entrant}.${game}.lock`));
   if (typeof held === 'string') throw new NotAsked(LOCK_REFUSED[held]);
   const open = join(locks, `${entrant}.${game}.open.json`);

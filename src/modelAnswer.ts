@@ -1,5 +1,6 @@
 import { z } from 'zod/v4';
 import { plainLine } from './console.js';
+import { hiddenIn } from './hiddenCharacters.js';
 import { isAmericanPrice } from './odds.js';
 import { SIDES_OF_MARKET } from './publicBoard.js';
 import type { MarketKey } from './types.js';
@@ -8,35 +9,39 @@ import type { MarketKey } from './types.js';
 export const ANSWER_VERSION = 'answer-v1';
 
 /** The league whose games have a goalie to name. */
-const HOCKEY = 'nhl';
-const MOST_PLAYERS = 6;
-const NAME_LENGTH = 60;
-const NOTE_WORDS = 15;
-const NOTE_LENGTH = 160;
-const EXPECTS_WORDS = 40;
-const EXPECTS_LENGTH = 400;
-const REASONS_WORDS = 80;
-const REASONS_LENGTH = 800;
+export const HOCKEY = 'nhl';
+/** The most players of an answer, and the most words and characters of each of its texts. */
+export const MOST_PLAYERS = 6;
+export const NAME_LENGTH = 60;
+export const NOTE_WORDS = 15;
+export const NOTE_LENGTH = 160;
+export const EXPECTS_WORDS = 40;
+export const EXPECTS_LENGTH = 400;
+export const REASONS_WORDS = 80;
+export const REASONS_LENGTH = 800;
 const LOWEST_RATING = 1;
 const HALF_POINT = 0.5;
+const CHANCE_PARTS = 10_000;
+
+const UNKNOWN_FIELD = 'a field that the form does not have';
 
 /** Every string of a JSON text, whole, with its colon when it is the name of a field. */
 const STRINGS = /"[^"\\]*(?:\\.[^"\\]*)*"(\s*:)?/g;
 
-/** A control or a format character, among them a tab and the marks that turn the reading direction, or a break of a line. */
-const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
-
-const RATINGS = ['valuation', 'trend', 'consensus', 'news', 'softness'] as const;
+/** The five things that a pick rates. */
+export const RATINGS = ['valuation', 'trend', 'consensus', 'news', 'softness'] as const;
 /** The driver of a pick whose number has nothing that moves it. */
-const NO_DRIVER = 'none';
+export const NO_DRIVER = 'none';
 const TEAMS = SIDES_OF_MARKET.spread;
 
 /** A text of an answer: its length is bounded and it stays on its line. It can hold markup, so a page shows it as plain text. */
 const textForm = (most: number) =>
-  z.string().max(most, `at most ${most} characters`).refine((text) => !UNSEEN.test(text), 'it holds a character that cannot be seen');
+  z.string().max(most, `at most ${most} characters`).refine((text) => hiddenIn(text) === null, 'it holds a character that cannot be seen');
 /** A name that a model says, or is shown: not empty, of a bounded length, and with no character that cannot be seen. */
 export const nameForm = textForm(NAME_LENGTH).refine((name) => name.trim() !== '', 'a name is not empty');
-const chanceForm = z.number().min(0).max(1);
+/** Whether a chance has at most four decimal places. */
+export const fitsDecimals = (chance: number): boolean => Math.round(chance * CHANCE_PARTS) / CHANCE_PARTS === chance;
+const chanceForm = z.number().min(0).max(1).refine(fitsDecimals, 'at most four decimal places');
 const ratingForm = z.literal([LOWEST_RATING, 2, 3, 4, 5]);
 const wordsForm = (most: number, length: number) => textForm(length).refine((text) => isWithin(wordsOf(text), most), `1 to ${most} words`);
 
@@ -65,7 +70,8 @@ const DRIVER_RULE = {
   message: `it is "${NO_DRIVER}" exactly when every rating is ${LOWEST_RATING}`,
   when: ({ value }: { value: unknown }) => isObject(value),
 };
-const driverFits = (pick: Record<(typeof RATINGS)[number] | 'driver', unknown>): boolean =>
+/** Whether a pick names a driver exactly when a rating of it is above the lowest. */
+export const driverFits = (pick: Record<(typeof RATINGS)[number] | 'driver', unknown>): boolean =>
   (pick.driver === NO_DRIVER) === RATINGS.every((name) => pick[name] === LOWEST_RATING);
 
 const pickForm = (market: MarketKey) =>
@@ -86,7 +92,7 @@ const pickForm = (market: MarketKey) =>
   }).refine(driverFits, DRIVER_RULE);
 
 /** The form of an answer for a game of a league: its facts, and one pick for each market that is asked. */
-const answerForm = (league: string, markets: readonly MarketKey[]) =>
+export const answerForm = (league: string, markets: readonly MarketKey[]) =>
   z.strictObject({
     facts: factsForm(league),
     picks: z.strictObject(Object.fromEntries(markets.map((market) => [market, pickForm(market)]))),
@@ -95,8 +101,17 @@ const answerForm = (league: string, markets: readonly MarketKey[]) =>
 /** What a model says of one market. */
 export type ModelPick = z.infer<ReturnType<typeof pickForm>>;
 
-/** An answer's picks by their markets, when it has no fault; or every fault that it has. */
-export type Checked = { faults: []; picks: Record<string, ModelPick> } | { faults: string[]; picks: null };
+/** What an answer with no fault says: its facts, and its picks by their markets. */
+export type Said = z.infer<ReturnType<typeof answerForm>>;
+
+/** A fault as anyone may read it: its place in the answer, and a message of ours that holds nothing of the answer. */
+export interface PublicFault {
+  place: string;
+  message: string;
+}
+
+/** An answer that has no fault; or every fault that it has, once for the model and once as anyone may read it. */
+export type Checked = { faults: []; publicFaults: []; said: Said } | { faults: string[]; publicFaults: PublicFault[]; said: null };
 
 /** The limits of a JSON schema that the models' provider refuses. */
 const REFUSED_LIMITS = ['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'multipleOf', 'maxItems'] as const;
@@ -121,13 +136,20 @@ export function checkAnswer(body: string, league: string, markets: readonly Mark
   try {
     parsed = JSON.parse(body);
   } catch {
-    return { faults: ['it is not JSON'], picks: null };
+    return refused([{ place: '', message: 'it is not JSON' }]);
   }
   const read = answerForm(league, markets).safeParse(parsed);
-  const faults = read.success ? [] : read.error.issues.map(({ path, message }) => faultOf(path.join('.'), message));
-  if (fieldsWritten(body) !== fieldsIn(parsed)) faults.push('a field is there twice');
-  return read.success && faults.length === 0 ? { faults: [], picks: read.data.picks } : { faults, picks: null };
+  const faults = read.success ? [] : read.error.issues.map(({ code, path, message }) => ({ place: path.join('.'), message, quotes: code === 'unrecognized_keys' }));
+  if (fieldsWritten(body) !== fieldsIn(parsed)) faults.push({ place: '', message: 'a field is there twice', quotes: false });
+  return read.success && faults.length === 0 ? { faults: [], publicFaults: [], said: read.data } : refused(faults);
 }
+
+/** An answer that is not used for these faults. The message of one that quotes the answer is for the model alone. */
+export const refused = (faults: readonly (PublicFault & { quotes?: boolean })[]): Checked => ({
+  faults: faults.map(({ place, message }) => faultOf(place, message)),
+  publicFaults: faults.map(({ place, message, quotes }) => ({ place, message: quotes === true ? UNKNOWN_FIELD : message })),
+  said: null,
+});
 
 /** A fault as one line, whatever text of the answer it quotes. */
 const faultOf = (path: string, message: string): string => plainLine(`${path === '' ? '' : `${path}: `}${message}`);
@@ -148,5 +170,5 @@ function fieldsIn(json: unknown): number {
 }
 
 const isObject = (value: unknown): value is object => typeof value === 'object' && value !== null;
-const wordsOf = (text: string): number => text.split(/\s+/).filter((word) => word !== '').length;
-const isWithin = (count: number, most: number): boolean => count >= 1 && count <= most;
+export const wordsOf = (text: string): number => text.split(/\s+/).filter((word) => word !== '').length;
+export const isWithin = (count: number, most: number): boolean => count >= 1 && count <= most;

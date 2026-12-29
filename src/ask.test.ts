@@ -8,6 +8,7 @@ import type { AskWorld } from './askMain.js';
 import { PROVIDER_KEY_VARS } from './config.js';
 import { PROVIDER } from './modelCall.js';
 import { MODELS } from './modelEntrants.js';
+import { fairChances } from './odds.js';
 import { readPrompt } from './promptFile.js';
 import type { BoardGame } from './publicBoard.js';
 import { ask, EACH_STRUCK_OUT, EVERY_KEY, KEYS, PART_OF_A_KEY, PLAIN, PROMPTS, scored, SEARCH, startEscaped, STRUCK_OUT, type AskEnd } from './testFixtures/askBench.js';
@@ -346,6 +347,11 @@ const CHANCES: [number, number, number, number][] = [
   [-104, 750, 813, 187],
   [103, 1697, 899, 101],
   [750, -104, 188, 812],
+  [100000, -100000, 1, 999],
+];
+
+/** The same of prices that are too far off for an entry, so that no market with one is asked. */
+const FAR_CHANCES: [number, number, number, number][] = [
   [7903289580455585, 892803441754215, 102, 898],
   [892803441754215, 7903289580455585, 899, 101],
   [30786325577621, 8765306696628179, 997, 3],
@@ -364,6 +370,10 @@ test('the chances: the implied chance of each price that is shown over the sum o
       assert.deepEqual([spread?.['chance'], total?.['chance']], [{ away: chance, home: other }, { over: chance, under: other }], `${away} ${home}`);
     }
   }));
+
+test('the chances of prices that are too far off for an entry are held to the same rule', () => {
+  for (const [away, home, first, second] of FAR_CHANCES) assert.deepEqual(fairChances(away, home), [first / 1000, second / 1000], `${away} ${home}`);
+});
 
 const impliedOf = (price: number): number => (price < 0 ? -price / (100 - price) : 100 / (100 + price));
 
@@ -481,7 +491,7 @@ test('a trial asks every market whose number is whole, and so does a draft: neit
     }
   }));
 
-test("under the agents' home a run opens the folder of the kept answers alone, and writes nothing there or elsewhere", () =>
+test("under the agents' home a run opens the folder of the kept answers and the entries alone, and writes nothing there or elsewhere", () =>
   Bench.use(async (bench) => {
     for (const folder of ['secrets', 'agents-keystores', `take-ospex-${SEARCH}`]) {
       mkdirSync(join(bench.home, folder));
@@ -491,7 +501,7 @@ test("under the agents' home a run opens the folder of the kept answers alone, a
     const tree = (): string[] => readdirSync(bench.root, { recursive: true }).map(String).sort();
     const before = tree();
     const used = await pathsUsed(bench.home, () => show(bench, BLAZERS_AT_PISTONS, SEARCH, over));
-    assert.deepEqual(used, [`answers/${SEARCH}.769.spread.json`, `answers/${SEARCH}.769.total.json`]);
+    assert.deepEqual(used, ['spread.entry', 'spread.json', 'total.entry', 'total.json'].map((name) => `answers/${SEARCH}.769.${name}`));
     assert.deepEqual([tree(), bench.requests, bench.calls()], [before, ['nba'], []]);
   }));
 
@@ -566,13 +576,25 @@ for (const [name, { change, words }] of Object.entries(UNREADABLE)) {
     }));
 }
 
-test("a team's name is sent as the board writes it: at its most characters, and in the letters of any script", () =>
+test("a team's name is sent as the board writes it, at its most characters too; and never a game asked whose teams no entry can hold", () =>
   Bench.use(async (bench) => {
-    for (const [home, away] of [['a'.repeat(60), 'b'.repeat(60)], ["Žalgiris O'Néill", '山田 Имя']] as const) {
-      changeGame(bench, 'nba', BLAZERS_AT_PISTONS, withTeams({ home, away }));
-      const end = await show(bench, BLAZERS_AT_PISTONS);
-      assert.deepEqual([end.code, end.err, inputOf(end)], [0, [], { ...PISTONS_INPUT, home, away }]);
-    }
+    const [home, away] = ['~'.repeat(60), "O' b".padEnd(60, 'b')];
+    changeGame(bench, 'nba', BLAZERS_AT_PISTONS, withTeams({ home, away }));
+    const end = await show(bench, BLAZERS_AT_PISTONS);
+    assert.deepEqual([end.code, end.err, inputOf(end)], [0, [], { ...PISTONS_INPUT, home, away }]);
+    changeGame(bench, 'nba', BLAZERS_AT_PISTONS, withTeams({ home: "Žalgiris O'Néill", away: '山田 Имя' }));
+    const why = 'no entry can hold what the board says of it (game.away: it is not printable ASCII; game.home: it is not printable ASCII)';
+    const err = [...['spread', 'total'].map((market) => `The ${market} is not asked: ${why}.`), 'No market of game 769 is left to ask.'];
+    assert.deepEqual(await show(bench, BLAZERS_AT_PISTONS), { code: 1, out: [], err });
+  }));
+
+test('never a market asked whose number no entry can hold: it is left out with the reason, and the other one is asked', () =>
+  Bench.use(async (bench) => {
+    const over = scored(bench);
+    changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game) => Object.assign(numbersOf(game)['spread'] ?? {}, { awayOddsAmerican: 100001 }));
+    const end = await show(bench, BLAZERS_AT_PISTONS, SEARCH, over);
+    assert.deepEqual([end.code, end.err], [0, ['The spread is not asked: no entry can hold what the board says of it (price.away: it is not within 100000).']]);
+    assert.deepEqual(Object.keys(inputOf(end)['markets'] as object), ['total']);
   }));
 
 test('never a prompt sent changed: its text is its bytes, its SHA-256 is of them, and a file that is not UTF-8 is refused', () =>

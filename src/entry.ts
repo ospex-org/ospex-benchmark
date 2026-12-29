@@ -1,10 +1,11 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import type { z } from 'zod';
 import { answersFolder } from './agentsHome.js';
 import { canonicalize } from './canonical.js';
 import { redactSecretsInJson } from './config.js';
 import { createFile } from './durableFile.js';
-import { ENTRY_FORMS, type PERSON_PICK, type RULE_PICK } from './entryForm.js';
+import { BOARD_FORM, ENTRY_FORMS, type PERSON_PICK, type RULE_PICK } from './entryForm.js';
 import { faultsOf, lineOf, pricesOf, type MarketNumber } from './marketNumber.js';
 import { decisionOf, type PickName } from './pickName.js';
 import type { PlannedGame } from './plannedGame.js';
@@ -13,6 +14,9 @@ import type { MarketKey } from './types.js';
 
 /** The most bytes of an entry, which is the most that the recorder takes. */
 export const MOST_BYTES = 4096;
+
+/** The address that stands for an author where only the form of an entry counts, and none is written. */
+export const NO_AUTHOR = `0x${'0'.repeat(40)}`;
 
 /** An entry that is not written. Its message says why, and holds nothing of a key. */
 export class NotWritten extends Error {}
@@ -30,23 +34,38 @@ export type Pick =
   | { format: typeof PERSON_PICK; side: SideName; units: number; words: string | null };
 
 /**
- * The text of an entry, whose UTF-8 bytes are the entry: one pick under one address, written as RFC 8785 says. Each time
- * is in whole seconds, rounded down.
+ * The text of an entry that a rule or a person made, under one address. Each time is in whole seconds, rounded down.
  *
- * @throws {NotWritten} for one that does not fit its format, or that holds a key of this program.
+ * @throws {NotWritten} as `heldText` does.
  */
-export function entryText(author: string, { planned, market, number }: ReadMarket, pick: Pick): string {
+export const entryText = (author: string, read: ReadMarket, pick: Pick): string => heldText(ENTRY_FORMS[pick.format], { author, ...pick, ...boardPart(read) });
+
+function boardPart({ planned, market, number }: ReadMarket): object {
   const { away, home, gameId, league, block, readAt } = planned;
   const line = lineOf(market, number);
-  const read = ENTRY_FORMS[pick.format].safeParse({
-    author,
-    ...pick,
+  return {
     game: { away, home, id: Number(gameId), league },
     market,
     ...(line === null ? {} : { line }),
     price: pricesOf(number),
     read: { block, taken: secondsOf(number.pollCapturedAt), time: secondsOf(readAt) },
-  });
+  };
+}
+
+/** Why no entry could hold what the board said of a market, whoever picks what; or null. */
+export function boardMisfit(author: string, read: ReadMarket): string | null {
+  const [{ side }] = read.number.sides;
+  const held = BOARD_FORM.safeParse({ author, side, ...boardPart(read) });
+  return held.success ? null : faultsOf(held.error);
+}
+
+/**
+ * The text of an entry, whose UTF-8 bytes are the entry, written as RFC 8785 says.
+ *
+ * @throws {NotWritten} for one that does not fit the form, or that holds a key of this program.
+ */
+export function heldText(form: z.ZodTypeAny, value: unknown): string {
+  const read = form.safeParse(value);
   if (!read.success) throw new NotWritten(`The entry does not fit its format (${faultsOf(read.error)}).`);
   const text = canonicalize(read.data);
   if (redactSecretsInJson(text) !== text) throw new NotWritten('The entry holds a key of this program.');

@@ -21,5 +21,8 @@ export const trialsFolder = (home: string): string => join(home, 'trials');
 /** The folder of all that an ask keeps, which is a trial or none. */
 export const askFolder = (home: string, trial: boolean): string => (trial ? trialsFolder(home) : answersFolder(home));
 
+/** The folder of the records of asks that anyone may read, beside the answers of a folder. */
+export const publicFolder = (folder: string): string => join(folder, 'public');
+
 /** The folder of the records of the asks whose answers are in a folder. */
 export const recordsFolder = (folder: string): string => join(folder, 'records');

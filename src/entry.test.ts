@@ -63,9 +63,9 @@ test("the formats' own example, byte for byte: a person's at the bounds, whose l
   assert.equal(entryText(TEST_AUTHOR, readOf(NBA_GAME, 'spread', teams(0, 100, -100)), said('home', 2, words)), text);
 });
 
-test("the formats' own example, byte for byte: there is none that this program does not write", () => {
+test("the formats' own example, byte for byte: there is none of a rule or a person that this program does not write", () => {
   const written = [...Object.keys(EXAMPLE_PICKS), 'person-at-the-bounds'].map((name) => `${name}.entry`);
-  assert.deepEqual(readdirSync(EXAMPLES).sort(), written.sort());
+  assert.deepEqual(readdirSync(EXAMPLES).filter((name) => !name.startsWith('model-')).sort(), written.sort());
 });
 
 const RULED = ruled('baseline-home', 'home');

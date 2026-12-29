@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { lineOf, pricesOf, type MarketNumber } from './marketNumber.js';
 import { nameForm } from './modelAnswer.js';
 import { fairChances } from './odds.js';
-import { otherForm, plannedGame } from './plannedGame.js';
-import { MS_PER_SECOND, type BoardBlock, type BoardGame } from './publicBoard.js';
+import { otherForm, type PlannedGame } from './plannedGame.js';
+import { MS_PER_SECOND } from './publicBoard.js';
 import { easternTime } from './slateDate.js';
 import type { MarketKey } from './types.js';
 
@@ -35,19 +35,17 @@ export interface AskedMarket {
   number: MarketNumber;
 }
 
-/**
- * What a model is shown of a game, as it is sent, and the start of the game in milliseconds. The text is made of the
- * board's read and of the markets alone, so it is the same for every entrant that is asked the same markets from the
- * same read.
- *
- * @throws {NotAsked} for a game that has started, now or at the board's read, or whose entry cannot be read.
- */
-export function gameInput(game: BoardGame, block: BoardBlock, asked: readonly AskedMarket[], now: number): { input: string; start: number } {
-  const planned = plannedGame(game, block, now);
-  if (typeof planned === 'string') throw new NotAsked(planned);
-  const { league, away, home, startsAt: start, readAt: read } = planned;
+/** @throws {NotAsked} for a game with a team whose name is not sent to a model. */
+export function checkTeams({ gameId, away, home }: PlannedGame): void {
   const teams = teamsForm.safeParse({ identity: { value: { home, away } } });
-  if (!teams.success) throw new NotAsked(otherForm(game.gameId, teams.error));
+  if (!teams.success) throw new NotAsked(otherForm(gameId, teams.error));
+}
+
+/**
+ * What a model is shown of a game, as it is sent. The text is made of the board's read and of the markets alone, so it is
+ * the same for every entrant that is asked the same markets from the same read.
+ */
+export function gameInput({ league, away, home, startsAt: start, readAt: read }: PlannedGame, asked: readonly AskedMarket[]): string {
   const input = {
     league,
     away,
@@ -59,7 +57,7 @@ export function gameInput(game: BoardGame, block: BoardBlock, asked: readonly As
     notebook: { version: NOT_GIVEN },
     sheet: { version: NOT_GIVEN },
   };
-  return { input: JSON.stringify(input, null, INDENT), start };
+  return JSON.stringify(input, null, INDENT);
 }
 
 function shownNumber(market: MarketKey, number: MarketNumber, read: number) {

@@ -1,16 +1,17 @@
 import { basename, dirname, join } from 'node:path';
-import { askFolder, recordsFolder } from './agentsHome.js';
+import { answersFolder, askFolder, publicFolder, recordsFolder } from './agentsHome.js';
 import type { Ask } from './ask.js';
 import type { Tried, Try } from './askTries.js';
-import { sha256Hex } from './canonical.js';
 import { REDACTED, redactSecretsInJson } from './config.js';
 import { createFile } from './durableFile.js';
-import { GAME_INPUT_VERSION, NOT_GIVEN, type AskedMarket } from './gameInput.js';
-import { KEPT_ANSWER_V2, type KeptAnswerV2 } from './keptAnswerForm.js';
-import { ANSWER_VERSION, type ModelPick } from './modelAnswer.js';
+import { entryName, keepEntry, NotWritten } from './entry.js';
+import { GAME_INPUT_VERSION, NOT_GIVEN } from './gameInput.js';
+import { ANSWER_VERSION } from './modelAnswer.js';
 import { PROVIDER } from './modelCall.js';
 import { dollarsOf, sumOf } from './modelCost.js';
 import { decisionOf, pickPath } from './pickName.js';
+import { hasStarted, startedWords } from './plannedGame.js';
+import { entryOf, keepPublic, keptAnswerOf, picksIn, publicName, publicRecordOf, publicRecords, type KeptPublic } from './publicRecord.js';
 import type { MarketKey } from './types.js';
 
 /** The form of an ask's record. */
@@ -19,11 +20,19 @@ export const RECORD_VERSION = 'ask-record-v1';
 const NOT_KNOWN = 'not known';
 const INDENT = 2;
 
-/** The files of one ask: its record, the kept answers beside it, and the markets that had one by then, which stays. */
-export interface KeptFiles {
-  record: string;
+/** What was kept of an ask's picks: each new entry and kept answer, the markets that had an answer by then, which stays, and why an entry is not there. */
+export interface KeptPicks {
+  entries: { market: MarketKey; file: string }[];
   answers: { market: MarketKey; side: string; file: string }[];
   answeredBefore: MarketKey[];
+  noEntry: string | null;
+}
+
+/** The files of one ask: its two records, or why there is no public one, and what was kept of its picks. */
+export interface KeptFiles extends KeptPicks {
+  record: string;
+  public: string | null;
+  noPublic: string | null;
 }
 
 /** What a record tells of an ask: its tries, and the time of each earlier ask that was stopped before its end. */
@@ -31,48 +40,103 @@ export interface Told extends Tried {
   stoppedBefore: readonly string[];
 }
 
-/** The record that a kept answer comes from, by its file's name and the SHA-256 of that file. */
-interface RecordName {
-  file: string;
-  sha256: string;
+/** What keeping an ask gets from outside: the time now, and what to do as soon as one record tells of the ask. */
+export interface KeepWorld {
+  clock: () => number;
+  recorded: () => void;
 }
 
 /**
- * Keeps one ask: first its record whole with every try, whatever was answered, then one kept answer for each market of
- * an answer that has no fault. No file is put over another. A trial's files are its own, under `trials/`.
+ * Keeps one ask, whatever was answered: first its public record, then its own record, which names it. Then come one entry
+ * and one kept answer for each pick, both from the public record alone. No file is put over another. A trial's files are
+ * its own, under `trials/`, and it has no entry.
  */
-export function keepAsk(home: string, ask: Ask, told: Told): KeptFiles {
+export function keepAsk(home: string, ask: Ask, told: Told, { clock, recorded }: KeepWorld): KeptFiles {
   const folder = askFolder(home, ask.trial);
-  const { path: record, at, name } = keepRecord(recordsFolder(folder), ask, told);
-  const kept: KeptFiles = { record, answers: [], answeredBefore: [] };
-  const picks = told.tries.at(-1)?.checked?.picks;
-  for (const asked of ask.asked) {
-    const { market } = asked;
-    const pick = picks?.[market];
-    if (pick === undefined) continue;
-    const named = { entrant: ask.entrant.entrant, game: ask.game, market };
-    const file = ask.trial ? join(folder, `${decisionOf(named)}.${stampOf(at)}.json`) : pickPath(folder, named);
-    if (createFile(file, answerText(ask, asked, pick, name))) kept.answers.push({ market, side: pick.side, file });
+  const { entrant: { entrant }, game, start } = ask;
+  const open = publicOf(ask, told);
+  if (typeof open !== 'string') {
+    keepPublic(publicFolder(folder), entrant, game, open);
+    recorded();
+  }
+  const { path: record, at } = keepRecord(recordsFolder(folder), ask, told, open);
+  recorded();
+  if (typeof open === 'string') return { record, public: null, noPublic: open, ...NOTHING_KEPT };
+  const kept = ask.trial ? keepTrial(folder, entrant, game, open, stampOf(at)) : keepPicks(home, entrant, game, open, start, clock());
+  return { record, public: join(publicFolder(folder), publicName(entrant, game, open.sha256)), noPublic: null, ...kept };
+}
+
+const NOTHING_KEPT: KeptPicks = { entries: [], answers: [], answeredBefore: [], noEntry: null };
+
+function publicOf(ask: Ask, told: Told): KeptPublic | string {
+  try {
+    return publicRecordOf(ask, told);
+  } catch (error) {
+    if (error instanceof NotWritten) return error.message;
+    throw error;
+  }
+}
+
+/**
+ * Makes each entry and each kept answer that is not there from the public records of an entrant's asks about a game.
+ * Nothing is made from a file of another content than its name says, and it is named in `notUsed`.
+ */
+export function mendStopped(home: string, entrant: string, game: string, start: number, now: number): { kept: KeptPicks[]; notUsed: string[] } {
+  const { records, notUsed } = publicRecords(publicFolder(answersFolder(home)), entrant, game);
+  return { kept: records.map((open) => keepPicks(home, entrant, game, open, start, now)), notUsed };
+}
+
+/** Keeps the entry of each pick of a public record while the game has not started, and then its kept answer. */
+function keepPicks(home: string, entrant: string, game: string, open: KeptPublic, start: number, now: number): KeptPicks {
+  const kept = hasStarted(start, now) && picksIn(open).length > 0 ? { entries: [], noEntry: startedWords(game) } : keepEntries(home, entrant, game, open);
+  return { ...kept, ...keepAnswers(open, entrant, (market) => pickPath(answersFolder(home), { entrant, game, market })) };
+}
+
+/** Keeps every entry of a public record that is not there yet, or none of them when one of them is not written. */
+function keepEntries(home: string, entrant: string, game: string, open: KeptPublic): Pick<KeptPicks, 'entries' | 'noEntry'> {
+  try {
+    const made = picksIn(open).map((market) => ({ pick: { entrant, game, market }, text: entryOf(open, market) }));
+    const kept = made.filter(({ pick, text }) => keepEntry(home, pick, text));
+    return { entries: kept.map(({ pick }) => ({ market: pick.market, file: join(answersFolder(home), entryName(pick)) })), noEntry: null };
+  } catch (error) {
+    if (error instanceof NotWritten) return { entries: [], noEntry: error.message };
+    throw error;
+  }
+}
+
+const keepTrial = (folder: string, entrant: string, game: string, open: KeptPublic, stamp: string): KeptPicks => ({
+  entries: [],
+  noEntry: null,
+  ...keepAnswers(open, entrant, (market) => join(folder, `${decisionOf({ entrant, game, market })}.${stamp}.json`)),
+});
+
+function keepAnswers(open: KeptPublic, entrant: string, pathOf: (market: MarketKey) => string): Pick<KeptPicks, 'answers' | 'answeredBefore'> {
+  const kept: Pick<KeptPicks, 'answers' | 'answeredBefore'> = { answers: [], answeredBefore: [] };
+  const name = `${basename(publicFolder(''))}/${publicName(entrant, String(open.record.game.id), open.sha256)}`;
+  for (const market of picksIn(open)) {
+    const answer = keptAnswerOf(open, name, entrant, market);
+    const file = pathOf(market);
+    if (createFile(file, textOf(answer))) kept.answers.push({ market, side: answer.side, file });
     else kept.answeredBefore.push(market);
   }
   return kept;
 }
 
 /** Keeps the record under the time of its ask, or under the next millisecond that no other record has. */
-function keepRecord(folder: string, ask: Ask, told: Told): { path: string; at: number; name: RecordName } {
+function keepRecord(folder: string, ask: Ask, told: Told, open: KeptPublic | string): { path: string; at: number } {
   for (let { at } = ask; ; at += 1) {
     const path = join(folder, `${ask.entrant.entrant}.${ask.game}.${stampOf(at)}.json`);
-    const text = recordText(ask, at, told);
-    if (createFile(path, text)) return { path, at, name: { file: `${basename(folder)}/${basename(path)}`, sha256: sha256Hex(text) } };
+    if (createFile(path, recordText(ask, at, told, open))) return { path, at };
   }
 }
 
-function recordText({ entrant, game, block, asked, prompt, input }: Ask, at: number, { tries, notAgain, stoppedBefore }: Told): string {
+function recordText({ entrant, game, block, asked, prompt, input }: Ask, at: number, { tries, notAgain, stoppedBefore }: Told, open: KeptPublic | string): string {
   const last = tries.filter(({ checked }) => checked !== null).at(-1);
   const faults = last?.checked?.faults ?? [];
   return textOf({
     version: RECORD_VERSION,
     at: new Date(at).toISOString(),
+    public: typeof open === 'string' ? { file: null, why: open } : { file: publicName(entrant.entrant, game, open.sha256), sha256: open.sha256 },
     entrant,
     game,
     markets: asked.map(({ market }) => market),
@@ -83,7 +147,7 @@ function recordText({ entrant, game, block, asked, prompt, input }: Ask, at: num
     input: { version: GAME_INPUT_VERSION, sent: input },
     stoppedBefore: stoppedBefore.map((stopped) => ({ at: stopped, cost: NOT_KNOWN })),
     tries: tries.map(tryRecord),
-    notAgain,
+    notAgain: notAgain?.words ?? null,
     answer: { version: ANSWER_VERSION, came: last?.turn.answer ?? null },
     check: { passed: last !== undefined && faults.length === 0, faults },
     cost: costWords(sumOf(tries.map(({ cost }) => cost))),
@@ -114,14 +178,6 @@ const tryRecord = ({ at, seconds, request, came, turn, checked, cost, price }: T
   noAnswer: turn.why,
   faults: checked?.faults ?? null,
 });
-
-function answerText({ entrant, game, block }: Ask, { market, number }: AskedMarket, pick: ModelPick, record: RecordName): string {
-  const { side, ...said } = pick;
-  const { lineTicks, sides: [first, second] } = number;
-  const { price } = first.side === side ? first : second;
-  const kept: KeptAnswerV2 = { version: KEPT_ANSWER_V2, entrant: entrant.entrant, game, market, side, lineTicks, price, block };
-  return textOf({ ...kept, ...said, record });
-}
 
 /** The text of a file, with any secret of this process struck out of each value in it. */
 const textOf = (value: object): string => `${JSON.stringify(value, withoutSecrets, INDENT)}\n`;

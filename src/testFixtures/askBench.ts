@@ -2,6 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'n
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runAsk, type AskWorld } from '../askMain.js';
+import { ENTRANTS_FILE, type EntrantRow } from '../entrants.js';
 import type { FileLock } from '../kernelGuard.js';
 import { PROVIDER_KEY_VARS } from '../config.js';
 import type { ModelRequest } from '../ask.js';
@@ -84,6 +85,9 @@ export const filesUnder = (bench: Bench): string[] =>
     .map((path) => String(path).replaceAll('\\', '/'))
     .filter((path) => !path.startsWith('picks') && !path.includes('/locks/') && statSync(join(bench.home, path)).isFile())
     .sort();
+
+/** The path of each public record in a folder of a bench's home, with plain slashes. */
+export const publicIn = (bench: Bench, folder = 'answers'): string[] => filesUnder(bench).filter((path) => path.startsWith(`${folder}/public/`));
 
 /** What the provider says at the start of a made-up turn, at its end, and so in all. */
 const AT_START = { input_tokens: 1000, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, service_tier: 'standard', inference_geo: 'global' };
@@ -179,6 +183,18 @@ export function provider(...answers: (string | Partial<Came>)[]): { call: Call; 
 /** Each way in which the lines of a stream can end. */
 export const LINE_ENDS = { LF: '\n', 'CR and LF': '\r\n', CR: '\r' };
 
+const FIRST_LETTER_DIGIT = 10;
+const HEX = 16;
+const ADDRESS_DIGITS = 40;
+
+/** A made-up address for each of the models' entrants: a letter for its place in their order. */
+export const MODEL_ADDRESSES: Readonly<Record<string, string>> = Object.fromEntries(
+  MODELS.map(({ entrant }, index) => [entrant, `0x${(FIRST_LETTER_DIGIT + index).toString(HEX).repeat(ADDRESS_DIGITS)}`]),
+);
+
+/** A list of entrants with the models' own, whose addresses count from the first block on. */
+export const MODEL_ROWS: readonly EntrantRow[] = Object.entries(MODEL_ADDRESSES).map(([entrant, address]) => ({ entrant, address, first: 1, last: null }));
+
 /** The files that an ask in this process holds now. */
 const HELD = new Set<string>();
 
@@ -202,6 +218,7 @@ export async function ask(bench: Bench, argv: string[], over: Partial<AskWorld> 
     clock: () => CAPTURED_AT_MS,
     models: MODELS,
     prompts: PROMPTS,
+    entrants: ENTRANTS_FILE,
     prices: readPrices(),
     call: () => Promise.reject(new Error('a model was called')),
     lock,
@@ -217,10 +234,12 @@ export async function ask(bench: Bench, argv: string[], over: Partial<AskWorld> 
   }
 }
 
-/** The models' entrants as they would be with a prompt that is no draft, and a folder that holds it. */
-export function scored(bench: Bench): Pick<AskWorld, 'models' | 'prompts'> {
+/** The models' entrants as they would be with a prompt that is no draft, a folder that holds it, and a list that they stand in. */
+export function scored(bench: Bench, rows = MODEL_ROWS): Pick<AskWorld, 'models' | 'prompts' | 'entrants'> {
   const prompts = join(bench.root, 'prompts');
   mkdirSync(prompts, { recursive: true });
   writeFileSync(join(prompts, 'full-v1.txt'), '  A made-up prompt.\r\n\n');
-  return { prompts, models: MODELS.map((model) => ({ ...model, prompt: 'full-v1.txt' })) };
+  const entrants = join(bench.root, 'model-entrants.json');
+  writeFileSync(entrants, JSON.stringify(rows));
+  return { prompts, entrants, models: MODELS.map((model) => ({ ...model, prompt: 'full-v1.txt' })) };
 }

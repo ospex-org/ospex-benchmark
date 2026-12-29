@@ -30,15 +30,19 @@ const teamForm = z
   .max(TEAM_LENGTH, `it has more than ${TEAM_LENGTH} characters`)
   .refine((name) => name.trim() !== '', 'it has no word');
 const leagueForm = z.string().regex(/^[a-z0-9]{1,16}$/, 'it is not 1 to 16 lower-case letters and digits');
-const pricedForm = priceForm.refine((price) => Math.abs(price) <= HIGHEST_PRICE, `it is not within ${HIGHEST_PRICE}`);
-const pointsForm = lineForm.refine(isInBounds, NOT_IN_BOUNDS);
+/** A price of an entry. */
+export const pricedForm = priceForm.refine((price) => Math.abs(price) <= HIGHEST_PRICE, `it is not within ${HIGHEST_PRICE}`);
+/** A line of an entry in points, for one team, and the line of a total. */
+export const pointsForm = lineForm.refine(isInBounds, NOT_IN_BOUNDS);
+export const totalPointsForm = totalForm.refine(isInBounds, NOT_IN_BOUNDS);
 
-/** What a person says of a pick. */
-export const wordsForm = z
-  .string()
-  .refine((words) => Array.from(words).length <= WORDS_LENGTH, `it has more than ${WORDS_LENGTH} characters`)
-  .refine((words) => hiddenIn(words) === null, 'it holds a character that cannot be seen')
-  .refine((words) => words.trim() !== '', 'it has no word');
+/** A text of an entry: of so many characters at most, with none that cannot be seen, and not only spaces. */
+export const textForm = (most: number) =>
+  z
+    .string()
+    .refine((words) => Array.from(words).length <= most, `it has more than ${most} characters`)
+    .refine((words) => hiddenIn(words) === null, 'it holds a character that cannot be seen')
+    .refine((words) => words.trim() !== '', 'it has no word');
 
 const SHARED = {
   author: addressForm,
@@ -62,23 +66,31 @@ const SPREAD = {
 const TOTAL = {
   market: z.literal('total'),
   side: z.enum(SIDES_OF_MARKET.total),
-  line: totalForm.refine(isInBounds, NOT_IN_BOUNDS),
+  line: totalPointsForm,
   price: z.object({ over: pricedForm, under: pricedForm }).strict(),
 };
 
-const formOf = <Own extends z.ZodRawShape>(own: Own) =>
+/** The form of an entry with fields of its own, and with others that differ by its market. */
+export const formOf = <Own extends z.ZodRawShape, Moneyline extends z.ZodRawShape, Spread extends z.ZodRawShape, Total extends z.ZodRawShape>(
+  own: Own,
+  by: { moneyline: Moneyline; spread: Spread; total: Total },
+) =>
   z.discriminatedUnion('market', [
-    z.object({ ...SHARED, ...own, ...MONEYLINE }).strict(),
-    z.object({ ...SHARED, ...own, ...SPREAD }).strict(),
-    z.object({ ...SHARED, ...own, ...TOTAL }).strict(),
+    z.object({ ...SHARED, ...own, ...MONEYLINE, ...by.moneyline }).strict(),
+    z.object({ ...SHARED, ...own, ...SPREAD, ...by.spread }).strict(),
+    z.object({ ...SHARED, ...own, ...TOTAL, ...by.total }).strict(),
   ]);
 
-/** The form of an entry in each format that this program writes: every field of the formats' page, each within its bounds. */
+const ALIKE = { moneyline: {}, spread: {}, total: {} };
+
+/** The form of what an entry holds of the board, whoever made its pick. */
+export const BOARD_FORM = formOf({}, ALIKE);
+
+/** The form of an entry whose pick a rule or a person made: every field of the formats' page, each within its bounds. */
 export const ENTRY_FORMS = {
-  [RULE_PICK]: formOf({ format: z.literal(RULE_PICK), rule: nameForm, rules: nameForm, units: z.literal(1) }),
-  [PERSON_PICK]: formOf({
-    format: z.literal(PERSON_PICK),
-    units: z.number().int().min(1).max(MOST_UNITS),
-    words: wordsForm.nullable(),
-  }),
+  [RULE_PICK]: formOf({ format: z.literal(RULE_PICK), rule: nameForm, rules: nameForm, units: z.literal(1) }, ALIKE),
+  [PERSON_PICK]: formOf(
+    { format: z.literal(PERSON_PICK), units: z.number().int().min(1).max(MOST_UNITS), words: textForm(WORDS_LENGTH).nullable() },
+    ALIKE,
+  ),
 };
