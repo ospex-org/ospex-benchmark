@@ -1956,7 +1956,7 @@ MUTANTS = [
      "typeof value === 'number'",
      ['src/askKeep.test.ts']),
     ('M364-a-field-of-the-count-is-kept-whatever-its-name', 'src/askKeep.ts',
-     '(isPlain(name) ? kept(value)',
+     '(PLAIN_WORD.test(name) ? kept(value)',
      '(true ? kept(value)',
      ['src/askKeep.test.ts']),
     ('M365-what-is-left-out-of-the-count-is-not-told-of', 'src/askKeep.ts',
@@ -1968,6 +1968,10 @@ MUTANTS = [
      'cost: costOf({ ...turn, usage: JSON.parse(JSON.stringify(turn.usage), (_, value) => '
      "(typeof value === 'string' && !/^[a-z0-9_]{1,64}$/.test(value) ? undefined : value)) }, prices),",
      ['src/modelCost.test.ts']),
+    ('M367-a-null-of-the-count-is-left-out', 'src/askKeep.ts',
+     "value === null || typeof value === 'boolean' ||",
+     "typeof value === 'boolean' ||",
+     ['src/askKeep.test.ts']),
 ]
 
 

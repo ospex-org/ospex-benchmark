@@ -96,7 +96,7 @@ test('what is kept of an ask: its record, whole', () =>
     assert.deepEqual([end.code, end.err, end.out.map((line) => line.replaceAll('\\', '/'))], [0, [], said]);
     assert.deepEqual(filesUnder(bench), [...files].sort());
     assert.deepEqual(readJson(join(bench.home, files[0] ?? '')), {
-      version: 'ask-record-v1',
+      version: 'ask-record-v2',
       at: '2026-12-27T18:32:47.000Z',
       entrant: { entrant: SEARCH, model: 'claude-opus-5-6', prompt: 'full-v1.txt', search: { on: true, most: 5 }, effort: 'medium', mostOutput: 32000 },
       game: PISTONS,
@@ -853,12 +853,12 @@ const ONE_FIELD_MORE: Record<string, { more: unknown; kept: { more?: unknown }; 
   'plain words': { more: ['priority', 'a_tier_2', LONGEST_WORD], kept: { more: ['priority', 'a_tier_2', LONGEST_WORD] }, leftOut: 0 },
   'texts that are no plain word': { more: ['', 'Capitals', 'a-dash', 'a space', 'two\nlines', `${LONGEST_WORD}a`], kept: { more: [] }, leftOut: 6 },
   'one text': { more: 'A made-up text.', kept: {}, leftOut: 1 },
-  'what is no number and no text': { more: [null, true, false], kept: { more: [] }, leftOut: 3 },
+  'what is no number and no text': { more: [null, true, false], kept: { more: [null, true, false] }, leftOut: 0 },
   'lists and fields in one another': { more: { a: [{ b: 1, c: 'A text.' }, ['d', 'A text.']], e: {} }, kept: { more: { a: [{ b: 1 }, ['d']], e: {} } }, leftOut: 2 },
   'fields whose names are no plain word': { more: { [LONGEST_WORD]: 1, [`${LONGEST_WORD}a`]: 1, 'A text.': { b: 1, c: 2 } }, kept: { more: { [LONGEST_WORD]: 1 } }, leftOut: 2 },
 };
 for (const [name, { more, kept, leftOut }] of Object.entries(ONE_FIELD_MORE)) {
-  test(`a record keeps the whole numbers and the plain words of the provider's own count, and says how much it leaves out: ${name}`, () =>
+  test(`a record keeps of the provider's own count what is no text and no part of a number, and its plain words, and says how much it leaves out: ${name}`, () =>
     Bench.use(async (bench) => {
       const body = streamOf(JSON.stringify(PISTONS_ANSWER)).replace(JSON.stringify(AT_END), () => JSON.stringify({ ...AT_END, more }));
       assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider({ body }).call })).code, 0);

@@ -14,8 +14,8 @@ import type { Turn } from './modelTurn.js';
 import { decisionOf, pickPath } from './pickName.js';
 import type { MarketKey } from './types.js';
 
-/** The form of an ask's record. */
-export const RECORD_VERSION = 'ask-record-v1';
+/** The form of an ask's record. It changes when a field changes what it means, or goes. A field more does not change it. */
+export const RECORD_VERSION = 'ask-record-v2';
 
 const NOT_KNOWN = 'not known';
 const INDENT = 2;
@@ -119,8 +119,8 @@ const tryRecord = ({ at, seconds, request, came, turn, checked, cost, price }: T
 });
 
 /**
- * The provider's count as a record holds it: each whole number and plain word under names that are plain words, and how
- * many values and fields are left out. The cost is reckoned from the count as it came.
+ * The provider's count as a record holds it: its whole numbers, its plain words, and each null, true and false, under
+ * names that are plain words, and how many values and fields are left out. The cost is reckoned from the count as it came.
  */
 function usedKept(usage: Turn['usage']): { used: unknown; usedLeftOut: number } {
   if (usage === null) return { used: NOT_KNOWN, usedLeftOut: 0 };
@@ -129,17 +129,18 @@ function usedKept(usage: Turn['usage']): { used: unknown; usedLeftOut: number } 
     usedLeftOut += 1;
     return [];
   };
-  const keptField = ([name, value]: [string, unknown]): [string, unknown][] => (isPlain(name) ? kept(value).map((one) => [name, one]) : leaveOut());
+  const keptField = ([name, value]: [string, unknown]): [string, unknown][] => (PLAIN_WORD.test(name) ? kept(value).map((one) => [name, one]) : leaveOut());
   const kept = (value: unknown): unknown[] => {
     if (Array.isArray(value)) return [value.flatMap(kept)];
     if (typeof value === 'object' && value !== null) return [Object.fromEntries(Object.entries(value).flatMap(keptField))];
-    return isPlain(value) ? [value] : leaveOut();
+    return isKept(value) ? [value] : leaveOut();
   };
   const [used] = kept(usage);
   return { used, usedLeftOut };
 }
 
-const isPlain = (value: unknown): boolean => Number.isSafeInteger(value) || (typeof value === 'string' && PLAIN_WORD.test(value));
+const isKept = (value: unknown): boolean =>
+  value === null || typeof value === 'boolean' || Number.isSafeInteger(value) || (typeof value === 'string' && PLAIN_WORD.test(value));
 
 function answerText({ entrant, game, block }: Ask, { market, number }: AskedMarket, pick: ModelPick, record: RecordName): string {
   const { side, ...said } = pick;
