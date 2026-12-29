@@ -367,6 +367,8 @@ test('an answer whose entry would be too long is a fault while the second try is
     assert.deepEqual(openIn(bench).tries[0]?.faults, [{ place: 'picks.spread', message: 'with the facts it makes no entry. The entry has more than 4096 bytes' }]);
   }));
 
+const codesOf = (text: string): string => Array.from(text, (letter) => `U+${letter.codePointAt(0)?.toString(16)}`).join(' ');
+
 /** Values at an edge that an entry's form has and that the answer's form holds too: just within it, and just beyond it. */
 const EDGES: [string, unknown, unknown][] = [
   ['wins', 0.1234, 0.12345],
@@ -374,10 +376,12 @@ const EDGES: [string, unknown, unknown][] = [
   ['wins', 1, 0.99999],
   ['reasons', 'a\u00a0b', 'a\u180eb'],
   ['expects', 'a\ufffdb', 'a\ud83cb'],
+  ['reasons', 'a\ufdcfb', 'a\ufdd0b'],
+  ['reasons', 'a\u{10fffd}b', 'a\u{10ffff}b'],
   ['expects', 'a\u2764b', 'a\u2764\ufe0fb'],
 ];
 for (const [field, within, beyond] of EDGES) {
-  test(`the check holds an answer to what an entry can say: ${field}, ${JSON.stringify(beyond)}`, () =>
+  test(`the check holds an answer to what an entry can say: ${field}, ${typeof beyond === 'string' ? codesOf(beyond) : String(beyond)}`, () =>
     Bench.use(async (bench) => {
       const refused = await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider(inSpread({ [field]: beyond })).call });
       assert.deepEqual([refused.code, refused.err.length], [1, 2]);
