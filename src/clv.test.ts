@@ -460,11 +460,14 @@ test('shin-v1 sensitivity: recomputed from raw quotes, labeled, and distinct fro
   assert.equal(result.sensitivity.marginAdjustedClvPct, 2.9017);
 });
 
+/** What an assertion says where two prices give no chances. Without a text Node looks for one in the source, for minutes. */
+const NO_CHANCES = 'the two prices give no chances';
+
 /** A close made from several bookmakers' prices: its two American prices, and its chances as they are stored. */
 function blend(away: number, home: number, overrides: Partial<CloseQuote> = {}): CloseQuote {
   const [awayDecimal, homeDecimal] = [americanToDecimal(away), americanToDecimal(home)];
   const chances = halfMarginTwoWay(awayDecimal, homeDecimal);
-  assert.ok(chances);
+  assert.ok(chances, NO_CHANCES);
   return close({
     source: BLEND_CLOSE_SOURCE,
     awayDecimal,
@@ -493,9 +496,9 @@ test('half-margin-v1: half of the margin comes off each side, worked from two Am
   ] as const;
   for (const [first, second, chance] of cases) {
     const worked = halfMarginTwoWay(americanToDecimal(first), americanToDecimal(second));
-    assert.ok(worked);
+    assert.ok(worked, NO_CHANCES);
     assert.equal(worked.pSelected.toFixed(PLACES_COMPARED), chance.toFixed(PLACES_COMPARED), `${first} ${second}`);
-    assert.ok(Math.abs(worked.pSelected + worked.pOpposite - 1) < SUM_WITHIN);
+    assert.ok(Math.abs(worked.pSelected + worked.pOpposite - 1) < SUM_WITHIN, `${first} ${second}: the two chances add to 1`);
     const shin = shinTwoWay(americanToDecimal(first), americanToDecimal(second));
     assert.ok(shin && Math.abs(shin.pSelected - worked.pSelected) < CHANCE_WITHIN, `${first} ${second} by shin-v1`);
   }
@@ -524,7 +527,7 @@ test('two favorites past -3216: each is read as its neighbor, and the pair\'s ch
   assert.deepEqual([decimalToAmerican(firstDecimal), decimalToAmerican(secondDecimal)], [-3218, -3241]);
   const moved = (halfMarginTwoWay(firstDecimal, secondDecimal)?.pSelected ?? 0) - (1 + 3217 / 3317 - 3242 / 3342) / 2;
   assert.equal(moved.toFixed(PLACES_COMPARED), '0.0000090211');
-  assert.ok(moved < CHANCE_WITHIN);
+  assert.ok(moved < CHANCE_WITHIN, `moved by ${moved}`);
 });
 
 test('against a blend, a pick whose market never moves grades 0 on either side', () => {
@@ -557,7 +560,7 @@ test('against a blend, both chances are worked from shown prices, and not from t
 test('the method is the close source\'s: the same prices grade differently against the one feed', () => {
   const [away, home] = [americanToDecimal(190), americanToDecimal(-233)];
   const worked = proportionalTwoWay(away, home);
-  assert.ok(worked);
+  assert.ok(worked, NO_CHANCES);
   const one = close({ awayDecimal: away, homeDecimal: home, awayPNovig: worked.pSelected, homePNovig: worked.pOpposite });
   const entry = [americanToDecimal(-220), americanToDecimal(182)] as const;
   const result = scoreDecision('moneyline', 'home', 'home', ...entry, null, one);
@@ -565,7 +568,7 @@ test('the method is the close source\'s: the same prices grade differently again
   assert.notEqual(result.marginAdjustedClvPct, 1.6492);
   assert.equal(result.sensitivity?.devigMethod, 'shin-v1');
   assert.equal(scoreDecision('moneyline', 'home', 'home', ...entry, null, null).devigMethod, 'proportional-v1');
-  const underTheOthersName = [{ ...one, source: BLEND_CLOSE_SOURCE }, { ...TAMPA_BAY, source: CLOSE_SOURCE }];
+  const underTheOthersName: CloseQuote[] = [{ ...one, source: BLEND_CLOSE_SOURCE }, { ...TAMPA_BAY, source: CLOSE_SOURCE }];
   for (const row of underTheOthersName) {
     assert.equal(scoreDecision('moneyline', 'home', 'home', ...entry, null, row).unscoredReason, 'close_inconsistent', row.source);
   }
