@@ -12,7 +12,8 @@ const ENDED_FOLDER = 'ended';
 const ENDING = '.json';
 const INDENT = 2;
 
-const timeForm = z.string().datetime().nullable();
+/** A time in a line, or null where it is not known. */
+export const timeForm = z.string().datetime().nullable();
 
 const eventForm = z.object({
   event: z.enum(['signed', 'refused', ...SEND_STATES]),
@@ -20,7 +21,7 @@ const eventForm = z.object({
   says: z.string().nullable(),
   transactions: z.array(z.string()),
   block: blockForm.nullable(),
-  /** Each time that is known, by its own name. No rule here goes by any of them. */
+  /** Each time that is known, by its own name. No rule here goes by how early or late one is. */
   times: z.object({
     noted: z.string().datetime(),
     read: timeForm,

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, statSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { answersFolder, namesIn, RECORDING_FOLDER } from './agentsHome.js';
@@ -11,13 +11,14 @@ import { createFile, OWNER_ONLY_FOLDER, replaceFile } from './durableFile.js';
 import { ENTRANTS_FILE, readEntrants } from './entrants.js';
 import { ENTRY_ENDING } from './entry.js';
 import { checkEntry, ENTRY_FAULTS, pickOfFile, type EntryCheck, type EntryGrounds } from './entryCheck.js';
-import { endedNames, EntryNote, type EntryEvent, type Standing } from './entryNotes.js';
+import { endedNames, EntryNote, timeForm, type EntryEvent, type Standing } from './entryNotes.js';
 import {
   isAbout,
   runSendEntries,
   runSignEntry,
   RUN_FAULTS,
   SEND_LIMIT_MS,
+  senderMayHaveWork,
   SIGN_LIMIT_MS,
   signedForm,
   type EntryFile,
@@ -102,7 +103,7 @@ export async function runRecordEntries(argv: readonly string[], given: RecordWor
     refuseProviderKeys(COMMAND);
     if (argv.length > 0) throw new PassStopped(`${USAGE}\n${NOTHING_RUN}`);
     const run: Run = { world, home: homeFolder(), main: mainOfByHand(), found: new FoundReasons() };
-    if (openFiles(run.home).length === 0) return DONE;
+    if (openFiles(run.home).length === 0 && !senderMayHaveWork(run.home)) return DONE;
     mkdirSync(join(run.home, RECORDING_FOLDER), { recursive: true, mode: OWNER_ONLY_FOLDER });
     lock = openLock(world.lock, run.home, RECORDING_FOLDER);
     await passOver(run);
@@ -266,14 +267,16 @@ function keepSigned(run: Run, entry: OpenEntry, signed: SignedLine, older: Signe
 
 /**
  * Has the signed entries sent, in one run, and says what is new of every open entry. Without a signed one it runs only
- * where an open entry was given to `send-entries` before, and so may have a transaction whose end is still to be proved.
+ * where `send-entries` may have work from before, or an open entry was given to it: a transaction of one may still need
+ * its proof.
  */
 async function sendAll(run: Run, entries: readonly OpenEntry[]): Promise<void> {
   const given = entries.flatMap((entry) => {
     const { signed, check: { said }, path, name } = entry;
     return signed !== null && said !== null ? [{ entry, file: { path, name, said } }] : [];
   });
-  if (given.length === 0 && !entries.some(({ note }) => note.wasGiven)) return entries.forEach((entry) => tellHeld(run, entry));
+  const mayHaveMore = senderMayHaveWork(run.home) || entries.some(({ note }) => note.wasGiven);
+  if (given.length === 0 && !mayHaveMore) return entries.forEach((entry) => tellHeld(run, entry));
 
   const setup: ByHandSetup = { main: run.main, home: run.home, limitMs: run.world.sendLimitMs };
   const started = run.world.clock();
@@ -335,9 +338,19 @@ function tell(run: Run, note: EntryNote, standing: Standing, times: EntryEvent['
   run.world.out(JSON.stringify({ entry: note.name, ...event }));
 }
 
-const timeOf = (ms: number | null): string | null => (ms === null ? null : new Date(ms).toISOString());
+/** A time as a line holds it, or null where it is not known or no line can hold it. */
+const timeOf = (ms: number | null): string | null => (ms === null ? null : (timeForm.safeParse(new Date(ms).toISOString()).data ?? null));
 const secondsOf = (seconds: string | number | undefined): number | null => (seconds === undefined ? null : Number(seconds) * MS_PER_SECOND);
-const lastWritten = (path: string): number | null => statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? null;
+
+/** When a plain file was last written, or null where that cannot be read. A link is not followed. */
+function lastWritten(path: string): number | null {
+  try {
+    const file = lstatSync(path);
+    return file.isFile() ? file.mtimeMs : null;
+  } catch {
+    return null;
+  }
+}
 
 function timesOf(run: Run, entry: OpenEntry | null, send: SendTimes | null, standing: Standing | null): EntryEvent['times'] {
   const signed = entry?.signed ?? null;

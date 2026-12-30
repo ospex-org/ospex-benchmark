@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { EntrantRow } from '../entrants.js';
@@ -58,15 +58,20 @@ export interface SignAnswer extends Answer {
   writes?: string | null;
 }
 
-/** How the stand-in for `send-entries` answers: fields of the result, of each entry's line by its name, and lines of entries that it was not given. */
+/**
+ * How the stand-in for `send-entries` answers: fields of the result, of each entry's line by its name, and lines of entries
+ * that it was not given. With `keeps` it has those from its own folder, where it keeps each entry until that is proved, as
+ * `send-entries` does.
+ */
 export interface SendAnswer extends Answer {
+  keeps?: boolean;
   over?: Record<string, unknown>;
   each?: Record<string, unknown>;
   entries?: Record<string, Record<string, unknown> | string | null>;
   left?: Record<string, unknown>[];
 }
 
-interface Answers {
+export interface Answers {
   sign?: Record<string, SignAnswer>;
   send?: SendAnswer;
 }
@@ -107,24 +112,39 @@ function sign() {
   const block = { number: '99793900', hash: '0x' + 'ab'.repeat(32), time: '1798396400' };
   return { answer, code: 0, line: { state: 'signed', refusal: null, ...entry, expiry, signature, block, ...answer.over } };
 }
+const workFile = (commitment) => path.join(process.env.OSPEX_SENDER_STATE, 'open', commitment + '.json');
+function keptOnes() {
+  const work = path.dirname(workFile(''));
+  return fs.existsSync(work) ? fs.readdirSync(work).sort().map((file) => JSON.parse(fs.readFileSync(path.join(work, file), 'utf8'))) : [];
+}
 function send() {
   const answer = answers.send ?? {};
   const own = answer.entries ?? {};
-  const given = files.map((file) => {
-    const { text, ...entry } = read(file);
-    const name = nameOf(file);
+  const lineOf = (name, entry) => {
     if (typeof own[name] === 'string' || own[name] === null) return own[name];
     const line = { entry: name, state: 'recorded', reason: null, ...entry, transactions: ['${TRANSACTION}'], block: ${JSON.stringify(PROOF)} };
     const over = { ...answer.each, ...own[name] };
     if (over.state !== undefined && !/recorded/.test(over.state) && over.block === undefined) over.block = null;
     return { ...line, ...over };
+  };
+  const before = answer.keeps ? keptOnes().filter(({ name }) => !files.map(nameOf).includes(name)) : [];
+  const given = files.map((file) => {
+    const { text, ...entry } = read(file);
+    const name = nameOf(file);
+    if (answer.keeps) {
+      fs.mkdirSync(path.dirname(workFile('')), { recursive: true });
+      fs.writeFileSync(workFile(entry.commitment), JSON.stringify({ name, entry }));
+    }
+    return lineOf(name, entry);
   });
-  const result = { state: 'done', refusal: null, sender: '0x' + '9'.repeat(40), complete: true, entries: [...given, ...(answer.left ?? [])], ...answer.over };
+  const left = answer.left ?? before.map(({ name, entry }) => lineOf(name, entry));
+  const result = { state: 'done', refusal: null, sender: '0x' + '9'.repeat(40), complete: true, entries: [...given, ...left], ...answer.over };
   return { answer, code: { done: 0, refused: 1, stopped: 2 }[result.state], line: result };
 }
 const { answer, code, line } = command === 'sign-entry' ? sign() : command === 'send-entries' ? send() : { answer: {}, code: 9, line: {} };
 if (answer.words !== undefined) process.stderr.write(answer.words + '\\n');
 function end() {
+  for (const { state, commitment } of answer.keeps ? line.entries : []) if (/recorded/.test(state)) fs.rmSync(workFile(commitment), { force: true });
   process.exitCode = answer.code ?? code;
   process.stdout.write((answer.text ?? JSON.stringify(line)) + '\\n');
 }
@@ -214,6 +234,11 @@ export class RecordBench {
     renameSync(join(this.answersFolder, file), join(away, file));
   }
 
+  /** The folder of what `send-entries` keeps of the entries that it still has work with. */
+  get senderWork(): string {
+    return join(this.bench.home, 'send-entry-sender', 'open');
+  }
+
   /** What the stand-in answers from now on. */
   answers(answers: Answers): void {
     writeFileSync(join(this.bench.root, 'answers.json'), JSON.stringify(answers));
@@ -254,9 +279,9 @@ export class RecordBench {
   /** Every file under the home folder with its bytes and the time of its last change, by its path with plain slashes. */
   files(): Record<string, string> {
     const under = readdirSync(this.bench.home, { recursive: true }).map((path) => join(this.bench.home, String(path)));
-    const plain = under.filter((path) => statSync(path).isFile()).sort();
+    const plain = under.filter((path) => lstatSync(path).isFile()).sort();
     return Object.fromEntries(
-      plain.map((path) => [relative(this.bench.home, path).replaceAll('\\', '/'), `${statSync(path).mtimeMs} ${readFileSync(path, 'latin1')}`]),
+      plain.map((path) => [relative(this.bench.home, path).replaceAll('\\', '/'), `${lstatSync(path).mtimeMs} ${readFileSync(path, 'latin1')}`]),
     );
   }
 

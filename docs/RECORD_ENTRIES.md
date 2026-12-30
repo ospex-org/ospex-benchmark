@@ -60,15 +60,23 @@ moves to `recording/ended/`, and no later pass works on the entry.
 `reason` is a name. The names that this command gives have a sentence beside them, in `says`. The others are by-hand's, and
 its README explains them. An entry that is recorded in the pass that sent it has no line for `sent`.
 
+An entry that was given to `send-entries` is followed to its end, also when it fails a check since, or when its file is
+gone. `send-entries` keeps it in its own folder from before the first transaction until its end, and each pass runs
+`send-entries` while an entry is there. Such an entry is not signed or given again. One end can stay unsaid: when this
+command was stopped after `send-entries` had proved it and before the line was kept, the next pass learns it by giving the
+entry again, and an entry that fails its check by then, or whose file is gone, is not given.
+
 `times` holds each time that is known: when the board was read (`read`), when the entry's file was written (`written`), when
 its signature was made (`signed`) and when it ends (`signatureEnds`), when `send-entries` started and ended (`sendStarted`,
-`sendEnded`), and the time of the block that proves the end (`block`). `noted` is when the line was made. None of these
-times makes this command refuse, halt or skip anything.
+`sendEnded`), and the time of the block that proves the end (`block`). `noted` is when the line was made. One that cannot
+be read is null. However early or late one is, this command refuses, halts and skips nothing for it. Two of them tell it
+something else: `sendStarted` is there once an entry was given to `send-entries`, and another `signatureEnds` means a new
+signature.
 
 An entry that is written within about twenty minutes of its game's start may not be recorded. The recorder takes nothing
 once a game has started, and such an entry ends as `not recorded`.
 
-An event that cannot be written to the disk is still printed, and the next pass prints it again.
+An event that cannot be written to the disk is still printed. A later pass that finds the same prints it again.
 
 The exit code is 0 when the pass ran to its end, whatever became of each entry. It is 0 too when another pass is running:
 the second one says so in a line and ends. It is 1 when the pass could not run.
@@ -106,12 +114,13 @@ It needs a system with `/usr/bin/flock`, so it runs on Linux. Elsewhere it says 
 [`record-entries.service`](../operations/record-entries.service) runs one pass, and
 [`record-entries.timer`](../operations/record-entries.timer) starts it every minute. Nothing here installs the two files.
 
-A pass with nothing open starts one program and reads the names in `answers/` and in `recording/ended/`. It asks the node
-nothing and writes nothing. Only those two lists grow with what was written before.
+A pass with nothing open starts one program and reads the names in `answers/`, in `recording/ended/` and in
+`send-entry-sender/open/`, where `send-entries` keeps what it still has work with. It asks the node nothing and writes
+nothing. Only the first two lists grow with what was written before.
 
 A new entry costs one run of `sign-entry`, one after the other. What a pass costs does not grow with the entries that an
 earlier pass did not get signed, as the next part says. While an entry that was signed or given to `send-entries` has no
-end, each pass runs `send-entries` once for all of them, and that asks the node.
+end, or `send-entries` has a file in `open/`, each pass runs `send-entries` once for all of them, and that asks the node.
 
 A run of `sign-entry` is stopped after 5 minutes and one of `send-entries` after 20. That is a stop of a run that hangs, and
 marks no entry as failed: the next pass goes on with the same entries. One that hangs while it signs holds up the rest of

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +23,7 @@ import {
   PROOF_TIME,
   RecordBench,
   TRANSACTION,
+  type Answers,
   type RecordEnd,
   type SendAnswer,
   type SignAnswer,
@@ -624,6 +625,105 @@ test('an entry whose run of send-entries was cut off, and that then fails its ch
     assert.deepEqual(bench.sentOnes(), [[HOME_ENTRY], []]);
   }));
 
+/** Kills a pass, in a process of its own, once something is there, and takes away the lock of the tests that it leaves. */
+async function killedOnce(bench: RecordBench, answers: Answers, what: string, isThere: () => boolean): Promise<void> {
+  bench.answers(answers);
+  const killed = bench.passInItsOwnProcess();
+  const end = ended(killed);
+  await until(what, isThere);
+  killed.kill('SIGKILL');
+  await end;
+  rmSync(join(bench.bench.home, 'recording', 'pass.lock.held'), { force: true });
+}
+
+const SENT = { state: 'sent' };
+
+/** How it comes that nothing here says that an entry was given to `send-entries`, which has it in its folder. */
+const NOT_NOTED: Record<string, (bench: RecordBench) => Promise<unknown>> = {
+  'the pass was killed while send-entries ran': (bench) =>
+    killedOnce(bench, { send: { keeps: true, holds: true } }, 'the entry in the folder of send-entries', () => existsSync(bench.senderWork) && readdirSync(bench.senderWork).length === 1),
+  'the file on the entry cannot be written': (bench) => {
+    mkdirSync(join(bench.bench.home, 'recording', `${HOME_ENTRY}.json`), { recursive: true });
+    bench.answers({ send: { keeps: true, each: SENT } });
+    return bench.pass();
+  },
+};
+
+/** How the entry then is one that no pass gives to `send-entries`. */
+const NOT_GIVEN_AGAIN: Record<string, (bench: RecordBench) => void> = {
+  'it fails its check': (bench) => bench.bench.lists([]),
+  'its file is gone, and there is no other': (bench) => bench.remove(`${HOME_ENTRY}.entry`),
+};
+
+for (const [lost, lose] of Object.entries(NOT_NOTED)) {
+  for (const [since, change] of Object.entries(NOT_GIVEN_AGAIN)) {
+    test(`an entry that send-entries still has is followed to its end, and is not signed or given again: ${lost}, and ${since}`, () =>
+      RecordBench.use([HOME_ENTRY], async (bench) => {
+        await lose(bench);
+        change(bench);
+        bench.answers({ send: { keeps: true, each: SENT } });
+        assert.deepEqual(gist(await bench.pass()), [[HOME_ENTRY, 'sent', null]]);
+        bench.answers({ send: { keeps: true } });
+        assert.deepEqual(gist(await bench.pass()), [[HOME_ENTRY, 'recorded', null]]);
+        assert.deepEqual(await bench.pass(), NOTHING);
+        assert.deepEqual([bench.sentOnes(), bench.signedFor()], [[[HOME_ENTRY], [], []], [HOME_ENTRY]]);
+      }));
+  }
+}
+
+test('send-entries is not run for its folder alone where that has no work: not for a file that a stop left in it, and not for an ended one', () =>
+  RecordBench.use([], async (bench) => {
+    const endedOnes = join(dirname(bench.senderWork), 'ended');
+    for (const folder of [bench.senderWork, endedOnes]) mkdirSync(folder, { recursive: true });
+    writeFileSync(join(bench.senderWork, `${'a'.repeat(64)}.json.0123456789abcdef.tmp`), '{');
+    writeFileSync(join(endedOnes, `${'b'.repeat(64)}.json`), '{}');
+    const files = bench.files();
+    assert.deepEqual(await bench.pass(), NOTHING);
+    assert.deepEqual([bench.files(), bench.calls()], [files, []]);
+  }));
+
+test('a folder of send-entries that cannot be read may hold work, so send-entries is run', () =>
+  RecordBench.use([], async (bench) => {
+    mkdirSync(dirname(bench.senderWork));
+    writeFileSync(bench.senderWork, '');
+    assert.deepEqual(await bench.pass(), NOTHING);
+    assert.deepEqual(bench.sentOnes(), [[]]);
+  }));
+
+const LINKS: Record<string, (bench: RecordBench) => string> = {
+  'to itself': (bench) => bench.entryPath(HOME_ENTRY),
+  'to a folder': (bench) => join(bench.bench.root, 'calls'),
+};
+
+for (const [where, targetOf] of Object.entries(LINKS)) {
+  test(`never an entry held back by one whose times cannot be read: a link ${where} has its own refusal, and every other one has its end`, () =>
+    RecordBench.use(THREE, async (bench) => {
+      bench.remove(`${HOME_ENTRY}.entry`);
+      symlinkSync(targetOf(bench), bench.entryPath(HOME_ENTRY), 'junction');
+      bench.answers({ send: { left: [{ ...LEFT, entry: AWAY_ENTRY, state: 'recorded', reason: null, block: PROOF }] } });
+      const end = await bench.pass();
+      assert.deepEqual([end.code, end.err, gistOf(end, HOME_ENTRY)], [0, [], [['refused', 'ENTRY_FILE']]]);
+      assert.deepEqual(recordedIn(end), [AWAY_ENTRY, ...without(HOME_ENTRY)].sort());
+      assert.equal(end.out.find(({ entry }) => entry === HOME_ENTRY)?.times.written, null);
+      assert.deepEqual([bench.signedFor(), bench.sentOnes()], [without(HOME_ENTRY), [without(HOME_ENTRY)]]);
+      assert.deepEqual(await bench.pass(), NOTHING);
+    }));
+}
+
+test('a time that no line can hold is null, and the file on its entry can still be read', () =>
+  RecordBench.use(THREE, async (bench) => {
+    const beyond = '999999999999';
+    const standsAs = (own: Record<string, unknown>): void => bench.answers({ sign: { [HOME_ENTRY]: { expiry: beyond } }, send: { entries: { [HOME_ENTRY]: own } } });
+    standsAs(WAITS);
+    const end = await bench.pass();
+    assert.deepEqual([gistOf(end, HOME_ENTRY), recordedIn(end)], [[['signed', null], ['waiting', 'SHORT_OF_POL']], without(HOME_ENTRY)]);
+    assert.deepEqual([bench.signed(HOME_ENTRY)?.expiry, end.out.find(({ entry }) => entry === HOME_ENTRY)?.times.signatureEnds], [beyond, null]);
+    assert.deepEqual(await bench.pass(), NOTHING);
+    standsAs({ block: { ...PROOF, time: beyond } });
+    const last = await bench.pass();
+    assert.deepEqual([gist(last), last.out[0]?.block?.time, last.out[0]?.times.block], [[[HOME_ENTRY, 'recorded', null]], beyond, null]);
+  }));
+
 test('what send-entries says of an entry with no file here, or of a file of its own, has its line once', () =>
   RecordBench.use(THREE, async (bench) => {
     const line = { reason: null, author: null, game: null, format: null, commitment: null, transactions: [], block: null };
@@ -817,19 +917,9 @@ test("the command itself: it holds the entries to this repo's own list of entran
 
 test('a pass that is killed while it signs or sends loses nothing: the next one signs what has no signature, and sends each entry', () =>
   RecordBench.use(THREE, async (bench) => {
-    const lock = join(bench.bench.home, 'recording', 'pass.lock.held');
-    const killedOnce = async (what: string, answers: Parameters<RecordBench['answers']>[0], isThere: () => boolean): Promise<void> => {
-      bench.answers(answers);
-      const killed = bench.passInItsOwnProcess();
-      const end = ended(killed);
-      await until(what, isThere);
-      killed.kill('SIGKILL');
-      await end;
-      rmSync(lock, { force: true });
-    };
-    await killedOnce('the second signature', { sign: { [MODEL_MONEYLINE]: { holds: true } } }, () => bench.signedFor().length === 2);
+    await killedOnce(bench, { sign: { [MODEL_MONEYLINE]: { holds: true } } }, 'the second signature', () => bench.signedFor().length === 2);
     assert.deepEqual([bench.signed(HOME_ENTRY)?.state, bench.signed(MODEL_MONEYLINE)], ['signed', null]);
-    await killedOnce('the run of send-entries', { send: { holds: true } }, () => bench.sentOnes().length === 1);
+    await killedOnce(bench, { send: { holds: true } }, 'the run of send-entries', () => bench.sentOnes().length === 1);
     bench.answers({});
     const { out } = await bench.pass();
     assert.deepEqual(out.map(({ event }) => event), THREE.map(() => 'recorded'));

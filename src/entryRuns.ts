@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { z } from 'zod';
+import { namesIn } from './agentsHome.js';
 import { accountLabel, NOT_STARTED, runByHand, STOPPED, type ByHandEnd, type ByHandSetup } from './byHandRun.js';
 import type { Said } from './entryCheck.js';
 import { parsedJson } from './parsedJson.js';
@@ -12,7 +13,9 @@ export const SEND_LIMIT_MS = 20 * 60_000;
 
 /** The account that sends every entry and pays for it. No entrant's account can have the same label. */
 export const SENDER = 'entry-sender';
-const SENDER_FOLDER = `send-${SENDER}`;
+const senderFolder = (home: string): string => join(home, `send-${SENDER}`);
+/** The folder in there, and the ending in it, of what `send-entries` keeps of each entry that it still has work with. */
+const WORK = { folder: 'open', ending: '.json' } as const;
 
 const NODE = 'POLYGON_RPC_URL';
 /** The variables that the two commands get as they are. */
@@ -110,6 +113,19 @@ export type SendEnd = { lines: (SendLine | null)[] } | { fault: RunFault };
 export const isAbout = ({ author, game, format }: { author: string; game: string; format: string }, said: Said): boolean =>
   author.toLowerCase() === said.author && game === String(said.game.id) && format === said.format;
 
+/**
+ * Whether `send-entries` may still have work that an earlier pass gave it. It keeps an entry in its own folder before it
+ * sends anything for it, and until that has its end, so this is also known where nothing else says that the entry was given.
+ * A folder that cannot be read may hold work.
+ */
+export function senderMayHaveWork(home: string): boolean {
+  try {
+    return namesIn(join(senderFolder(home), WORK.folder)).some((file) => file.endsWith(WORK.ending));
+  } catch {
+    return true;
+  }
+}
+
 const inSilence = (): void => undefined;
 
 /** Has the entrant's own account sign one entry. */
@@ -137,7 +153,7 @@ export async function runSendEntries(setup: ByHandSetup, entries: readonly Entry
       label: SENDER,
       args: entries.map(({ path }) => path),
       passwordSetting: 'OSPEX_SENDER_PASSWORD_FILE',
-      settings: { OSPEX_SENDER_STATE: join(setup.home, SENDER_FOLDER) },
+      settings: { OSPEX_SENDER_STATE: senderFolder(setup.home) },
       handedOn: ENTRY_SETTINGS,
     },
     inSilence,
