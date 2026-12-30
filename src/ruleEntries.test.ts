@@ -19,6 +19,7 @@ import {
   RULE_ADDRESSES,
   type League,
   type ListedGame,
+  type Listing,
 } from './testFixtures/picksBench.js';
 
 const PISTONS = '769';
@@ -138,11 +139,14 @@ test('never an entry written over: a later pass with another number leaves each 
 test('never an entry for a game that has started, by the clock or by the time of the read', () =>
   Bench.use(async (bench) => {
     const start = 1798416000;
+    const started = { code: 0, out: [], err: [`game "${CANADIENS}": Game ${CANADIENS} has started.`] };
+    bench.board = boardFetchedAt(start * 1000);
     bench.clock = () => start * 1000;
-    assert.deepEqual(await bench.run(['--game', CANADIENS]), { code: 0, out: [], err: [`game "${CANADIENS}": Game ${CANADIENS} has started.`] });
+    assert.deepEqual(await bench.run(['--game', CANADIENS]), started);
     bench.clock = () => CAPTURED_AT_MS;
-    bench.board.nhl[0] = page(changed('nhl', (listing) => (listing.block.time = String(start))));
-    assert.equal((await bench.run(['--game', CANADIENS])).out.length, 0);
+    const { value: listing } = bench.board.nhl[0]?.body as { value: Listing };
+    listing.block.time = String(start);
+    assert.deepEqual(await bench.run(['--game', CANADIENS]), started);
     assert.deepEqual(bench.entries(), {});
     bench.board = boardFetchedAt(start * 1000 - 1);
     bench.clock = () => start * 1000 - 1;
