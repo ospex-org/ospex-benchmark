@@ -3123,6 +3123,10 @@ MUTANTS = [
      "      if (typeof listed !== 'string') countFrom = Math.max(countFrom, Number(listed.block.time) * MS_PER_SECOND - count());\n",
      '',
      ['src/numberStands.test.ts', 'src/askTries.test.ts']),
+    ('M695-the-while-that-the-machine-is-asleep-is-in-no-count-of-a-run', 'src/runClock.ts',
+     'Math.round(uptime() * MS_PER_SECOND)',
+     'Math.floor(performance.now())',
+     ['src/runClock.test.ts', 'src/numberStands.test.ts']),
 ]
 
 

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import os from 'node:os';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { canonicalize, sha256Hex } from './canonical.js';
@@ -8,6 +10,7 @@ import type { Came } from './modelCall.js';
 import { MODELS } from './modelEntrants.js';
 import { readPrompt } from './promptFile.js';
 import { entryOf, keptAnswerOf, picksIn, publicName, readPublicRecord } from './publicRecord.js';
+import { timeUp } from './runClock.js';
 import {
   argvOf,
   ask,
@@ -144,8 +147,20 @@ class Scene {
     });
   }
 
+  /** Runs a case. The system is up for all the time that passes in it, and this process counts next to none of that, as when the machine is asleep. */
   static use(body: (scene: Scene) => Promise<void>): Promise<void> {
-    return Bench.use((bench) => body(new Scene(bench)));
+    return Bench.use(async (bench) => {
+      const scene = new Scene(bench);
+      const { uptime } = os;
+      Object.assign(os, { uptime: () => scene.now / SECOND });
+      syncBuiltinESMExports();
+      try {
+        await body(scene);
+      } finally {
+        Object.assign(os, { uptime });
+        syncBuiltinESMExports();
+      }
+    });
   }
 
   /** Lets time pass. The board then has a block of that time, with every number fetched at it. */
@@ -193,7 +208,7 @@ class Scene {
     const end = await ask(this.bench, argvOf(game, SEARCH, ...extra), {
       ...this.world,
       clock: () => this.bench.clock(),
-      count: () => this.now,
+      count: timeUp,
       call: async (text, key) => {
         await call(text, key);
         const turn = { number: sent.length, markets: marketsAsked(sent.at(-1)) };
@@ -623,13 +638,16 @@ for (const [name, { before, after }] of Object.entries(CLOCKS)) {
   });
 }
 
-for (const [name, step] of Object.entries({ 'set back an hour': -HOUR, 'set forward an hour': HOUR })) {
+/** How far a clock is set while the model answers, and how that run ends. A clock that is ahead makes every copy of the board look old, so the next run keeps the pick. */
+const STEPS = { 'set back an hour': { step: -HOUR, code: 0 }, 'set forward an hour': { step: HOUR, code: 1 } };
+for (const [name, { step, code }] of Object.entries(STEPS)) {
   test(`never a paid answer lost over a clock that is ${name} while the model answers: its pick is kept, and the seconds of its call are the true ones`, () =>
     Scene.use(async (scene) => {
       scene.only(PISTONS, 'total');
       const first = await scene.ask(PISTONS, { thinks: () => (scene.skew = step) });
       scene.skew = 0;
       const second = await scene.ask(PISTONS);
+      assert.deepEqual([first.code, first.err.filter((line) => line.startsWith('No '))], [code, []]);
       const ends = scene.records().map((record) => [record.tries[0]?.seconds, lastRead(record).end]);
       assert.deepEqual([first.sent.length, second.sent.length, ends, scene.entry(PISTONS, 'total') === null], [1, 0, [[CALL_TIME / SECOND, 'stood']], false]);
     }));
@@ -639,7 +657,7 @@ for (const [name, step] of Object.entries({ 'set back an hour': -HOUR, 'set forw
 const CLOCKS_OF_A_RUN: Record<string, readonly [number, number, number]> = {
   'a clock that is right': [0, 0, 0],
   'a clock an hour behind': [-HOUR, -HOUR, -HOUR],
-  'a clock that is set back an hour while the model answers': [0, 0, -HOUR],
+  'a clock that is set back an hour while the model answers and the machine is asleep': [0, 0, -HOUR],
   'a clock that is set back an hour between the read and the call': [0, -HOUR, -HOUR],
 };
 for (const [name, [atTheStart, afterTheRead, afterTheAnswer]] of Object.entries(CLOCKS_OF_A_RUN)) {

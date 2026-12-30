@@ -21,7 +21,7 @@ import { GAME_ID, marketsOf, pickPath } from './pickName.js';
 import { plannedGame, readListed, type Listed, type PlannedGame } from './plannedGame.js';
 import { readPrompt, type PromptFile } from './promptFile.js';
 import { marketSchema, type BoardGame } from './publicBoard.js';
-import { runClock, type RunClock, type Times } from './runClock.js';
+import { runClock, timeUp, type RunClock, type Times } from './runClock.js';
 import type { MarketKey } from './types.js';
 
 /** What an ask gets from outside, beside what one market does but the run's own reads: its lock on a file, the models' entrants and the folder of the prompts. */
@@ -245,7 +245,7 @@ const err = (line: string): void => printError(redactSecretsInJson(line));
 
 const entry = process.argv[1];
 if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
-  runAsk(process.argv.slice(2), { out, err, clock: Date.now, count: () => Math.floor(performance.now()), models: MODELS, prompts: PROMPTS, prices: readPrices(), call: callProvider, lock: kernelLock, entrants: ENTRANTS_FILE }).then(
+  runAsk(process.argv.slice(2), { out, err, clock: Date.now, count: timeUp, models: MODELS, prompts: PROMPTS, prices: readPrices(), call: callProvider, lock: kernelLock, entrants: ENTRANTS_FILE }).then(
     (code) => {
       process.exitCode = code;
     },

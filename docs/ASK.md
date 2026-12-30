@@ -69,10 +69,13 @@ change is the one from before the call: a number that went away and came back ha
 and the game has started, by the start that was last read, the answer is no pick, and its record keeps `not settled`.
 
 **The time in a run** is this machine's clock, and never less than what the run counts by itself: from the clock at its
-start, or from the block of a read where that is later, with the time that has gone by since. No change of the clock
-moves that count. So a clock that is behind, or is set back while a model answers, does not make an old copy of the board
-a fresh one. The time at which the answer came goes by the same count, and is kept with it: a later run reckons no age
-from before that.
+start, or from the block of a read where that is later, with the time that has gone by since. It takes that from the time
+that the system has been up. The while that the machine was asleep is in it, and no change of the clock moves it. So a
+clock that is behind, or is set back while a model answers, does not make an old copy of the board a fresh one. The time
+at which the answer came goes by the same count, and is kept with it: a later run reckons no age from before that.
+
+A virtual machine that its host pauses counts nothing of that while. If its clock is wrong then too, an old copy of the
+board can still pass for a fresh one there.
 
 The number on the board can itself be up to 186 seconds old. A move of that last while before the answer came can pass
 unseen.

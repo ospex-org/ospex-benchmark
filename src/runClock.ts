@@ -1,5 +1,9 @@
+import { uptime } from 'node:os';
 import { readListed, type Listed } from './plannedGame.js';
 import { MS_PER_SECOND } from './publicBoard.js';
+
+/** How long this system has been up, in whole milliseconds. Linux and Windows have the time in it that they were asleep, and no change of the clock moves it. */
+export const timeUp = (): number => Math.round(uptime() * MS_PER_SECOND);
 
 /** What a run knows of the time from outside: this machine's clock, in milliseconds, and a count of whole milliseconds that no change of that clock moves. */
 export interface Times {
