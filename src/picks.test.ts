@@ -15,8 +15,10 @@ import {
   ended,
   gameOf,
   lastPage,
+  OTHER_BLOCKS,
   page,
   until,
+  withMostDigits,
   type Call,
   type League,
   type Listing,
@@ -438,6 +440,34 @@ for (const { name, nba, why, requests } of NOT_READ) {
       assert.equal(bench.requests.length, requests);
     }));
 }
+
+for (const [name, change] of Object.entries(OTHER_BLOCKS)) {
+  test(`never a bet from a board whose block has another form than the chain's, on its page or on a line of the game: ${name}`, () =>
+    Bench.use(async (bench) => {
+      const refused = async (): Promise<void> => {
+        const { code, out, err } = await bench.pass(FAVORITE);
+        assert.deepEqual([code, out, bench.calls(), readdirSync(bench.picks)], [1, [], [], []]);
+        assert.deepEqual(err, ['The board was not read: nba: a page failed (its answer has another form). No free pick was decided.']);
+      };
+      bench.board.nba[0] = page(changed('nba', (listing) => (listing.block = change(listing.block))));
+      await refused();
+      for (const anchor of ['block', 'final'] as const) {
+        bench.board = boardWith('nba', BLAZERS_AT_PISTONS, (game) => {
+          const { page: linePage } = lineOf(game, 'spread');
+          assert.ok(linePage.shown);
+          linePage.value[anchor] = change(linePage.value[anchor]);
+        });
+        await refused();
+      }
+    }));
+}
+
+test('the control: a block whose number and time have the most digits is read, and the bet is asked as before', () =>
+  Bench.use(async (bench) => {
+    bench.board.nba[0] = page(changed('nba', (listing) => (listing.block = withMostDigits(listing.block))));
+    await bench.pass(FAVORITE);
+    assert.deepEqual(bench.calls().map(askedOf), [FIRST_ASKED]);
+  }));
 
 test('not read is not unlisted: a board read to its end without the game says that it is not on the board', () =>
   Bench.use(async (bench) => {

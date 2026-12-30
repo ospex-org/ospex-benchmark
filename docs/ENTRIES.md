@@ -2,8 +2,8 @@
 
 An entry is one pick on one market of one game, as the exact text that goes to the recorder contract. The three formats,
 with examples and a check that anyone can run, are in
-[`formats/` of ospex-recorder](https://github.com/ospex-org/ospex-recorder/tree/main/formats). This repo writes two of
-them: `ospex.rule-pick.v1` for the six rules, and `ospex.person-pick.v1` for a person.
+[`formats/` of ospex-recorder](https://github.com/ospex-org/ospex-recorder/tree/main/formats). This repo writes all of
+them: `ospex.model-pick.v1` for a model, `ospex.rule-pick.v1` for the six rules, and `ospex.person-pick.v1` for a person.
 
 Nothing here signs an entry or sends it.
 
@@ -43,6 +43,11 @@ entry.
 `yarn -s picks --game <id>` and `yarn -s picks --every-open-game` write the entries of the six rules: [`PICKS.md`](PICKS.md).
 A rule picks from the market's number and not from what our own book offers. Each market is decided alone, so one with no
 number holds back no other: its entries are written by the first pass that reads its number whole.
+
+## A model
+
+[`yarn -s ask`](ASK.md) writes an entry for each pick of an answer that it keeps. The entry is made from the ask's
+[public record](PUBLIC-RECORD.md) and from nothing else, and `asked.record` is that file's SHA-256. A trial has no entry.
 
 ## A person
 

@@ -8,11 +8,12 @@ import type { AskWorld } from './askMain.js';
 import { PROVIDER_KEY_VARS } from './config.js';
 import { PROVIDER } from './modelCall.js';
 import { MODELS } from './modelEntrants.js';
+import { fairChances } from './odds.js';
 import { readPrompt } from './promptFile.js';
-import type { BoardGame } from './publicBoard.js';
+import type { BoardBlock, BoardGame } from './publicBoard.js';
 import { ask, EACH_STRUCK_OUT, EVERY_KEY, KEYS, PART_OF_A_KEY, PLAIN, PROMPTS, scored, SEARCH, startEscaped, STRUCK_OUT, type AskEnd } from './testFixtures/askBench.js';
 import { pathsUsed } from './testFixtures/pathsUsed.js';
-import { Bench, capturedBoard, changed, ended, gameOf, page, type League, type Listing } from './testFixtures/picksBench.js';
+import { Bench, capturedBoard, changed, ended, gameOf, MOST_OF_A_TIME, OTHER_BLOCKS, page, withMostDigits, type League, type Listing } from './testFixtures/picksBench.js';
 import { namesIt, reachedFrom } from './testFixtures/sourceReader.js';
 
 const SOURCE = dirname(fileURLToPath(import.meta.url));
@@ -208,6 +209,13 @@ const NOT_MIRRORED = 'its two lines do not mirror each other';
 const NO_NUMBER = 'Expected number, received null';
 const NO_INSTANT = 'it is no time that can be read';
 
+/** A time that can be read, written with so many characters by the digits of its fraction. */
+const timeOf = (characters: number): string => {
+  const [before, after] = ['2026-12-28T00:00:00.', '+00:00'];
+  return `${before}${'0'.repeat(characters - before.length - after.length)}${after}`;
+};
+const TOO_LONG_A_TIME = timeOf(MOST_OF_A_TIME + 1);
+
 type Market = 'spread' | 'moneyline' | 'total';
 const GAME_OF_MARKET: Record<Market, [League, string]> = {
   spread: ['nba', BLAZERS_AT_PISTONS],
@@ -240,6 +248,9 @@ const NOT_WHOLE: [Market, Numbers, string][] = [
   ['spread', { pollCapturedAt: 1766860309000 }, 'pollCapturedAt: Expected string, received number'],
   ['total', { pollCapturedAt: 'yesterday' }, 'pollCapturedAt: Invalid datetime'],
   ['moneyline', { pollCapturedAt: '2026-12-28T00:00:00+99:00' }, `pollCapturedAt: ${NO_INSTANT}`],
+  ['spread', { changedAt: TOO_LONG_A_TIME }, 'changedAt: at most 40 characters'],
+  ['moneyline', { changedAt: TOO_LONG_A_TIME, pollCapturedAt: TOO_LONG_A_TIME }, 'changedAt: at most 40 characters; pollCapturedAt: at most 40 characters'],
+  ['total', { pollCapturedAt: TOO_LONG_A_TIME }, 'pollCapturedAt: at most 40 characters'],
   ['moneyline', { homeOddsAmerican: null }, `homeOddsAmerican: ${NO_NUMBER}`],
   ['moneyline', { awayOddsAmerican: 50 }, `awayOddsAmerican: ${NOT_A_PRICE}`],
   ['total', { overOddsAmerican: null }, `overOddsAmerican: ${NO_NUMBER}`],
@@ -293,6 +304,7 @@ const STILL_WHOLE: [Market, Numbers, unknown][] = [
   ['moneyline', { awayOddsAmerican: 2500, homeOddsAmerican: -10000 }, { price: { away: 2500, home: -10000 } }],
   ['total', { line: 218.1 }, { line: 218.1, price: { over: -110, under: -110 } }],
   ['total', { line: 0.1 }, { line: 0.1, price: { over: -110, under: -110 } }],
+  ['total', { changedAt: timeOf(MOST_OF_A_TIME), pollCapturedAt: timeOf(MOST_OF_A_TIME) }, { line: 218, price: { over: -110, under: -110 } }],
 ];
 
 for (const [market, change, expected] of STILL_WHOLE) {
@@ -333,9 +345,8 @@ for (const [name, change] of Object.entries(OUR_BOOK)) {
 }
 
 /**
- * Pairs of prices, and the two chances in thousandths. Of the last five, four end in a half that is rounded up, and come
- * out wrong when the two implied chances are worked as decimals. The last is a hair below a half, and comes out wrong
- * when it is worked in plain numbers.
+ * Pairs of prices, and the two chances in thousandths. Three end in a half that is rounded up, those of 150, 260 and -380,
+ * and come out wrong when the two implied chances are worked as decimals.
  */
 const CHANCES: [number, number, number, number][] = [
   [-120, 100, 523, 477],
@@ -346,6 +357,14 @@ const CHANCES: [number, number, number, number][] = [
   [150, -700, 263, 737],
   [260, -188, 313, 687],
   [-380, 140, 688, 312],
+  [100000, -100000, 1, 999],
+];
+
+/**
+ * The same of prices that are too far off for an entry, so that no market with one is asked. The first ends in a half
+ * that is rounded up. The second is a hair below a half, and comes out wrong when it is worked in plain numbers.
+ */
+const FAR_CHANCES: [number, number, number, number][] = [
   [99100, 12399900, 501, 499],
   [-99897, -3333233234, 499, 501],
 ];
@@ -363,6 +382,10 @@ test('the chances: the implied chance of each price that is shown less half of t
       assert.deepEqual([spread?.['chance'], total?.['chance']], [{ away: chance, home: other }, { over: chance, under: other }], `${away} ${home}`);
     }
   }));
+
+test('the chances of prices that are too far off for an entry are held to the same rule', () => {
+  for (const [away, home, first, second] of FAR_CHANCES) assert.deepEqual(fairChances(away, home), [first / 1000, second / 1000], `${away} ${home}`);
+});
 
 const impliedOf = (price: number): number => (price < 0 ? -price / (100 - price) : 100 / (100 + price));
 
@@ -480,7 +503,7 @@ test('a trial asks every market whose number is whole, and so does a draft: neit
     }
   }));
 
-test("under the agents' home a run opens the folder of the kept answers alone, and writes nothing there or elsewhere", () =>
+test("under the agents' home a run opens the folder of the kept answers and the entries alone, and writes nothing there or elsewhere", () =>
   Bench.use(async (bench) => {
     for (const folder of ['secrets', 'agents-keystores', `take-ospex-${SEARCH}`]) {
       mkdirSync(join(bench.home, folder));
@@ -490,7 +513,7 @@ test("under the agents' home a run opens the folder of the kept answers alone, a
     const tree = (): string[] => readdirSync(bench.root, { recursive: true }).map(String).sort();
     const before = tree();
     const used = await pathsUsed(bench.home, () => show(bench, BLAZERS_AT_PISTONS, SEARCH, over));
-    assert.deepEqual(used, [`answers/${SEARCH}.769.spread.json`, `answers/${SEARCH}.769.total.json`]);
+    assert.deepEqual(used, ['spread.entry', 'spread.json', 'total.entry', 'total.json'].map((name) => `answers/${SEARCH}.769.${name}`));
     assert.deepEqual([tree(), bench.requests, bench.calls()], [before, ['nba'], []]);
   }));
 
@@ -534,12 +557,27 @@ test('a game that the board does not give is not asked: absent, of another leagu
     assert.match(await said(BLAZERS_AT_PISTONS), /^The board was not read: nba: a page failed \(.*503.*\)\.$/);
   }));
 
+test("never an ask from a board whose block has another form than the chain's, and one with the most digits is asked as before", () =>
+  Bench.use(async (bench) => {
+    const before = await show(bench, BLAZERS_AT_PISTONS);
+    assert.equal(before.code, 0);
+    const withBlock = (change: (block: BoardBlock) => BoardBlock): Promise<AskEnd> => {
+      bench.board = capturedBoard();
+      changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (_, listing) => (listing.block = change(listing.block)));
+      return show(bench, BLAZERS_AT_PISTONS);
+    };
+    const refused = { code: 1, out: [], err: ['The board was not read: nba: a page failed (its answer has another form).'] };
+    for (const [name, change] of Object.entries(OTHER_BLOCKS)) assert.deepEqual(await withBlock(change), refused, name);
+    assert.deepEqual(await withBlock(withMostDigits), before);
+  }));
+
 const UNSEEN_FAULT = 'it holds a character that cannot be seen';
 const withTeams = (names: { home?: string; away?: string }) => (game: BoardGame): unknown =>
   (game.identity = { shown: true, value: { home: PISTONS_INPUT.home, away: PISTONS_INPUT.away, ...names } });
 /** The whole of what is said of a team's name that is not sent, which holds no part of the name. */
 const nameRefused = (side: string, why: string): RegExp =>
-  new RegExp(`^The board's entry of game 769 has another form \\(identity\\.value\\.${side}: ${why}\\)\\.$`);
+  new RegExp(`^The board's entry of game ${BLAZERS_AT_PISTONS} has another form \\(identity\\.value\\.${side}: ${why}\\)\\.$`);
+const MOST_OF_A_NAME = 60;
 
 /** Entries that cannot be read: each stops the ask, and leaves `picks` as it was. */
 const UNREADABLE: Record<string, { change: (game: BoardGame) => void; words: RegExp }> = {
@@ -548,7 +586,7 @@ const UNREADABLE: Record<string, { change: (game: BoardGame) => void; words: Reg
   'no teams': { change: (game) => delete game.identity, words: /another form \(identity: / },
   'teams that are not shown': { change: (game) => (game.identity = { shown: false, why: 'chain' }), words: /does not show the teams of game 769 \(chain\)/ },
   'a team with no name': { change: withTeams({ home: '' }), words: /another form \(identity\.value\.home: a name is not empty\)\.$/ },
-  'a name of 61 characters': { change: withTeams({ away: 'a'.repeat(61) }), words: nameRefused('away', 'at most 60 characters') },
+  'a name of 61 characters': { change: withTeams({ away: 'a'.repeat(MOST_OF_A_NAME + 1) }), words: nameRefused('away', 'at most 60 characters') },
   'a name with a line break': { change: withTeams({ home: 'Detroit\nPistons' }), words: nameRefused('home', UNSEEN_FAULT) },
   'a name with a mark that turns the reading direction': { change: withTeams({ away: 'Portland \u202eTrail Blazers' }), words: nameRefused('away', UNSEEN_FAULT) },
 };
@@ -565,13 +603,25 @@ for (const [name, { change, words }] of Object.entries(UNREADABLE)) {
     }));
 }
 
-test("a team's name is sent as the board writes it: at its most characters, and in the letters of any script", () =>
+test("a team's name is sent as the board writes it, at its most characters too; and never a game asked whose teams no entry can hold", () =>
   Bench.use(async (bench) => {
-    for (const [home, away] of [['a'.repeat(60), 'b'.repeat(60)], ["Žalgiris O'Néill", '山田 Имя']] as const) {
-      changeGame(bench, 'nba', BLAZERS_AT_PISTONS, withTeams({ home, away }));
-      const end = await show(bench, BLAZERS_AT_PISTONS);
-      assert.deepEqual([end.code, end.err, inputOf(end)], [0, [], { ...PISTONS_INPUT, home, away }]);
-    }
+    const [home, away] = ['~'.repeat(MOST_OF_A_NAME), "O' b".padEnd(MOST_OF_A_NAME, 'b')];
+    changeGame(bench, 'nba', BLAZERS_AT_PISTONS, withTeams({ home, away }));
+    const end = await show(bench, BLAZERS_AT_PISTONS);
+    assert.deepEqual([end.code, end.err, inputOf(end)], [0, [], { ...PISTONS_INPUT, home, away }]);
+    changeGame(bench, 'nba', BLAZERS_AT_PISTONS, withTeams({ home: "Žalgiris O'Néill", away: '山田 Имя' }));
+    const why = 'no entry can hold what the board says of it (game.away: it is not printable ASCII; game.home: it is not printable ASCII)';
+    const err = [...['spread', 'total'].map((market) => `The ${market} is not asked: ${why}.`), 'No market of game 769 is left to ask.'];
+    assert.deepEqual(await show(bench, BLAZERS_AT_PISTONS), { code: 1, out: [], err });
+  }));
+
+test('never a market asked whose number no entry can hold: it is left out with the reason, and the other one is asked', () =>
+  Bench.use(async (bench) => {
+    const over = scored(bench);
+    changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game) => Object.assign(numbersOf(game)['spread'] ?? {}, { awayOddsAmerican: 100001 }));
+    const end = await show(bench, BLAZERS_AT_PISTONS, SEARCH, over);
+    assert.deepEqual([end.code, end.err], [0, ['The spread is not asked: no entry can hold what the board says of it (price.away: it is not within 100000).']]);
+    assert.deepEqual(Object.keys(inputOf(end)['markets'] as object), ['total']);
   }));
 
 test('never a prompt sent changed: its text is its bytes, its SHA-256 is of them, and a file that is not UTF-8 is refused', () =>

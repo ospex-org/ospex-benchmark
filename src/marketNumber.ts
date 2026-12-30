@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { isAmericanPrice } from './odds.js';
-import { shown, type BoardGame, type SideName } from './publicBoard.js';
+import { MOST_OF_A_TIME, shown, type BoardGame, type SideName } from './publicBoard.js';
 import type { MarketKey } from './types.js';
 
 export const TICKS_PER_POINT = 10;
@@ -35,7 +35,8 @@ export const lineForm = z.number().safe().refine(isInTenths, 'it is not a whole 
 /** The line of a total. */
 export const totalForm = lineForm.refine((line) => line > 0, 'a total is above 0');
 export const priceForm = z.number().safe().refine(isAmericanPrice, 'it is not an American price');
-const instantForm = z.string().datetime({ offset: true }).transform((time) => Date.parse(time)).refine(Number.isFinite, 'it is no time that can be read');
+const writtenTime = z.string().datetime({ offset: true }).max(MOST_OF_A_TIME, `at most ${MOST_OF_A_TIME} characters`);
+const instantForm = writtenTime.transform((time) => Date.parse(time)).refine(Number.isFinite, 'it is no time that can be read');
 const times = { changedAt: instantForm, pollCapturedAt: instantForm };
 const writtenForm = z.object({ changedAt: z.string(), pollCapturedAt: z.string() });
 const teamPrices = { awayOddsAmerican: priceForm, homeOddsAmerican: priceForm };

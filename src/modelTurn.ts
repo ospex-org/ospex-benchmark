@@ -18,7 +18,8 @@ const EVENT_END = /(?:\r\n|\n|\r(?!\n)){2}/;
 /** How deep the provider's count may be nested. One that is nested without a bound could not be written to a file. */
 const MOST_NESTED = 20;
 
-const usageForm = z.record(z.string(), z.unknown()).refine((usage) => isNestedWithin(MOST_NESTED, usage));
+/** The provider's count: an object with fields of any name. The library's form of a record throws over one named `constructor`. */
+const usageForm = z.looseObject({}).refine((usage) => isNestedWithin(MOST_NESTED, usage));
 const errorForm = z.object({ type: z.literal('error'), error: z.object({ type: z.string(), message: z.string() }) });
 const pieceForm = z.object({ text: z.string().optional(), partial_json: z.string().optional(), thinking: z.string().optional() });
 const blockForm = pieceForm.extend({ type: z.string(), id: z.unknown(), name: z.unknown(), tool_use_id: z.unknown(), content: z.unknown() });
@@ -88,6 +89,9 @@ export interface BodyRead {
   bytes: number | null;
 }
 
+/** Why a turn gave no answer, in words of ours alone. */
+export const NO_ANSWER = ['http error', 'provider error', 'broke off', 'cut off', 'not finished', 'no text', 'not read', 'not checked'] as const;
+
 /** What one call to a model gave. */
 export interface Turn {
   /** The provider's id of the turn, and the model that it names. */
@@ -99,8 +103,9 @@ export interface Turn {
   searches: Search[];
   /** The last text of a finished turn, or null. */
   answer: string | null;
-  /** Why there is no finished answer, or null. */
+  /** Why there is no finished answer, or null: with what the provider said, and as one word of ours. */
   why: string | null;
+  noAnswer: (typeof NO_ANSWER)[number] | null;
 }
 
 /** Reads what came back of a call. Only a turn that the model finished gives an answer. */
@@ -109,7 +114,7 @@ export function readTurn(came: Came): Turn {
   const { id, model, usage, stop, error } = stream;
   const blocks = [...stream.blocks.values()];
   const answer = blocks.filter(({ type }) => type === TEXT).at(-1)?.text ?? '';
-  const why = whyUnfinished(came, stream, answer);
+  const { why, noAnswer } = whyUnfinished(came, stream, answer);
   const read = {
     blocks: blocks.map(({ type, text }) => ({ type: namedType(type), text })),
     stop,
@@ -117,8 +122,20 @@ export function readTurn(came: Came): Turn {
     passedOver: [...stream.passedOver].map(([type, count]) => ({ type, count })),
     bytes: stream.isRead ? null : Buffer.byteLength(came.body),
   };
-  return { id, model, usage, read, searches: searchesIn(blocks), answer: why === null ? answer : null, why: why === null ? null : plainLine(why) };
+  return { id, model, usage, read, searches: searchesIn(blocks), answer: why === null ? answer : null, why: why === null ? null : plainLine(why), noAnswer };
 }
+
+/** The turn of a call whose body could not be read, with why. */
+export const turnNotRead = ({ body }: Came, why: string): Turn => ({
+  id: null,
+  model: null,
+  usage: null,
+  read: { blocks: [], stop: null, error: null, passedOver: [], bytes: Buffer.byteLength(body) },
+  searches: [],
+  answer: null,
+  why,
+  noAnswer: 'not read',
+});
 
 function searchesIn(blocks: readonly Block[]): Search[] {
   const calls = blocks.filter(({ type, name }) => type === SEARCH.type && name === SEARCH.name);
@@ -142,13 +159,15 @@ interface Stream {
   isWhole: boolean;
 }
 
-function whyUnfinished({ status, broken }: Came, { hasEnd, isWhole, stop, error }: Stream, answer: string): string | null {
+function whyUnfinished({ status, broken }: Came, { hasEnd, isWhole, stop, error }: Stream, answer: string): { why: string | null; noAnswer: Turn['noAnswer'] } {
   const said = error === null ? null : `${error.type}: ${error.message}`;
-  if (status !== null && status !== HTTP_OK) return `the provider answered with HTTP ${status}${said === null ? '' : `, ${said}`}`;
-  if (said !== null) return `the provider ended the turn with ${said}`;
-  if (!hasEnd || !isWhole) return broken === null ? 'the answer stopped before the turn ended' : `the call broke off: ${broken}`;
-  if (stop !== FINISHED) return `the turn was not finished: ${stop}`;
-  return answer.trim() === '' ? 'the turn has no text' : null;
+  if (status !== null && status !== HTTP_OK) return { why: `the provider answered with HTTP ${status}${said === null ? '' : `, ${said}`}`, noAnswer: 'http error' };
+  if (said !== null) return { why: `the provider ended the turn with ${said}`, noAnswer: 'provider error' };
+  const isEnded = hasEnd && isWhole;
+  if (!isEnded && broken === null) return { why: 'the answer stopped before the turn ended', noAnswer: 'cut off' };
+  if (!isEnded) return { why: `the call broke off: ${broken}`, noAnswer: 'broke off' };
+  if (stop !== FINISHED) return { why: `the turn was not finished: ${stop}`, noAnswer: 'not finished' };
+  return answer.trim() === '' ? { why: 'the turn has no text', noAnswer: 'no text' } : { why: null, noAnswer: null };
 }
 
 function readStream(body: string): Stream {

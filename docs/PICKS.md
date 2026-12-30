@@ -107,7 +107,8 @@ no side market stops it.
 
 The board has one listing for each league. A listed game is used only where its league is the league that was
 asked. A listing that gives the game with another league counts as not read, and the other listings are still
-read.
+read. So does a page, or a game's entry, with a block that is not in the chain's form: a number and a time of at
+most 40 digits each, and a hash of `0x` and 64 hex digits in lower case.
 
 A market is offered only when the board shows it whole: the list of the game's markets is complete, all of
 them were read, and exactly one line has a price on both sides. Otherwise there is no bet on that market,
