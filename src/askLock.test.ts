@@ -12,10 +12,15 @@ const notOnLinux = { skip: process.platform === 'linux' ? 'this system has flock
 const RUNNING = 'Another ask of this entrant for this game is running.';
 const START_MS = Date.parse('2026-12-28T00:00:00Z');
 
-/** The time of each stopped ask that the newest record in a folder tells of, and what is said of its cost. */
-function toldIn(bench: Bench, folder: string): unknown {
+/** For each market the time of each stopped call that its newest record in a folder tells of, and what is said of its cost. */
+function toldIn(bench: Bench, folder: string): Record<string, unknown> {
   const records = join(bench.home, folder, 'records');
-  return readJson(join(records, readdirSync(records).sort().at(-1) ?? ''))['stoppedBefore'];
+  return Object.fromEntries(
+    readdirSync(records)
+      .sort()
+      .map((name) => readJson(join(records, name)))
+      .map(({ markets, stoppedBefore }) => [String(markets), stoppedBefore]),
+  );
 }
 const stoppedAt = (...times: number[]): unknown => times.map((at) => ({ at: new Date(at).toISOString(), cost: 'not known' }));
 
@@ -47,7 +52,7 @@ test('an ask that was stopped does not stop the next one, whose record tells of 
     await stop(bench, CAPTURED_AT_MS + 1000);
     for (const [at, told] of [[2000, stoppedAt(CAPTURED_AT_MS, CAPTURED_AT_MS + 1000)], [3000, []]] as const) {
       assert.equal((await ask(bench, argvOf(PISTONS), { ...over, clock: () => CAPTURED_AT_MS + at })).code, 1);
-      assert.deepEqual(toldIn(bench, 'answers'), told);
+      assert.deepEqual(toldIn(bench, 'answers'), { spread: told, total: told });
     }
   }));
 
@@ -61,7 +66,7 @@ test('an ask that is not made is told of by no record, and what was stopped befo
     await stop(bench, CAPTURED_AT_MS);
     await isNotMade();
     assert.equal((await ask(bench, argvOf(PISTONS), { ...over, call: provider(PISTONS_ANSWER).call })).code, 0);
-    assert.deepEqual(toldIn(bench, 'answers'), stoppedAt(CAPTURED_AT_MS));
+    assert.deepEqual(toldIn(bench, 'answers'), { spread: stoppedAt(CAPTURED_AT_MS), total: stoppedAt(CAPTURED_AT_MS) });
   }));
 
 test('two asks at once after one that was stopped: one goes on and tells of it, and one stops', () =>
@@ -71,7 +76,7 @@ test('two asks at once after one that was stopped: one goes on and tells of it, 
     await stop(bench, CAPTURED_AT_MS);
     const ends = await Promise.all([ask(bench, argvOf(PISTONS), over), ask(bench, argvOf(PISTONS), over)]);
     assert.deepEqual([ends.map(({ code }) => code).sort(), ends.flatMap(({ err }) => err), sent.length], [[0, 1], [RUNNING], 2]);
-    assert.deepEqual(toldIn(bench, 'answers'), stoppedAt(CAPTURED_AT_MS));
+    assert.deepEqual(toldIn(bench, 'answers'), { spread: stoppedAt(CAPTURED_AT_MS), total: stoppedAt(CAPTURED_AT_MS) });
   }));
 
 test('never a call when the times of the stopped asks cannot be read', () =>
@@ -114,5 +119,5 @@ test("the system's own lock, in processes of their own: one that is killed leave
     await Promise.all(ends);
 
     assert.equal((await ask(bench, argvOf(PISTONS), { lock: kernelLock, call: provider(PISTONS_ANSWER).call })).code, 0);
-    assert.deepEqual(toldIn(bench, 'trials'), stoppedAt(CAPTURED_AT_MS, CAPTURED_AT_MS));
+    assert.deepEqual(toldIn(bench, 'trials'), { spread: stoppedAt(CAPTURED_AT_MS, CAPTURED_AT_MS), total: [] });
   }));
