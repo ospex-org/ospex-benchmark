@@ -27,6 +27,9 @@ export interface MarketNumber {
   asWritten: { changedAt: string; pollCapturedAt: string };
 }
 
+/** What a market offers: its line and its two sides with their prices. */
+export type Offered = Pick<MarketNumber, 'lineTicks' | 'sides'>;
+
 const ticksOf = (line: number): number => Math.round(line * TICKS_PER_POINT);
 const isInTenths = (line: number): boolean => ticksOf(line) / TICKS_PER_POINT === line;
 
@@ -86,6 +89,25 @@ export function lineOf(market: MarketKey, { lineTicks }: MarketNumber): { away: 
   const line = lineTicks / TICKS_PER_POINT;
   if (market === 'moneyline') return null;
   return market === 'spread' ? { away: -line, home: line } : line;
+}
+
+/** A market, its line in points and its two prices, as an entry holds them. */
+export type HeldNumber =
+  | { market: 'moneyline'; price: { away: number; home: number } }
+  | { market: 'spread'; line: { home: number }; price: { away: number; home: number } }
+  | { market: 'total'; line: number; price: { over: number; under: number } };
+
+/** What the market offered, from what an entry holds of it. */
+export function offeredIn(held: HeldNumber): Offered {
+  if (held.market === 'total') {
+    const { over, under } = held.price;
+    return { lineTicks: ticksOf(held.line), sides: [{ side: 'over', price: over }, { side: 'under', price: under }] };
+  }
+  const { away, home } = held.price;
+  return {
+    lineTicks: held.market === 'spread' ? ticksOf(held.line.home) : MONEYLINE_TICKS,
+    sides: [{ side: 'away', price: away }, { side: 'home', price: home }],
+  };
 }
 
 /** A market's two American prices, each under its side. */

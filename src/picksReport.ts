@@ -1,6 +1,8 @@
+import { accountLabel } from './byHandRun.js';
+import { parsedJson } from './parsedJson.js';
 import { decisionOf, pickPath, type PickFile, type PickName } from './pickFile.js';
 import type { SideName } from './publicBoard.js';
-import { accountLabel, parsedJson, shortfallOf, STAKE, takeStateFolder, type TakeEnding } from './takeRun.js';
+import { shortfallOf, STAKE, takeStateFolder, type TakeEnding } from './takeRun.js';
 import type { MarketKey } from './types.js';
 
 /**

@@ -401,7 +401,8 @@ export class Bench {
     return readFileSync(join(this.root, LIMITS_FILE), 'utf8').trimEnd().split('\n');
   }
 
-  private start(script: string, argv: string[], stdin: 'ignore' | 'pipe' = 'ignore'): ChildProcess {
+  /** A program of this repo in a process of its own, with this bench's environment and time. */
+  start(script: string, argv: string[], stdin: 'ignore' | 'pipe' = 'ignore'): ChildProcess {
     return spawn(process.execPath, ['--import', 'tsx', script, ...argv], {
       cwd: REPO,
       env: { ...process.env, PICKS_CLOCK_MS: String(this.clock()), ...this.settings() },

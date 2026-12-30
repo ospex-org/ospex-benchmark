@@ -83,8 +83,11 @@ export function heldText(form: z.ZodTypeAny, value: unknown): string {
 
 const secondsOf = (ms: number): number => Math.floor(ms / MS_PER_SECOND);
 
+/** The ending of an entry's file. */
+export const ENTRY_ENDING = '.entry';
+
 /** The name of an entry's file, which holds its bytes and nothing else. */
-export const entryName = (pick: PickName): string => `${decisionOf(pick)}.entry`;
+export const entryName = (pick: PickName): string => `${decisionOf(pick)}${ENTRY_ENDING}`;
 
 const entryPath = (home: string, pick: PickName): string => join(answersFolder(home), entryName(pick));
 

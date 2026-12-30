@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { replaceFile } from './durableFile.js';
-import { parsedJson } from './takeRun.js';
+import { parsedJson } from './parsedJson.js';
 
 const FAILURES_FILE = 'pass.failures';
 const INDENT = 2;

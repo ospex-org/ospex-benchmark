@@ -1,11 +1,12 @@
-import { mkdirSync, statSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { agentsHome, answersFolder, HOME_NOT_THERE, isFolder } from './agentsHome.js';
+import { answersFolder, isFolder } from './agentsHome.js';
 import { decideBaselines } from './baselinePicks.js';
 import { BASELINE_RULES_LEAGUES, BASELINE_RULES_PARTICIPANTS, BaselineRulesError } from './baselineRules.js';
-import { DEFAULT_OSPEX_API_URL, describeError, describeErrorWithStack, envValue, PROVIDER_KEY_VARS } from './config.js';
+import { homeFolder, mainOfByHand, namingSettings, NOTHING_RUN, openLock, PassStopped, refuseProviderKeys, withoutValues } from './byHandPass.js';
+import { DEFAULT_OSPEX_API_URL, describeError, describeErrorWithStack, envValue } from './config.js';
 import { printError, printLine } from './console.js';
 import { OWNER_ONLY_FOLDER } from './durableFile.js';
 import { ENTRANTS_FILE, readEntrants } from './entrants.js';
@@ -39,9 +40,7 @@ export interface PicksWorld {
 const EVERY_OPEN_GAME = 'every-open-game';
 const USAGE = `usage: yarn -s picks [--bet] --game <id> [--entrant <entrant>], or yarn -s picks [--bet] --${EVERY_OPEN_GAME}`;
 const SETTING_NAMES = ['OSPEX_AGENTS_HOME', 'OSPEX_TAKE_MAIN', 'OSPEX_API_URL', ...HANDED_ON];
-const NOTHING_RUN = 'Nothing was run.';
 const PICKS_FOLDER = 'picks';
-const LOCK_FILE = 'pass.lock';
 const DONE = 0;
 const NOT_DONE = 1;
 
@@ -49,11 +48,6 @@ const NAMED_ENTRANTS: readonly string[] = [...BASELINE_RULES_PARTICIPANTS, ...MO
 
 /** The form of a decision's name that `take` reads. */
 const DECISION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-
-const LOCK_REFUSED = {
-  busy: `Another pass is running under this OSPEX_AGENTS_HOME. ${NOTHING_RUN}`,
-  unsupported: `This system gives no kernel lock through /usr/bin/flock. ${NOTHING_RUN}`,
-} as const;
 
 interface OneGame {
   game: string;
@@ -72,9 +66,6 @@ interface Settings {
   main: string;
 }
 
-/** A pass that cannot go on: what it says, once everything before it was said. */
-class PassStopped extends Error {}
-
 /** A pick whose file could not be written: what was left undone for it. */
 class PickStopped extends Error {}
 
@@ -91,17 +82,17 @@ interface Manner {
  */
 export async function runPicks(argv: readonly string[], given: PicksWorld): Promise<number> {
   let world = given;
-  let lock: FileLock | null = null;
+  let lock: ReturnType<typeof openLock> | null = null;
   try {
-    refuseProviderKeys();
+    refuseProviderKeys('picks');
     const { games, bet } = readArguments(argv);
-    if (games === EVERY_OPEN_GAME) world = withoutValues(given);
+    if (games === EVERY_OPEN_GAME) world = withoutValues(SETTING_NAMES, given);
     if (!bet) {
       await writeEntries(games, world);
       return DONE;
     }
     const settings = readSettings();
-    lock = openLock(world, settings.picks);
+    lock = openLock(world.lock, settings.home, PICKS_FOLDER);
     await (games === EVERY_OPEN_GAME ? passOverEveryGame(settings, world) : passOverOneGame(games, settings, world));
     return DONE;
   } catch (error) {
@@ -110,34 +101,8 @@ export async function runPicks(argv: readonly string[], given: PicksWorld): Prom
     else world.err(describeErrorWithStack(error));
     return NOT_DONE;
   } finally {
-    if (lock !== null && typeof lock === 'object') lock.release();
+    lock?.release();
   }
-}
-
-function refuseProviderKeys(): void {
-  const held = PROVIDER_KEY_VARS.filter((name) => envValue(name) !== undefined);
-  if (held.length === 0) return;
-  throw new PassStopped(
-    `picks does not run with a provider's key in its environment. Run it from one without ${held.join(', ')}. ${NOTHING_RUN}`,
-  );
-}
-
-/** The same world, in whose lines each setting's name stands in the place of its value. */
-function withoutValues(world: PicksWorld): PicksWorld {
-  return { ...world, out: (line) => world.out(namingSettings(line)), err: (line) => world.err(namingSettings(line)) };
-}
-
-/**
- * A line with each setting's name in the place of its value, as the value is or as JSON writes it. The longest
- * goes first: one may hold another.
- */
-function namingSettings(line: string): string {
-  const values = SETTING_NAMES.flatMap((name) => {
-    const value = envValue(name);
-    return value === undefined ? [] : [value, JSON.stringify(value).slice(1, -1)].map((text) => ({ name, text }));
-  });
-  values.sort((a, b) => b.text.length - a.text.length);
-  return values.reduce((named, { name, text }) => named.replaceAll(text, `[${name}]`), line);
 }
 
 function readArguments(argv: readonly string[]): Asked {
@@ -176,36 +141,14 @@ function readFlags(argv: readonly string[]): { flags: { game: string; entrant: s
   return { flags: { game, entrant }, bet };
 }
 
-function homeFolder(): string {
-  const home = agentsHome();
-  if (home === null) throw new PassStopped(`${HOME_NOT_THERE} ${NOTHING_RUN}`);
-  return home;
-}
-
 function readSettings(): Settings {
   const home = homeFolder();
-  const main = envValue('OSPEX_TAKE_MAIN');
-  if (main === undefined || !isAbsolute(main) || !isFile(main)) {
-    throw new PassStopped(`OSPEX_TAKE_MAIN must be the full path of by-hand's built main.js. ${NOTHING_RUN}`);
-  }
+  const main = mainOfByHand();
   const picks = join(home, PICKS_FOLDER);
   if (!isFolder(picks)) {
     throw new PassStopped(`The folder ${PICKS_FOLDER} is missing under OSPEX_AGENTS_HOME. This program does not make it. ${NOTHING_RUN}`);
   }
   return { home, picks, main };
-}
-
-const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() === true;
-
-function openLock(world: PicksWorld, picks: string): FileLock {
-  let lock: FileLock;
-  try {
-    lock = world.lock(join(picks, LOCK_FILE));
-  } catch {
-    throw new PassStopped(`The file ${LOCK_FILE} in the folder ${PICKS_FOLDER} cannot be opened. ${NOTHING_RUN}`);
-  }
-  if (typeof lock === 'string') throw new PassStopped(LOCK_REFUSED[lock]);
-  return lock;
 }
 
 const picksOf = (game: string, entrants: readonly string[]): PickName[] =>
@@ -279,7 +222,7 @@ async function overOpenGames(folder: string, world: PicksWorld, visit: (game: Op
   if (pages === 0) throw new PassStopped(`The board was not read: ${gaps.map(({ what, why }) => `${what}: ${why}`).join('; ')}. ${NOTHING_RUN}`);
 
   const failures = new PassFailures(folder);
-  const note = (failure: string): boolean => failures.note(namingSettings(failure));
+  const note = (failure: string): boolean => failures.note(namingSettings(SETTING_NAMES, failure));
   const fail = (what: string, why: string): void => {
     const line = `${what}: ${why}`.replace(/[\s\p{Cc}]+/gu, ' ');
     if (note(line)) world.err(line);

@@ -1,0 +1,356 @@
+import assert from 'node:assert/strict';
+import type { ChildProcess } from 'node:child_process';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { EntrantRow } from '../entrants.js';
+import type { FileLock } from '../kernelGuard.js';
+import { MODEL_ENTRANTS } from '../modelEntrants.js';
+import { runRecordEntries } from '../recordEntriesMain.js';
+import { Bench, CAPTURED_AT_MS, EVERY_ROW, fileLock, TEST_AUTHOR, type Call } from './picksBench.js';
+
+const SOURCE = fileURLToPath(new URL('../', import.meta.url));
+const ASKS = fileURLToPath(new URL('../../fixtures/public-asks/', import.meta.url));
+const ASKED = 'made-up-model';
+const LONG_LIMIT_MS = 60_000;
+const POLL_MS = 20;
+
+/** The entrant of a model that the cases use. Its made-up asks stand under the address of the formats' examples. */
+export const MODEL = MODEL_ENTRANTS[0] as string;
+
+/** The game of the captured board in which both the six rules and the made-up model have entries, with its two markets. */
+export const GAME = '778';
+/** Its two entries of the model. */
+export const MODEL_ENTRIES = [`${MODEL}.${GAME}.moneyline`, `${MODEL}.${GAME}.total`];
+/** One entry of a rule in it. */
+export const HOME_ENTRY = `baseline-home.${GAME}.moneyline`;
+export const OVER_ENTRY = `baseline-over.${GAME}.total`;
+
+/** The list of entrants of these cases: the six rules, and the model in the place of the person. */
+export const ROWS: readonly EntrantRow[] = [
+  ...EVERY_ROW.filter(({ address }) => address !== TEST_AUTHOR),
+  { entrant: MODEL, address: TEST_AUTHOR, first: 1, last: null },
+];
+
+/** The end of a made-up signature, in seconds, and a later one: the starts of a made-up game. */
+export const FIRST_END = '1798412400';
+export const LATER_END = '1798416000';
+/** The block of a made-up proof, and its time as a line has it. */
+export const PROOF = { number: '99800000', hash: `0x${'b1'.repeat(32)}`, time: '1798400000' };
+export const PROOF_TIME = new Date(Number(PROOF.time) * 1000).toISOString();
+/** A made-up transaction. */
+export const TRANSACTION = `0x${'7a'.repeat(32)}`;
+
+/** How the stand-in answers one command: a text in the place of its line, another exit code, words on stderr, an end that does not come. */
+interface Answer {
+  text?: string;
+  code?: number;
+  words?: string;
+  holds?: boolean;
+}
+
+/** How the stand-in for `sign-entry` answers for one entry. Without anything it signs it. */
+export interface SignAnswer extends Answer {
+  refusal?: string;
+  expiry?: string;
+  /** Fields of its line that differ, and other bytes that it puts in the entry's file as someone else would; null takes the file away. */
+  over?: Record<string, unknown>;
+  writes?: string | null;
+}
+
+/**
+ * How the stand-in for `send-entries` answers: fields of the result, of each entry's line by its name, and lines of entries
+ * that it was not given. With `keeps` it has those from its own folder, where it keeps each entry until that is proved, as
+ * `send-entries` does. With `movesFirst` the proved ones leave that folder also in a run whose end does not come.
+ */
+export interface SendAnswer extends Answer {
+  keeps?: boolean;
+  movesFirst?: boolean;
+  over?: Record<string, unknown>;
+  each?: Record<string, unknown>;
+  entries?: Record<string, Record<string, unknown> | string | null>;
+  left?: Record<string, unknown>[];
+}
+
+export interface Answers {
+  sign?: Record<string, SignAnswer>;
+  send?: SendAnswer;
+}
+
+/** Names every entry that has no answer of its own. */
+export const EACH = '*';
+
+const STAND_IN = `
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+const argv = process.argv.slice(2);
+const [command, label, ...rest] = argv;
+const files = rest.slice(0, rest.indexOf('--keystores'));
+const folder = path.join(__dirname, 'calls');
+const number = fs.readdirSync(folder).length;
+const beside = path.join(__dirname, 'call.new');
+fs.writeFileSync(beside, JSON.stringify({ execArgv: process.execArgv, argv, env: process.env, kept: null }));
+fs.renameSync(beside, path.join(folder, String(number).padStart(4, '0') + '.json'));
+const answers = JSON.parse(fs.readFileSync(path.join(__dirname, 'answers.json'), 'utf8'));
+const nameOf = (file) => path.basename(file, '.entry');
+const hashOf = (text) => createHash('sha256').update(text).digest('hex');
+const read = (file) => {
+  const text = fs.readFileSync(file, 'utf8');
+  const { author, game, format } = JSON.parse(text);
+  return { text, author: '0x' + author.slice(2).toUpperCase(), game: String(game.id), format, commitment: '0x' + hashOf('commitment ' + text) };
+};
+function sign() {
+  const [file] = files;
+  const answer = (answers.sign ?? {})[nameOf(file)] ?? (answers.sign ?? {})['${EACH}'] ?? {};
+  const said = { author: null, game: null, format: null, commitment: null, expiry: null, signature: null, block: null };
+  if (answer.refusal !== undefined) return { answer, code: 1, line: { state: 'refused', refusal: answer.refusal, ...said, ...answer.over } };
+  const { text, ...entry } = read(file);
+  const expiry = answer.expiry ?? '${FIRST_END}';
+  const signature = '0x' + (hashOf(text + expiry).repeat(3)).slice(0, 130);
+  if (answer.writes === null) fs.rmSync(file);
+  else if (answer.writes !== undefined) fs.writeFileSync(file, answer.writes);
+  const block = { number: '99793900', hash: '0x' + 'ab'.repeat(32), time: '1798396400' };
+  return { answer, code: 0, line: { state: 'signed', refusal: null, ...entry, expiry, signature, block, ...answer.over } };
+}
+const workFile = (commitment) => path.join(process.env.OSPEX_SENDER_STATE, 'open', commitment + '.json');
+function moveProved() {
+  const endedOnes = path.join(process.env.OSPEX_SENDER_STATE, 'ended');
+  fs.mkdirSync(endedOnes, { recursive: true });
+  for (const { state, commitment } of line.entries) {
+    if (/recorded/.test(state) && fs.existsSync(workFile(commitment))) fs.renameSync(workFile(commitment), path.join(endedOnes, commitment + '.json'));
+  }
+}
+function keptOnes() {
+  const work = path.dirname(workFile(''));
+  return fs.existsSync(work) ? fs.readdirSync(work).sort().map((file) => JSON.parse(fs.readFileSync(path.join(work, file), 'utf8'))) : [];
+}
+function send() {
+  const answer = answers.send ?? {};
+  const own = answer.entries ?? {};
+  const lineOf = (name, entry) => {
+    if (typeof own[name] === 'string' || own[name] === null) return own[name];
+    const line = { entry: name, state: 'recorded', reason: null, ...entry, transactions: ['${TRANSACTION}'], block: ${JSON.stringify(PROOF)} };
+    const over = { ...answer.each, ...own[name] };
+    if (over.state !== undefined && !/recorded/.test(over.state) && over.block === undefined) over.block = null;
+    return { ...line, ...over };
+  };
+  const before = answer.keeps ? keptOnes().filter(({ name }) => !files.map(nameOf).includes(name)) : [];
+  const given = files.map((file) => {
+    const { text, ...entry } = read(file);
+    const name = nameOf(file);
+    if (answer.keeps) {
+      fs.mkdirSync(path.dirname(workFile('')), { recursive: true });
+      fs.writeFileSync(workFile(entry.commitment), JSON.stringify({ name, entry }));
+    }
+    return lineOf(name, entry);
+  });
+  const left = answer.left ?? before.map(({ name, entry }) => lineOf(name, entry));
+  const result = { state: 'done', refusal: null, sender: '0x' + '9'.repeat(40), complete: true, entries: [...given, ...left], ...answer.over };
+  return { answer, code: { done: 0, refused: 1, stopped: 2 }[result.state], line: result };
+}
+const { answer, code, line } = command === 'sign-entry' ? sign() : command === 'send-entries' ? send() : { answer: {}, code: 9, line: {} };
+if (answer.words !== undefined) process.stderr.write(answer.words + '\\n');
+function end() {
+  if (answer.keeps) moveProved();
+  process.exitCode = answer.code ?? code;
+  process.stdout.write((answer.text ?? JSON.stringify(line)) + '\\n');
+}
+function wait() {
+  if (fs.existsSync(path.join(__dirname, 'release'))) end();
+  else setTimeout(wait, ${POLL_MS});
+}
+if (answer.movesFirst) moveProved();
+if (answer.holds) {
+  setTimeout(() => process.exit(9), ${LONG_LIMIT_MS}).unref();
+  wait();
+} else end();
+`;
+
+/** One line that a pass printed. */
+export interface Line {
+  entry: string;
+  event: string;
+  reason: string | null;
+  says: string | null;
+  transactions: string[];
+  block: Record<string, string> | null;
+  times: Record<string, string | null>;
+}
+
+/** How one pass ended, and what it wrote. */
+export interface RecordEnd {
+  code: number;
+  out: Line[];
+  err: string[];
+}
+
+interface Over {
+  argv?: string[];
+  lock?: (path: string) => FileLock;
+  signLimitMs?: number;
+  sendLimitMs?: number;
+}
+
+/** What became of an entry in a pass, in short: its name, the event, and the reason or null. */
+export const gist = ({ out }: RecordEnd): [string, string, string | null][] => out.map(({ entry, event, reason }) => [entry, event, reason]);
+
+/** What became of one entry in a pass, in short. */
+export const gistOf = (end: RecordEnd, name: string): [string, string | null][] =>
+  gist(end).flatMap(([entry, event, reason]): [string, string | null][] => (entry === name ? [[event, reason]] : []));
+
+/** A bench of the picks whose home folder has entries that our own producers wrote, with a stand-in for the two commands of by-hand on entries. */
+export class RecordBench {
+  readonly answersFolder: string;
+  /** What the pass says of the time, in milliseconds. */
+  clock = (): number => CAPTURED_AT_MS;
+  /** What the pass draws for an entry, from 0 to below 1. */
+  lot = (): number => 0;
+
+  private constructor(readonly bench: Bench) {
+    this.answersFolder = join(bench.home, 'answers');
+  }
+
+  /** Runs a case on a bench of its own with these entries alone, and takes the bench away after it. */
+  static async use(names: readonly string[], body: (bench: RecordBench) => Promise<void>): Promise<void> {
+    await Bench.use(async (bench) => {
+      const own = new RecordBench(bench);
+      await own.makeEntries(names);
+      writeFileSync(bench.main, STAND_IN);
+      own.answers({});
+      await body(own);
+    });
+  }
+
+  /** Has the rules' own command and a made-up ask write every entry of the games in these names, and leaves the ones that are named. */
+  private async makeEntries(names: readonly string[]): Promise<void> {
+    this.bench.lists(ROWS);
+    const games = [...new Set(names.map((name) => name.split('.')[1] ?? ''))];
+    for (const game of games) assert.equal((await this.bench.run(['--game', game])).code, 0);
+    mkdirSync(join(this.answersFolder, 'public'), { recursive: true });
+    for (const file of readdirSync(ASKS).filter((each) => games.some((game) => each.startsWith(`${ASKED}.${game}.`)))) {
+      const folder = file.endsWith('.entry') ? this.answersFolder : join(this.answersFolder, 'public');
+      copyFileSync(join(ASKS, file), join(folder, file.replace(ASKED, MODEL)));
+    }
+    for (const name of Object.keys(this.entries()).filter((each) => !names.includes(each))) this.remove(`${name}.entry`);
+    assert.deepEqual(Object.keys(this.entries()).sort(), [...names].sort());
+  }
+
+  /** Takes a file out of the folder of the entries, as a person does. */
+  remove(file: string): void {
+    const away = join(this.bench.root, 'away');
+    mkdirSync(away, { recursive: true });
+    renameSync(join(this.answersFolder, file), join(away, file));
+  }
+
+  /** One of the two folders of what `send-entries` keeps: of the entries that it still has work with, or of the proved ones. */
+  senderFolder(folder: 'open' | 'ended'): string {
+    return join(this.bench.home, 'send-entry-sender', folder);
+  }
+
+  /** How many entries are in each of the two, the ones with work first. */
+  senderHas(): [number, number] {
+    const inFolder = (folder: 'open' | 'ended'): number => (existsSync(this.senderFolder(folder)) ? readdirSync(this.senderFolder(folder)).length : 0);
+    return [inFolder('open'), inFolder('ended')];
+  }
+
+  /** What the stand-in answers from now on. */
+  answers(answers: Answers): void {
+    writeFileSync(join(this.bench.root, 'answers.json'), JSON.stringify(answers));
+  }
+
+  /** Every entry that is kept, by its name without the ending. */
+  entries(): Record<string, string> {
+    return Object.fromEntries(Object.entries(this.bench.entries()).map(([file, text]) => [file.replace(/\.entry$/, ''), text]));
+  }
+
+  entryPath(name: string): string {
+    return join(this.answersFolder, `${name}.entry`);
+  }
+
+  signedPath(name: string): string {
+    return join(this.answersFolder, `${name}.signed`);
+  }
+
+  /** The line beside an entry, or null where there is none. */
+  signed(name: string): Record<string, unknown> | null {
+    return existsSync(this.signedPath(name)) ? (JSON.parse(readFileSync(this.signedPath(name), 'utf8')) as Record<string, unknown>) : null;
+  }
+
+  /** Puts a value in the place of a field of an entry, in the one way that an entry is written. */
+  change(name: string, from: string, to: string): void {
+    const text = readFileSync(this.entryPath(name), 'utf8');
+    assert.equal(text.split(from).length, 2, `${from} is there once in ${name}`);
+    writeFileSync(this.entryPath(name), text.replace(from, () => to));
+  }
+
+  /** What is kept of an entry, whether it has a proved end or not. */
+  note(name: string): { entry: string; olderSignatures: Record<string, unknown>[]; events: Line[] } {
+    const file = [join('ended', `${name}.json`), `${name}.json`].map((path) => join(this.bench.home, 'recording', path)).find((path) => existsSync(path));
+    assert.ok(file, `there is a file of ${name}`);
+    return JSON.parse(readFileSync(file, 'utf8')) as ReturnType<RecordBench['note']>;
+  }
+
+  /** Every file under the home folder with its bytes and the time of its last change, by its path with plain slashes. */
+  files(): Record<string, string> {
+    const under = readdirSync(this.bench.home, { recursive: true }).map((path) => join(this.bench.home, String(path)));
+    const plain = under.filter((path) => lstatSync(path).isFile()).sort();
+    return Object.fromEntries(
+      plain.map((path) => [relative(this.bench.home, path).replaceAll('\\', '/'), `${lstatSync(path).mtimeMs} ${readFileSync(path, 'latin1')}`]),
+    );
+  }
+
+  /** The files of the entries alone. */
+  private entryFiles(): Record<string, string> {
+    return Object.fromEntries(Object.entries(this.files()).filter(([path]) => path.endsWith('.entry')));
+  }
+
+  /** One pass in this process. After each one the files of the entries are held to what they were before it, unless the stand-in wrote in one. */
+  async pass({ argv = [], lock = fileLock, signLimitMs = LONG_LIMIT_MS, sendLimitMs = LONG_LIMIT_MS }: Over = {}): Promise<RecordEnd> {
+    const out: string[] = [];
+    const err: string[] = [];
+    const before = this.entryFiles();
+    const code = await this.bench.within(() =>
+      runRecordEntries(argv, {
+        out: (line) => out.push(line),
+        err: (line) => err.push(line),
+        lock,
+        signLimitMs,
+        sendLimitMs,
+        clock: () => this.clock(),
+        lot: () => this.lot(),
+        entrants: this.bench.entrants,
+      }),
+    );
+    if (!readFileSync(join(this.bench.root, 'answers.json'), 'utf8').includes('"writes"')) assert.deepEqual(this.entryFiles(), before);
+    return { code, out: out.map((line) => JSON.parse(line) as Line), err };
+  }
+
+  /** Every run of the stand-in so far. */
+  calls(): Call[] {
+    return this.bench.calls();
+  }
+
+  /** The names of the entries that `sign-entry` was asked to sign, in order. */
+  signedFor(): string[] {
+    return this.calls().filter(({ argv }) => argv[0] === 'sign-entry').map(({ argv }) => nameIn(argv[2]));
+  }
+
+  /** The names of the entries that each run of `send-entries` was given, in order. */
+  sentOnes(): string[][] {
+    return this.calls().filter(({ argv }) => argv[0] === 'send-entries').map(({ argv }) => argv.slice(2, argv.indexOf('--keystores')).map(nameIn));
+  }
+
+  /** The command itself, in a process of its own, with the system's lock and this repo's list of entrants. */
+  command(): ChildProcess {
+    return this.bench.start(join(SOURCE, 'recordEntriesMain.ts'), []);
+  }
+
+  /** A pass in a process of its own, with the tests' lock and this bench's list of entrants. */
+  passInItsOwnProcess(): ChildProcess {
+    this.bench.environment = { ...this.bench.environment, RECORD_ENTRANTS: this.bench.entrants };
+    return this.bench.start(join(SOURCE, 'testFixtures', 'recordPassWorker.ts'), []);
+  }
+}
+
+const nameIn = (path = ''): string => path.replace(/^.*[\\/]/, '').replace(/\.entry$/, '');
