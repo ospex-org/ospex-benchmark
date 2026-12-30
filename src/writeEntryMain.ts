@@ -3,7 +3,6 @@ import type { Readable, Writable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { agentsHome, HOME_NOT_THERE } from './agentsHome.js';
-import { canonicalize } from './canonical.js';
 import { describeErrorWithStack, redactSecretsInJson } from './config.js';
 import { printError, printLine } from './console.js';
 import { ENTRANTS_FILE, isPerson, readEntrants, rowsAt, type EntrantRow } from './entrants.js';
@@ -15,6 +14,7 @@ import { marketNumber } from './marketNumber.js';
 import { GAME_ID } from './pickName.js';
 import { plannedGame, readListed, type PlannedGame } from './plannedGame.js';
 import { marketSchema, type BoardGame } from './publicBoard.js';
+import { numberText } from './secondRead.js';
 import type { MarketKey } from './types.js';
 
 /** What the command gets from outside: the screen, the lines that are typed, the time now, and the file of the list of entrants. */
@@ -146,8 +146,7 @@ function draftOf({ game, planned, person }: Seen, market: MarketKey, chosen: Cho
 }
 
 /** All that an entry says beside the pick and the times of its read: two reads with the same have one number. */
-const numberOf = ({ person: { address }, read: { planned: { away, home, league }, number: { lineTicks, sides } } }: Drafted): string =>
-  canonicalize({ address, away, home, league, lineTicks, sides });
+const numberOf = ({ person: { address }, read: { planned, number } }: Drafted): string => `${address} ${numberText(planned, number)}`;
 
 async function askLine(world: EntryWorld, question: string): Promise<string> {
   const line = await world.ask(question);

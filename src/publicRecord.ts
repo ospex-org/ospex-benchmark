@@ -10,17 +10,24 @@ import { createFile } from './durableFile.js';
 import { heldText, NO_AUTHOR, NotWritten } from './entry.js';
 import { GAME_INPUT_VERSION } from './gameInput.js';
 import { KEPT_ANSWER_V2, type KeptAnswerV2 } from './keptAnswerForm.js';
-import { isTooOld, TICKS_PER_POINT, lineOf, pricesOf } from './marketNumber.js';
+import { isTooOld, TICKS_PER_POINT, lineOf, pricesOf, type MarketNumber } from './marketNumber.js';
 import { ANSWER_VERSION, answerForm, type ModelPick } from './modelAnswer.js';
 import { dollarsOf, priceForm, searchesOf, sumOf } from './modelCost.js';
 import { MODEL_ENTRY_FORM, MODEL_PICK } from './modelEntryForm.js';
 import { NO_ANSWER, type Turn } from './modelTurn.js';
-import { BLOCK_HASH, marketSchema, MS_PER_SECOND } from './publicBoard.js';
+import { BLOCK_HASH, marketSchema, MS_PER_SECOND, type BoardBlock } from './publicBoard.js';
+import { searchedForm, searchedOf } from './searched.js';
 import type { MarketKey } from './types.js';
 import { utf8Text } from './utf8Text.js';
 
-/** The form of the record of an ask that anyone may read. */
-export const PUBLIC_RECORD = 'public-ask-v1';
+/** The form of the record of an ask that anyone may read. Each is of one market. */
+export const PUBLIC_RECORD = 'public-ask-v2';
+
+/** The form of the first records, each of every market of its ask. They say nothing of a read after an answer, and are read as ever. */
+export const FIRST_PUBLIC_RECORD = 'public-ask-v1';
+
+/** How the read after an answer ends where the number that the model was shown stands. An answer is a pick with this end alone. */
+export const STOOD = 'stood';
 
 /** What stands in the place of a model's name that is no plain token. With its space it is no such token itself. */
 export const OTHER_MODEL = 'another model';
@@ -33,7 +40,29 @@ const countForm = z.int().min(0);
 const secondsForm = z.int().min(0);
 const marketForm = z.enum(marketSchema.options);
 
-const tryForm = z.strictObject({
+/** The block of a read as a record holds it. */
+export const blockForm = z.strictObject({ block: z.int().positive(), hash: z.string().regex(BLOCK_HASH), time: secondsForm });
+
+const lineForm = z.union([z.number(), z.strictObject({ away: z.number(), home: z.number() })]);
+const pricesForm = z.union([z.strictObject({ away: z.int(), home: z.int() }), z.strictObject({ over: z.int(), under: z.int() })]);
+
+/** What the read after a call said of the number that the model was shown, with the number that the board had then. */
+export const againForm = z.strictObject({
+  end: z.enum([STOOD, 'moved', 'started', 'not settled']),
+  why: z.enum(['not read', 'no number', 'too old']).nullable(),
+  late: z.boolean(),
+  read: blockForm.nullable(),
+  line: lineForm.optional(),
+  price: pricesForm.optional(),
+  taken: secondsForm.optional(),
+  changed: secondsForm.optional(),
+});
+export type Again = z.infer<typeof againForm>;
+
+/** What stands for the read after a call until there is one. */
+export const NOT_READ_YET: Again = { end: 'not settled', why: 'not read', late: false, read: null };
+
+const firstTryForm = z.strictObject({
   at: secondsForm,
   seconds: z.number().min(0),
   sent: z.enum(['first', 'correction']),
@@ -51,6 +80,7 @@ const tryForm = z.strictObject({
   usd: z.number().min(0).nullable(),
   price: priceForm.nullable(),
 });
+const tryForm = firstTryForm.extend({ searched: z.array(searchedForm), again: againForm });
 
 /** Whether each text in a value is whole Unicode, its names too. RFC 8785 refuses one with half of a pair. */
 const isWhole = (value: unknown): boolean =>
@@ -58,35 +88,36 @@ const isWhole = (value: unknown): boolean =>
     ? !HALF_OF_A_PAIR.test(value)
     : typeof value !== 'object' || value === null || Object.entries(value).every(([name, each]) => isWhole(name) && isWhole(each));
 
-const fieldsForm = z.strictObject({
-  version: z.literal(PUBLIC_RECORD),
+const firstForm = z.strictObject({
+  version: z.literal(FIRST_PUBLIC_RECORD),
   at: secondsForm,
   author: z.string().nullable(),
   game: z.strictObject({ id: z.int().positive(), league: z.string(), away: z.string(), home: z.string() }),
-  read: z.strictObject({ block: z.int().positive(), hash: z.string().regex(BLOCK_HASH), time: secondsForm }),
-  markets: z.array(
-    z.strictObject({
-      market: marketForm,
-      line: z.union([z.number(), z.strictObject({ away: z.number(), home: z.number() })]).optional(),
-      price: z.union([z.strictObject({ away: z.int(), home: z.int() }), z.strictObject({ over: z.int(), under: z.int() })]),
-      taken: secondsForm,
-      changed: secondsForm,
-    }),
-  ),
+  read: blockForm,
+  markets: z.array(z.strictObject({ market: marketForm, line: lineForm.optional(), price: pricesForm, taken: secondsForm, changed: secondsForm })),
   prompt: z.strictObject({ file: z.string(), version: z.string(), sha256: z.string().regex(SHA256_HEX) }),
   settings: z.strictObject({ model: z.string(), effort: z.string(), mostOutput: countForm, mostSearches: countForm }),
   input: z.strictObject({ version: z.string(), text: z.string() }),
-  tries: z.array(tryForm).min(1),
+  tries: z.array(firstTryForm).min(1),
   notAgain: z.enum(['started', 'old', 'secret', 'failed']).nullable(),
   stoppedBefore: z.array(secondsForm),
   answer: z.strictObject({ version: z.string(), said: z.unknown() }),
   cost: z.strictObject({ usd: z.number().min(0).nullable() }),
 });
 
-const recordForm = fieldsForm.refine(isWhole, { path: ['a text that is not whole Unicode'] });
+const currentForm = firstForm.extend({
+  version: z.literal(PUBLIC_RECORD),
+  after: z.string().regex(SHA256_HEX).nullable(),
+  markets: firstForm.shape.markets.length(1),
+  tries: z.array(tryForm).min(1),
+  notAgain: z.enum(['started', 'secret', 'failed']).nullable(),
+});
+
+const recordForm = z.discriminatedUnion('version', [firstForm, currentForm]).refine(isWhole, { path: ['a text that is not whole Unicode'] });
 
 /** The record of one ask that anyone may read. Null in it says that a thing is not known. */
-export type PublicRecord = z.infer<typeof fieldsForm>;
+export type PublicRecord = z.infer<typeof recordForm>;
+type CurrentRecord = z.infer<typeof currentForm>;
 
 /** A public record as its file holds it: its bytes, their SHA-256, and what they say. */
 export interface KeptPublic {
@@ -97,6 +128,15 @@ export interface KeptPublic {
 
 const secondsOf = (ms: number): number => Math.floor(ms / MS_PER_SECOND);
 
+/** The block of a read as a record holds it. */
+export const blockIn = ({ number, hash, time }: BoardBlock): PublicRecord['read'] => ({ block: Number(number), hash, time: Number(time) });
+
+/** A market's number as a record holds it: its line, its two prices, when it was last fetched and when it last changed. */
+export function numberIn(market: MarketKey, number: MarketNumber) {
+  const line = lineOf(market, number);
+  return { ...(line === null ? {} : { line }), price: pricesOf(number) as z.infer<typeof pricesForm>, taken: secondsOf(number.pollCapturedAt), changed: secondsOf(number.changedAt) };
+}
+
 /** What a public record says of an ask before it says what came of it. A trial stands under no address. */
 function askedOf({ entrant, author, game, league, away, home, block, asked, prompt, input, at }: Ask) {
   return {
@@ -104,11 +144,8 @@ function askedOf({ entrant, author, game, league, away, home, block, asked, prom
     at: secondsOf(at),
     author,
     game: { id: Number(game), league, away, home },
-    read: { block: Number(block.number), hash: block.hash, time: Number(block.time) },
-    markets: asked.map(({ market, number }) => {
-      const line = lineOf(market, number);
-      return { market, ...(line === null ? {} : { line }), price: pricesOf(number), taken: secondsOf(number.pollCapturedAt), changed: secondsOf(number.changedAt) };
-    }),
+    read: blockIn(block),
+    markets: asked.map(({ market, number }) => ({ market, ...numberIn(market, number) })),
     prompt: { file: prompt.file, version: prompt.version, sha256: prompt.sha256 },
     settings: { model: entrant.model, effort: entrant.effort, mostOutput: entrant.mostOutput, mostSearches: entrant.search.most },
     input: { version: GAME_INPUT_VERSION, text: input },
@@ -116,21 +153,35 @@ function askedOf({ entrant, author, game, league, away, home, block, asked, prom
 }
 
 /**
+ * What a record tells of an ask: its tries, the time of each earlier call that was stopped before its end, and the SHA-256
+ * of the public record of the answer that did not stand before it, or null.
+ */
+export interface Told extends Tried {
+  stoppedBefore: readonly string[];
+  after: string | null;
+}
+
+/**
  * The public record of an ask that reached a call, written as RFC 8785 says.
  *
  * @throws {NotWritten} when it would hold a key of this program, or a value of another form. Then no part of it is kept.
  */
-export function publicRecordOf(ask: Ask, { tries, notAgain, stoppedBefore }: Tried & { stoppedBefore: readonly string[] }): KeptPublic {
+export function publicRecordOf(ask: Ask, { tries, notAgain, stoppedBefore, after }: Told): KeptPublic {
   const said = tries.at(-1)?.checked?.said ?? null;
   const usd = sumOf(tries.map(({ cost }) => cost));
-  const record = {
+  return heldRecord({
     ...askedOf(ask),
+    after,
     tries: tries.map(tryOf),
     notAgain: notAgain?.why ?? null,
     stoppedBefore: stoppedBefore.map((time) => secondsOf(Date.parse(time))),
     answer: { version: ANSWER_VERSION, said },
     cost: { usd: usd === null ? null : dollarsOf(usd) },
-  };
+  });
+}
+
+/** @throws {NotWritten} as `publicRecordOf` does. */
+function heldRecord(record: object): KeptPublic {
   const places = recordForm.safeParse(record).error?.issues.map(({ path }) => path.join('.')) ?? [];
   if (places.length > 0) throw new NotWritten(`The public record would have another form (${places.join(', ')}).`);
   const text = canonicalize(record);
@@ -138,7 +189,19 @@ export function publicRecordOf(ask: Ask, { tries, notAgain, stoppedBefore }: Tri
   return readPublicRecord(Buffer.from(text));
 }
 
-function tryOf({ at, seconds, request, turn, checked, cost, price }: Try): PublicRecord['tries'][number] {
+/**
+ * A record with its end: what the read after its last call said, and why there was no other call where one was due.
+ *
+ * @throws {NotWritten} as `publicRecordOf` does.
+ */
+export function withEnd({ record: { tries, ...rest } }: KeptPublic, again: Again, notAgain: CurrentRecord['notAgain']): KeptPublic {
+  return heldRecord({ ...rest, notAgain, tries: [...tries.slice(0, -1), { ...tries.at(-1), again }] });
+}
+
+/** Whether a record is what another one became by its end. */
+export const isEndOf = (kept: KeptPublic, open: KeptPublic): boolean => kept.record.version === PUBLIC_RECORD && withEnd(kept, NOT_READ_YET, null).text === open.text;
+
+function tryOf({ at, seconds, request, turn, checked, cost, price, again }: Try): CurrentRecord['tries'][number] {
   const isKept = checked?.faults.length === 0;
   return {
     at: secondsOf(at),
@@ -152,6 +215,8 @@ function tryOf({ at, seconds, request, turn, checked, cost, price }: Try): Publi
     searches: searchesOf(turn),
     usd: cost === null ? null : dollarsOf(cost),
     price,
+    searched: turn.searches.map(searchedOf),
+    again,
   };
 }
 
@@ -176,9 +241,17 @@ export function readPublicRecord(bytes: Buffer): KeptPublic {
   return { text, sha256: sha256Hex(bytes), record };
 }
 
-/** An answer as a record holds it. */
-const saidIn = ({ answer, game, markets }: PublicRecord) =>
-  answer.said === null ? null : answerForm(game.league, markets.map(({ market }) => market)).parse(answer.said);
+/** Whether a public record holds an answer that passed its check, whatever became of its number. */
+export const hasAnswer = ({ record }: KeptPublic): boolean => record.answer.said !== null;
+
+/** Whether the number of a record's answer stood at the read after it. The first records say nothing of one, and their answers all count. */
+const hasStood = (record: PublicRecord): boolean => record.version === FIRST_PUBLIC_RECORD || record.tries.at(-1)?.again.end === STOOD;
+
+/** What a record's answer says, or null where it is no pick. */
+function saidIn(record: PublicRecord) {
+  const { answer, game, markets } = record;
+  return answer.said === null || !hasStood(record) ? null : answerForm(game.league, markets.map(({ market }) => market)).parse(answer.said);
+}
 
 /** The markets for which a public record has a pick to make an entry of: one at a number that was not too old when the market was asked. */
 export const picksIn = ({ record }: KeptPublic): MarketKey[] =>

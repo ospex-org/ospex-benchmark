@@ -80,7 +80,7 @@ const CANADIENS_MARKETS = {
   },
 };
 
-/** What is sent for a made-up evening's game, whole. */
+/** What is sent on the spread of a made-up evening's game, whole. */
 const RAPTORS_INPUT = `{
   "league": "nba",
   "away": "New Orleans Pelicans",
@@ -103,18 +103,6 @@ const RAPTORS_INPUT = `{
         "home": 0.5
       },
       "lastMoved": "2 hours 40 minutes ago"
-    },
-    "total": {
-      "line": 223,
-      "price": {
-        "over": -110,
-        "under": -110
-      },
-      "chance": {
-        "over": 0.5,
-        "under": 0.5
-      },
-      "lastMoved": "5 hours ago"
     }
   },
   "notebook": {
@@ -128,7 +116,24 @@ const RAPTORS_INPUT = `{
 const show = (bench: Bench, game: string, entrant = SEARCH, over: Partial<AskWorld> = {}): Promise<AskEnd> =>
   ask(bench, ['--game', game, '--entrant', entrant, '--show'], over);
 
-const inputOf = ({ out }: AskEnd): Record<string, unknown> => JSON.parse(out.at(-1) ?? '') as Record<string, unknown>;
+/** How many lines `--show` prints before the first input. */
+const LINES_BEFORE = 2;
+
+type Input = Record<string, unknown> & { markets: Record<string, unknown> };
+
+/** The inputs of a game's markets read as one. Each is of one market alone, and all of them say the same of the game. */
+function joined(texts: readonly string[]): Input {
+  const inputs = texts.map((text) => JSON.parse(text) as Input);
+  const [first] = inputs;
+  assert.ok(first, 'no input was printed');
+  for (const { markets, ...game } of inputs) assert.deepEqual([Object.keys(markets).length, { ...game, markets: first.markets }], [1, first]);
+  return { ...first, markets: Object.assign({}, ...inputs.map(({ markets }) => markets)) };
+}
+
+const inputOf = ({ out }: AskEnd): Input => joined(out.slice(LINES_BEFORE));
+
+/** Each input in the text that the command printed. */
+const inputsIn = (printed: string): string[] => printed.slice(printed.indexOf('\n{') + 1).split(/(?<=^\})\n(?=\{)/m);
 const marketsIn = (end: AskEnd): string[] => Object.keys(inputOf(end).markets as object);
 
 function keepAnswer(bench: Bench, name: string, text = '{}'): void {
@@ -146,18 +151,18 @@ type Numbers = Record<string, unknown>;
 const secondsOf = (time: string): string => String(Date.parse(time) / 1000);
 
 const SHA256 = {
-  'full-draft-2.txt': '5acda4d223cfbf3520dcab2d213cf79145ec96b071f2712f64b8d4d17720db1a',
-  'plain-draft-2.txt': '0f7e7364811381f3ca91dd3fb6de711ad4ea19984ae49a4f94c95e8fc77fb251',
+  'full-draft-3.txt': '9db67754a4bb941ae4c3f6e85113be4fadd54ca6bb4ca1be2a8294e0d673eb48',
+  'plain-draft-3.txt': '5df3f4c0057828cba56f7e6e9e4fe1670ddbe76e80f9a742fabbabce7ea961dc',
 };
 
-test('what is sent: the prompt by its name, version and SHA-256, the settings of the call, and the input of an NBA game, whole', () =>
+test('what is sent: the prompt by its name, version and SHA-256, the settings of the call, and the input of each market of an NBA game, whole', () =>
   Bench.use(async (bench) => {
     const end = await show(bench, BLAZERS_AT_PISTONS);
     assert.deepEqual([end.code, end.err], [0, []]);
     assert.deepEqual(end.out, [
-      `prompt full-draft-2.txt, version draft-2, SHA-256 ${SHA256['full-draft-2.txt']}`,
+      `prompt full-draft-3.txt, version draft-3, SHA-256 ${SHA256['full-draft-3.txt']}`,
       'model claude-opus-5-6, effort medium, at most 32000 tokens out, search on, at most 5 times',
-      JSON.stringify(PISTONS_INPUT, null, 2),
+      ...Object.entries(PISTONS_INPUT.markets).map(([market, number]) => JSON.stringify({ ...PISTONS_INPUT, markets: { [market]: number } }, null, 2)),
     ]);
   }));
 
@@ -170,9 +175,8 @@ test('what is sent: the example of the form as a whole text, from a captured ent
       game.identity = { shown: true, value: { home: 'Toronto Raptors', away: 'New Orleans Pelicans' } };
       const prices = { homeOddsAmerican: -110, awayOddsAmerican: -110 };
       Object.assign(numbersOf(game)['spread'] ?? {}, { homeLine: -4, awayLine: 4, ...prices, changedAt: '2026-12-28T13:45:00+00:00' });
-      Object.assign(numbersOf(game)['total'] ?? {}, { line: 223, changedAt: '2026-12-28T06:25:00-05:00' });
     });
-    assert.deepEqual(await show(bench, BLAZERS_AT_PISTONS).then(({ out, err }) => [out.at(-1), err]), [RAPTORS_INPUT, []]);
+    assert.deepEqual(await show(bench, BLAZERS_AT_PISTONS).then(({ out, err }) => [out[LINES_BEFORE], err]), [RAPTORS_INPUT, []]);
   }));
 
 test('what is sent: an NHL game with its moneyline, which has a price and no line, and its total', () =>
@@ -203,7 +207,7 @@ test('never a field beyond those named, and never another input for the other wa
       const withSearch = await show(bench, game, SEARCH);
       const plain = await show(bench, game, PLAIN);
       assert.deepEqual([withSearch.code, plain.code], [0, 0], game);
-      assert.equal(plain.out[2], withSearch.out[2], game);
+      assert.deepEqual(plain.out.slice(LINES_BEFORE), withSearch.out.slice(LINES_BEFORE), game);
       for (const line of [0, 1]) assert.notEqual(plain.out[line], withSearch.out[line], game);
       assert.deepEqual(pathsIn(inputOf(withSearch)), LEAGUE_PATHS[league], game);
     }
@@ -474,7 +478,7 @@ test("never a time that a model must do sums on: no time in UTC or in seconds, a
   Bench.use(async (bench) => {
     for (const [, game] of CAPTURED) {
       const { out } = await show(bench, game);
-      assert.doesNotMatch(out.at(-1) ?? '', /\d{4}-\d{2}|\dT\d|\d:\d{2}:\d{2}|UTC|GMT|\d{5}/, game);
+      assert.doesNotMatch(out.slice(LINES_BEFORE).join('\n'), /\d{4}-\d{2}|\dT\d|\d:\d{2}:\d{2}|UTC|GMT|\d{5}/, game);
       const { now, start } = inputOf({ code: 0, out, err: [] });
       for (const time of [now, start]) assert.match(String(time), /^[A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2}, 2026, \d{1,2}:\d{2} [AP]M Eastern$/, game);
     }
@@ -656,7 +660,7 @@ test('never a prompt sent changed: its text is its bytes, its SHA-256 is of them
   }));
 
 test('the name of a prompt ends in its version: a draft says so, and any other name is refused before a file is opened', () => {
-  for (const { prompt } of MODELS) assert.deepEqual([readPrompt(PROMPTS, prompt).version, readPrompt(PROMPTS, prompt).isDraft], ['draft-2', true]);
+  for (const { prompt } of MODELS) assert.deepEqual([readPrompt(PROMPTS, prompt).version, readPrompt(PROMPTS, prompt).isDraft], ['draft-3', true]);
   for (const name of ['full.txt', 'full-draft.txt', 'full-draft-1-v1.txt', 'full-v0.txt', 'full-v1.md', '../full-v1.txt', 'Draft-v1.txt\n']) {
     assert.throws(() => readPrompt(PROMPTS, name), /does not end in a version/, name);
   }
@@ -723,11 +727,11 @@ test('the command itself, with no setting but the board: it prints the prompt an
     bench.environment = { OSPEX_AGENTS_HOME: undefined, OSPEX_TAKE_MAIN: undefined };
     const { code, out, err } = await ended(bench.askCommand(['--game', BLAZERS_AT_PISTONS, '--entrant', PLAIN, '--show']));
     assert.deepEqual([code, err], [0, '']);
-    const [first, second, ...rest] = out.split('\n');
-    assert.equal(first, `prompt plain-draft-2.txt, version draft-2, SHA-256 ${SHA256['plain-draft-2.txt']}`);
+    const [first, second] = out.split('\n');
+    assert.equal(first, `prompt plain-draft-3.txt, version draft-3, SHA-256 ${SHA256['plain-draft-3.txt']}`);
     assert.equal(second, 'model claude-opus-5-6, effort medium, at most 32000 tokens out, search off');
     const start = 'Thursday, December 31, 2099, 7:00 PM Eastern';
-    assert.deepEqual(JSON.parse(rest.join('\n')), { ...PISTONS_INPUT, start, startsIn: '26667 days 5 hours 27 minutes' });
+    assert.deepEqual(joined(inputsIn(out)), { ...PISTONS_INPUT, start, startsIn: '26667 days 5 hours 27 minutes' });
   }));
 
 const runOf = (bench: Bench, ...flags: string[]): ReturnType<typeof ended> =>
@@ -760,7 +764,7 @@ test("never a provider's key printed: with each one set, a board that says them 
       openWithHome(bench, key);
       const shown = await runOf(bench, '--show');
       assert.deepEqual([shown.code, shown.err], [0, '']);
-      assert.equal((JSON.parse(shown.out.slice(shown.out.indexOf('\n{'))) as { home: string }).home, STRUCK_OUT);
+      assert.equal(joined(inputsIn(shown.out))['home'], STRUCK_OUT);
       assert.doesNotMatch(shown.out, PART_OF_A_KEY);
     }
     bench.board = { ...capturedBoard(), nba: [{ status: 200, body: { shown: false, why: EVERY_KEY } }] };
@@ -775,7 +779,7 @@ test("never a provider's key printed: a board that says them back under escapes 
     for (const key of Object.values(KEYS)) {
       openWithHome(bench, startEscaped(key));
       const shown = await runOf(bench, '--show');
-      assert.deepEqual([shown.code, shown.err, shown.out.split('\n').slice(2)], [0, '', [STRUCK_OUT, '']]);
+      assert.deepEqual([shown.code, shown.err, shown.out.split('\n').slice(LINES_BEFORE)], [0, '', [STRUCK_OUT, STRUCK_OUT, '']]);
     }
     bench.board = { ...capturedBoard(), nba: [{ status: 200, body: { shown: false, why: startEscaped(EVERY_KEY) } }] };
     assert.deepEqual(await runOf(bench, '--show'), { code: 1, out: '', err: `${STRUCK_OUT}\n` });

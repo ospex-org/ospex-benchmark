@@ -8,12 +8,12 @@ import { MODELS } from './modelEntrants.js';
 import type { BodyRead } from './modelTurn.js';
 import {
   argvOf,
-  ask,
+  askFirst,
   AT_END,
   COST,
   COST_OF_TWO,
   PISTONS,
-  PISTONS_ANSWER,
+  SPREAD_ANSWER,
   PLAIN,
   provider,
   readJson,
@@ -25,7 +25,7 @@ import {
 } from './testFixtures/askBench.js';
 import { Bench } from './testFixtures/picksBench.js';
 
-const GOOD = JSON.stringify(PISTONS_ANSWER);
+const GOOD = JSON.stringify(SPREAD_ANSWER);
 const NOT_KNOWN = 'not known';
 
 /** How much is cut from the end of a stream so that its last count does not come, and the stream of a good answer that is cut off there. */
@@ -39,7 +39,7 @@ type Costs = {
 
 /** What the record of an ask says of its costs, after calls that gave these bodies. */
 async function costsOf(bench: Bench, bodies: readonly string[], over: Partial<AskWorld> = {}, entrant = SEARCH): Promise<Costs> {
-  await ask(bench, argvOf(PISTONS, entrant), { ...scored(bench), call: provider(...bodies.map((body) => ({ body }))).call, ...over });
+  await askFirst(bench, argvOf(PISTONS, entrant), { ...scored(bench), call: provider(...bodies.map((body) => ({ body }))).call, ...over });
   return readJson(join(bench.home, 'answers', 'records', `${entrant}.${PISTONS}.${STAMP}.json`)) as Costs;
 }
 

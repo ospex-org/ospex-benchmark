@@ -1,7 +1,8 @@
-import { basename, dirname, join } from 'node:path';
-import { answersFolder, askFolder, publicFolder, recordsFolder } from './agentsHome.js';
+import { readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { answersFolder, askFolder, namesIn, publicFolder, recordsFolder } from './agentsHome.js';
 import type { Ask } from './ask.js';
-import type { Tried, Try } from './askTries.js';
+import type { AfterTry, NotSent, Try } from './askTries.js';
 import { REDACTED, redactSecretsInJson } from './config.js';
 import { createFile } from './durableFile.js';
 import { entryName, keepEntry, NotWritten } from './entry.js';
@@ -10,9 +11,10 @@ import { GAME_INPUT_VERSION, NOT_GIVEN } from './gameInput.js';
 import { ANSWER_VERSION } from './modelAnswer.js';
 import { PROVIDER } from './modelCall.js';
 import { dollarsOf, sumOf } from './modelCost.js';
-import type { Turn } from './modelTurn.js';
+import { PLAIN_WORD, type Turn } from './modelTurn.js';
 import { decisionOf, pickPath } from './pickName.js';
-import { entryOf, keepPublic, keptAnswerOf, picksIn, publicName, publicRecordOf, publicRecords, type KeptPublic } from './publicRecord.js';
+import { entryOf, keepPublic, keptAnswerOf, picksIn, publicName, publicRecordOf, publicRecords, withEnd, type KeptPublic, type Told } from './publicRecord.js';
+import { numberText, type ShownNumber } from './secondRead.js';
 import type { MarketKey } from './types.js';
 
 /** The form of an ask's record. It changes when a field changes what it means, or goes. A field more does not change it. */
@@ -20,9 +22,6 @@ export const RECORD_VERSION = 'ask-record-v2';
 
 const NOT_KNOWN = 'not known';
 const INDENT = 2;
-
-/** The texts that a record keeps of the provider's count, and the names of its fields. */
-const PLAIN_WORD = /^[a-z0-9_]{1,64}$/;
 
 /** What was kept of an ask's picks: each new entry and kept answer, the markets that had an answer by then, which stays, and why an entry is not there. */
 export interface KeptPicks {
@@ -32,22 +31,46 @@ export interface KeptPicks {
   noEntry: string | null;
 }
 
-/** The files of one ask: its two records, or why there is no public one, and what was kept of its picks. */
+/** The files of one ask: its two records and the SHA-256 of the public one, or why there is none, and what was kept of its picks. */
 export interface KeptFiles extends KeptPicks {
   record: string;
   public: string | null;
+  sha256: string | null;
   noPublic: string | null;
 }
 
-/** What a record tells of an ask: its tries, and the time of each earlier ask that was stopped before its end. */
-export interface Told extends Tried {
-  stoppedBefore: readonly string[];
+/** Whose ask of which game it is, and where its files go. */
+export interface Place {
+  home: string;
+  trial: boolean;
+  entrant: string;
+  game: string;
 }
 
-/** What keeping an ask gets from outside: the time now, and what to do as soon as one record tells of the ask. */
-export interface KeepWorld {
-  clock: () => number;
-  recorded: () => void;
+/**
+ * An ask after its last call and before its end: what its two records say of it by then, the time of the ask, of the end
+ * of that call and of the game's start, each in milliseconds, and the number that the model was shown.
+ */
+export interface OpenAsk {
+  /** Its public record, or why it has none. */
+  open: KeptPublic | string;
+  own: object;
+  at: number;
+  cameAt: number;
+  start: number;
+  shown: ShownNumber;
+}
+
+/** How an ask ended: what the read after its last call said, and why there was no other call where one was due. */
+export interface AskEnd extends AfterTry {
+  notAgain: NotSent | null;
+}
+
+/** What is on the disk of an ask before the board is read again. */
+export function openAskOf(ask: Ask, told: Told): OpenAsk {
+  const { at, start, asked: [{ number }] } = ask;
+  const cameAt = told.tries.at(-1)?.cameAt ?? at;
+  return { open: orWhyNot(() => publicRecordOf(ask, told)), own: ownRecord(ask, told), at, cameAt, start, shown: { text: numberText(ask, number), changedAt: number.changedAt } };
 }
 
 /**
@@ -55,26 +78,44 @@ export interface KeepWorld {
  * and one kept answer for each pick, both from the public record alone. No file is put over another. A trial's files are
  * its own, under `trials/`, and it has no entry.
  */
-export function keepAsk(home: string, ask: Ask, told: Told, { clock, recorded }: KeepWorld): KeptFiles {
-  const folder = askFolder(home, ask.trial);
-  const { entrant: { entrant }, game, start } = ask;
-  const open = keepOpen(publicFolder(folder), ask, told);
-  if (typeof open !== 'string') recorded();
-  const { path: record, at } = keepRecord(recordsFolder(folder), ask, told, open);
-  recorded();
-  if (typeof open === 'string') return { record, public: null, noPublic: open, ...NOTHING_KEPT };
-  const kept = ask.trial ? keepTrial(folder, entrant, game, open, stampOf(at)) : keepPicks(home, entrant, game, open, start, clock);
-  return { record, public: join(publicFolder(folder), publicName(entrant, game, open.sha256)), noPublic: null, ...kept };
+export function keepAsk(place: Place, ask: OpenAsk, { again, start, notAgain }: AskEnd, clock: () => number): KeptFiles {
+  const { home, trial, entrant, game } = place;
+  const folder = askFolder(home, trial);
+  const { open: before } = ask;
+  const open = typeof before === 'string' ? before : keepOpen(publicFolder(folder), place, () => withEnd(before, again, notAgain?.why ?? null));
+  const { path: record, at } = keepRecord(recordsFolder(folder), place, ask, open, notAgain?.words ?? null);
+  if (typeof open === 'string') return { record, public: null, sha256: null, noPublic: open, ...NOTHING_KEPT };
+  const kept = trial ? keepTrial(folder, entrant, game, open, stampOf(at)) : keepPicks(home, entrant, game, open, start, clock);
+  return { record, public: join(publicFolder(folder), publicName(entrant, game, open.sha256)), sha256: open.sha256, noPublic: null, ...kept };
+}
+
+/**
+ * Keeps what a stop left out beside the public record of an ask: the ask's own record, and a trial's kept answer. The
+ * entry and the kept answer of one that is no trial come of `mendStopped`.
+ */
+export function keepStopped(place: Place, ask: OpenAsk, open: KeptPublic): void {
+  const { home, trial, entrant, game } = place;
+  const folder = askFolder(home, trial);
+  const records = recordsFolder(folder);
+  const isNamed = namesIn(records).some((name) => name.startsWith(`${entrant}.${game}.`) && readFileSync(join(records, name), 'utf8').includes(open.sha256));
+  if (!isNamed) keepRecord(records, place, ask, open, open.record.notAgain);
+  if (trial) keepTrial(folder, entrant, game, open, stampOf(ask.at));
 }
 
 const NOTHING_KEPT: KeptPicks = { entries: [], answers: [], answeredBefore: [], noEntry: null };
 
-/** Keeps the public record of an ask, or says why it has none. */
-function keepOpen(folder: string, ask: Ask, told: Told): KeptPublic | string {
-  try {
-    const open = publicRecordOf(ask, told);
-    keepPublic(folder, ask.entrant.entrant, ask.game, open);
+/** Keeps the public record that is made of an ask, or says why it has none. */
+const keepOpen = (folder: string, { entrant, game }: Place, make: () => KeptPublic): KeptPublic | string =>
+  orWhyNot(() => {
+    const open = make();
+    keepPublic(folder, entrant, game, open);
     return open;
+  });
+
+/** The public record that a step gives, or why there is none. */
+function orWhyNot(step: () => KeptPublic): KeptPublic | string {
+  try {
+    return step();
   } catch (error) {
     return NotWritten.is(error) ? error.message : `The making of the public record failed (${kindOf(error)}).`;
   }
@@ -138,20 +179,20 @@ const nameOf = ({ record, sha256 }: KeptPublic, entrant: string): { file: string
 });
 
 /** Keeps the record under the time of its ask, or under the next millisecond that no other record has. */
-function keepRecord(folder: string, ask: Ask, told: Told, open: KeptPublic | string): { path: string; at: number } {
+function keepRecord(folder: string, { entrant, game }: Place, ask: OpenAsk, open: KeptPublic | string, notAgain: string | null): { path: string; at: number } {
+  const named = typeof open === 'string' ? { file: null, why: open } : nameOf(open, entrant);
   for (let { at } = ask; ; at += 1) {
-    const path = join(folder, `${ask.entrant.entrant}.${ask.game}.${stampOf(at)}.json`);
-    if (createFile(path, recordText(ask, at, told, open))) return { path, at };
+    const path = join(folder, `${entrant}.${game}.${stampOf(at)}.json`);
+    const text = textOf({ version: RECORD_VERSION, at: new Date(at).toISOString(), public: named, ...ask.own, notAgain });
+    if (createFile(path, text)) return { path, at };
   }
 }
 
-function recordText({ entrant, game, block, asked, prompt, input }: Ask, at: number, { tries, notAgain, stoppedBefore }: Told, open: KeptPublic | string): string {
+/** What an ask's own record says of it, but for its time, its public record and why there was no other call. */
+function ownRecord({ entrant, game, block, asked, prompt, input }: Ask, { tries, stoppedBefore }: Told): object {
   const last = tries.filter(({ checked }) => checked !== null).at(-1);
   const faults = last?.checked?.faults ?? [];
-  return textOf({
-    version: RECORD_VERSION,
-    at: new Date(at).toISOString(),
-    public: typeof open === 'string' ? { file: null, why: open } : nameOf(open, entrant.entrant),
+  return {
     entrant,
     game,
     markets: asked.map(({ market }) => market),
@@ -162,11 +203,11 @@ function recordText({ entrant, game, block, asked, prompt, input }: Ask, at: num
     input: { version: GAME_INPUT_VERSION, sent: input },
     stoppedBefore: stoppedBefore.map((stopped) => ({ at: stopped, cost: NOT_KNOWN })),
     tries: tries.map(tryRecord),
-    notAgain: notAgain?.words ?? null,
+    notAgain: null,
     answer: { version: ANSWER_VERSION, came: last?.turn.answer ?? null },
     check: { passed: last !== undefined && faults.length === 0, faults },
     cost: costWords(sumOf(tries.map(({ cost }) => cost))),
-  });
+  };
 }
 
 /** A cost as a record holds it: in dollars, or that it is not known. */
@@ -219,7 +260,7 @@ const isKept = (value: unknown): boolean =>
   value === null || typeof value === 'boolean' || Number.isSafeInteger(value) || (typeof value === 'string' && PLAIN_WORD.test(value));
 
 /** The text of a file, with any secret of this process struck out of each value in it. */
-const textOf = (value: object): string => `${JSON.stringify(value, withoutSecrets, INDENT)}\n`;
+export const textOf = (value: object): string => `${JSON.stringify(value, withoutSecrets, INDENT)}\n`;
 
 /**
  * A value as a file holds it. One that is no text goes by its spelling, and an object by the names of its fields: where

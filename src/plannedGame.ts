@@ -51,8 +51,11 @@ export const hasStarted = (start: number, now: number): boolean => start <= now;
 /** What is said of a game that has started. */
 export const startedWords = (game: string): string => `Game ${game} has started.`;
 
-/** One game as the public board lists it now, with the block of that read; or why there is none. */
-export async function readListed(gameId: string): Promise<{ game: BoardGame; block: BoardBlock } | string> {
+/** One game as a read of the public board lists it, with the block of that read; or why there is none. */
+export type Listed = { game: BoardGame; block: BoardBlock } | string;
+
+/** Reads the public board now for one game. */
+export async function readListed(gameId: string): Promise<Listed> {
   const read = await readGame(envValue('OSPEX_API_URL') ?? DEFAULT_OSPEX_API_URL, gameId, BASELINE_RULES_LEAGUES);
   if (read.kind === 'listed') return read;
   if (read.kind === 'not read') return `The board was not read: ${read.why}.`;
