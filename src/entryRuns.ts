@@ -77,7 +77,10 @@ const sendLineForm = z
 /** What `send-entries` says of one entry. */
 export type SendLine = z.infer<typeof sendLineForm>;
 
-const sendResultForm = z.object({ state: z.enum(['done', 'refused', 'stopped']), refusal: nameForm.nullable(), entries: z.array(z.unknown()) });
+/** `complete` says whether the run read its own folder: nothing is proved before that. */
+const sendResultForm = z
+  .object({ state: z.enum(['done', 'refused', 'stopped']), refusal: nameForm.nullable(), complete: z.boolean(), entries: z.array(z.unknown()) })
+  .refine(({ state, refusal }) => (state === 'done') === (refusal === null), 'a run has a refusal unless it came to its end');
 
 /** An entry that is signed or sent: its file, its name without the ending, and what its bytes say. */
 export interface EntryFile {
@@ -146,7 +149,7 @@ export async function runSendEntries(setup: ByHandSetup, entries: readonly Entry
 function readSendResult({ exitCode, line }: ByHandEnd, given: readonly EntryFile[]): SendEnd {
   const result = sendResultForm.safeParse(parsedJson(line));
   if (!result.success || exitCode !== SEND_EXIT[result.data.state]) return { fault: 'SEND_LINE' };
-  const canProve = result.data.state !== 'refused';
+  const canProve = result.data.state !== 'refused' && result.data.complete;
   return {
     lines: result.data.entries.map((each, at) => {
       const read = sendLineForm.safeParse(each).data;

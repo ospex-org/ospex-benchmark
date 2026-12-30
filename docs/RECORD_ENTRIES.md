@@ -53,9 +53,9 @@ line of its own, and an entry has no new line while it stands as it did.
 | `not recorded` | `send-entries` proved at a final block that it is not recorded and cannot be any more. |
 | `waiting`, `refused`, `not known` | It is not further, and `reason` says why. The next pass tries it again. |
 
-`recorded` and `not recorded` are the two ends. They come from `send-entries` alone, from a line that is about that entry
-and names the block that proves it. The file in `recording/` then moves to `recording/ended/`, and no later pass works on
-the entry.
+`recorded` and `not recorded` are the two ends. They come from `send-entries` alone: from a run whose exit code fits what
+its result says, and from a line that is about that entry and names the block that proves it. The file in `recording/` then
+moves to `recording/ended/`, and no later pass works on the entry.
 
 `reason` is a name. The names that this command gives have a sentence beside them, in `says`. The others are by-hand's, and
 its README explains them. An entry that is recorded in the pass that sent it has no line for `sent`.
@@ -111,8 +111,8 @@ nothing and writes nothing. Only those two lists grow with what was written befo
 
 An entry without a signature costs one run of `sign-entry`, one after the other. One whose signing is refused each time,
 such as for an account that is not there, costs that run in every pass, until a person puts it right or takes the entry's
-file away. While an entry is signed and has no end, each pass runs `send-entries` once for all of them, and that asks the
-node.
+file away. While an entry that was signed or given to `send-entries` has no end, each pass runs `send-entries` once for all
+of them, and that asks the node.
 
 A run of `sign-entry` is stopped after 5 minutes and one of `send-entries` after 20. That is a stop of a run that hangs, and
 marks no entry as failed: the next pass goes on with the same entries. One that hangs while it signs holds up the rest of

@@ -182,6 +182,7 @@ for (const [what, { answer, event, reason }] of Object.entries(SIGN_FAULTS)) {
 }
 
 const SHORT_LIMIT_MS = 1_500;
+const LEFT = { entry: AWAY_ENTRY, state: 'waiting', reason: 'BEHIND', author: null, game: null, format: null, commitment: null, transactions: [], block: null };
 
 test('an entry whose signing did not end is stopped, holds back no other one, says what comes next, and is signed by the pass after it', () =>
   RecordBench.use(THREE, async (bench) => {
@@ -237,7 +238,11 @@ const RESULTS_THAT_ARE_NONE: Record<string, SendAnswer> = {
   'the exit code of a stop': { code: 2 },
   'an exit code that is none': { code: 7 },
   'a refusal, whose exit code fits': { over: { state: 'refused', refusal: 'WRONG_PASSWORD' } },
-  'a stop, with the exit code of an end': { over: { state: 'stopped' }, code: 0 },
+  'a stop, with the exit code of an end': { over: { state: 'stopped', refusal: 'NODE_SILENT' }, code: 0 },
+  'an end with a refusal': { over: { refusal: 'NODE_SILENT' } },
+  'a stop with no refusal': { over: { state: 'stopped' } },
+  'a run that did not read its own folder': { over: { complete: false } },
+  'a run that does not say whether it read its own folder': { over: { complete: null } },
   'a state that is none': { over: { state: 'over' }, code: 0 },
   'a line for fewer entries than it was given': { over: { entries: [] } },
   'no line': { text: '' },
@@ -486,6 +491,16 @@ test('an entry that was sent and then fails its check is followed to its end, th
     assert.deepEqual([bench.sentOnes(), bench.signedFor()], [[[HOME_ENTRY], [], [], []], [HOME_ENTRY]]);
   }));
 
+test('an entry whose run of send-entries was cut off, and that then fails its check, is followed to its end: it may have been sent', () =>
+  RecordBench.use([HOME_ENTRY], async (bench) => {
+    bench.answers({ send: { holds: true } });
+    await bench.pass({ sendLimitMs: SHORT_LIMIT_MS });
+    bench.bench.lists([]);
+    bench.answers({ send: { left: [{ ...LEFT, entry: HOME_ENTRY, state: 'recorded', reason: null, block: PROOF }] } });
+    assert.deepEqual(gist(await bench.pass()), [[HOME_ENTRY, 'recorded', null]]);
+    assert.deepEqual(bench.sentOnes(), [[HOME_ENTRY], []]);
+  }));
+
 test('what send-entries says of an entry with no file here, or of a file of its own, has its line once', () =>
   RecordBench.use(THREE, async (bench) => {
     const line = { reason: null, author: null, game: null, format: null, commitment: null, transactions: [], block: null };
@@ -529,8 +544,6 @@ const MARKS = {
 };
 const A_KEY = `0x${'5e'.repeat(32)}`;
 const A_PASSWORD = 'a made-up password';
-
-const LEFT = { entry: AWAY_ENTRY, state: 'waiting', reason: 'BEHIND', author: null, game: null, format: null, commitment: null, transactions: [], block: null };
 
 const TELLING: Record<string, { sign?: Record<string, SignAnswer>; send?: SendAnswer }> = {
   'on stderr': { sign: { [EACH]: { words: `${A_KEY} ${A_PASSWORD} ${MARKS.POLYGON_RPC_URL}` } }, send: { words: `${A_KEY} ${A_PASSWORD} ${MARKS.POLYGON_RPC_URL}` } },

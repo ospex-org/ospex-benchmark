@@ -91,9 +91,9 @@ export class EntryNote {
     return this.#held.events.some(({ reason }) => reason === 'ENTRY_HOLDS_SECRET');
   }
 
-  /** Whether a transaction was ever signed for the entry. */
-  get wasSent(): boolean {
-    return this.#held.events.some(({ transactions }) => transactions.length > 0);
+  /** Whether the entry was ever given to `send-entries`, which may have sent it also where its run was cut off. */
+  get wasGiven(): boolean {
+    return this.#held.events.some(({ times }) => times.sendStarted !== null);
   }
 
   /** Whether an event says more than the last one of the entry: for a signature, than the last signature. */
