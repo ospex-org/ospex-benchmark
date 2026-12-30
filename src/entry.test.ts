@@ -13,7 +13,7 @@ import type { MarketKey } from './types.js';
 
 const EXAMPLES = fileURLToPath(new URL('../fixtures/entries/', import.meta.url));
 
-const TIMES = { block: 99822831, readAt: 1798439779000 };
+const TIMES = { block: 99822831, readAt: 1798439779000, now: 1798439779000 };
 const NBA_GAME: PlannedGame = { gameId: '782', league: 'nba', away: 'Harbor City Gulls', home: 'Northfield Miners', startsAt: 1798450000000, ...TIMES };
 const NHL_GAME: PlannedGame = { gameId: '783', league: 'nhl', away: 'Lakeside Otters', home: 'Granite Bay Bears', startsAt: 1798450000000, ...TIMES };
 const OTHER_GAME: PlannedGame = { ...NBA_GAME, league: 'league2' };

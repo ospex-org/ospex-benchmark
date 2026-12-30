@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { isAmericanPrice } from './odds.js';
-import { MOST_OF_A_TIME, shown, type BoardGame, type SideName } from './publicBoard.js';
+import { MOST_OF_A_TIME, MS_PER_SECOND, shown, type BoardGame, type SideName } from './publicBoard.js';
 import type { MarketKey } from './types.js';
 
 export const TICKS_PER_POINT = 10;
@@ -73,13 +73,41 @@ const NUMBER_FORMS: Record<MarketKey, z.ZodType<Omit<MarketNumber, 'asWritten'>,
 };
 
 const numbersSchema = shown(z.record(z.unknown()));
+/** A market that the board serves with no number, and its reason. */
+const noNumberForm = z.object({ blend: z.object({ noNumberReason: z.string() }) });
 
-/** The market's number for one market of a game, or why the board does not show it whole. */
-export function marketNumber({ reference }: BoardGame, market: MarketKey): MarketNumber | string {
+/** The most seconds that may lie between the last fetch of a number and a pick or an ask at it. */
+export const MOST_SECONDS_OLD = 186;
+
+/** What is said of a number whose last fetch lies further back, in the same words however far. */
+export const TOO_LONG_AGO = `was last taken more than ${MOST_SECONDS_OLD} seconds ago`;
+
+/** Why a market has no number to pick at now. */
+export interface NoNumber {
+  why: string;
+  /** The age in seconds, rounded up, of a number that is whole and too old, or null. */
+  secondsOld: number | null;
+}
+
+/** Whether a number is too old to pick at. `now` is in milliseconds. */
+export const isTooOld = ({ pollCapturedAt }: Pick<MarketNumber, 'pollCapturedAt'>, now: number): boolean => now - pollCapturedAt > MOST_SECONDS_OLD * MS_PER_SECOND;
+
+/** The market's number for one market of a game, or why there is none to pick at. `now` is in milliseconds. */
+export function marketNumber({ reference }: BoardGame, market: MarketKey, now: number): MarketNumber | NoNumber {
+  const number = wholeNumber(reference, market);
+  if (typeof number === 'string') return { why: number, secondsOld: null };
+  if (!isTooOld(number, now)) return number;
+  return { why: `the market's number ${TOO_LONG_AGO}`, secondsOld: Math.ceil((now - number.pollCapturedAt) / MS_PER_SECOND) };
+}
+
+/** The market's number for one market, whatever its age, or why the board does not show it whole. */
+function wholeNumber(reference: unknown, market: MarketKey): MarketNumber | string {
   const numbers = numbersSchema.safeParse(reference);
   if (!numbers.success) return `the market's numbers have another form (${faultsOf(numbers.error)})`;
   if (!numbers.data.shown) return `the market's numbers are not shown (${numbers.data.why})`;
   const read = numbers.data.value[market];
+  const none = noNumberForm.safeParse(read);
+  if (none.success) return `the market has no number (${none.data.blend.noNumberReason})`;
   const number = NUMBER_FORMS[market].safeParse(read);
   return number.success ? { ...number.data, asWritten: writtenForm.parse(read) } : `the market's number is not whole (${faultsOf(number.error)})`;
 }

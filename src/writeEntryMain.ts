@@ -9,7 +9,7 @@ import { printError, printLine } from './console.js';
 import { ENTRANTS_FILE, isPerson, readEntrants, rowsAt, type EntrantRow } from './entrants.js';
 import { entryName, entryText, hasEntry, keepEntry, NotWritten, type ReadMarket } from './entry.js';
 import { MOST_UNITS, PERSON_PICK, WORDS_LENGTH } from './entryForm.js';
-import { choicesOf, entryWords, KEEP, listWords, movedWords, type Choice, type Chosen } from './entryScreen.js';
+import { choicesOf, entryWords, KEEP, listWords, movedWords, noNumberWords, type Choice, type Chosen } from './entryScreen.js';
 import { hiddenIn } from './hiddenCharacters.js';
 import { marketNumber } from './marketNumber.js';
 import { GAME_ID } from './pickName.js';
@@ -121,15 +121,15 @@ async function seeBoard(gameId: string, rows: readonly EntrantRow[], { clock }: 
   return { game: read.game, planned, person };
 }
 
-/** Shows each market that has a number, says why another is left out, and asks for one side. */
+/** Shows each market that has a number to pick at, says why another is left out, and asks for one side. */
 async function choose({ game, planned }: Seen, world: EntryWorld): Promise<Choice> {
   const choices = marketSchema.options.flatMap((market) => {
-    const number = marketNumber(game, market);
-    if (typeof number !== 'string') return choicesOf(market, number);
-    world.say(`The ${market} is left out: ${number}.`);
+    const number = marketNumber(game, market, planned.now);
+    if (!('why' in number)) return choicesOf(market, number);
+    world.say(`The ${market} is left out: ${noNumberWords(number)}`);
     return [];
   });
-  if (choices.length === 0) throw new NotWritten(`No market of game ${planned.gameId} has a number.`);
+  if (choices.length === 0) throw new NotWritten(`No market of game ${planned.gameId} is left to pick.`);
   for (const line of listWords(planned, choices)) world.say(line);
   for (;;) {
     const choice = choices[(await askNumber(world, `Your pick, 1 to ${choices.length}: `, choices.length)) - 1];
@@ -139,8 +139,8 @@ async function choose({ game, planned }: Seen, world: EntryWorld): Promise<Choic
 
 /** The entry of a pick by one read of the board. */
 function draftOf({ game, planned, person }: Seen, market: MarketKey, chosen: Chosen): Drafted {
-  const number = marketNumber(game, market);
-  if (typeof number === 'string') throw new NotWritten(`The ${market} has no number now: ${number}.`);
+  const number = marketNumber(game, market, planned.now);
+  if ('why' in number) throw new NotWritten(`The ${market} gets no entry now: ${noNumberWords(number)}`);
   const read = { planned, market, number };
   return { person, read, text: entryText(person.address, read, { format: PERSON_PICK, ...chosen }) };
 }

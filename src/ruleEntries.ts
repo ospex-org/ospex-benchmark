@@ -24,16 +24,16 @@ export interface RuleEntries {
 
 /**
  * Writes the entries that these rules have not written yet for one game, from the market's number as the board gave it.
- * Each market is decided alone, so one with no number holds back no other.
+ * Each market is decided alone, so one with no number, or with one that is too old, holds back no other.
  */
 export function writeRuleEntries(game: BoardGame, block: BoardBlock, entrants: readonly string[], to: RuleEntries): void {
   const planned = plannedGame(game, block, to.clock());
   if (typeof planned === 'string') return to.fails(gameName(game.gameId), planned);
   for (const market of marketsOf(game.league)) {
     const what = `${gameName(game.gameId)}, ${market}`;
-    const number = marketNumber(game, market);
-    if (typeof number === 'string') {
-      to.fails(what, number);
+    const number = marketNumber(game, market, planned.now);
+    if ('why' in number) {
+      to.fails(what, number.why);
       continue;
     }
     try {

@@ -251,7 +251,8 @@ function ladderUnscored(
  * coverage can never diverge from exact-line coverage on close quality;
  * `line_moved` and `push_capable_line` are precisely what the ladder exists
  * to price, and a null reason (scored half-line) is priced for the identity
- * columns. The method domain (league, line lattice + rail) is checked
+ * columns. The solve targets the close's chance of the over, which is the
+ * away side upstream. The method domain (league, line lattice + rail) is checked
  * BEFORE any numeric work — a schema-valid but out-of-domain pick refuses
  * fast with `outside_method_domain`, never grinds or extrapolates.
  */
@@ -297,8 +298,6 @@ export function scoreTotalsLadder(options: {
   let mu: number;
   let quantities: TailProbabilities;
   try {
-    // Over occupies the away column upstream; its no-vig probability is the
-    // de-vigged over probability the solve targets.
     mu = solveCloseImpliedMean(close.line, closing.away, params.k);
     quantities = tailProbabilities(mu, params.k, entryLine);
   } catch (error) {

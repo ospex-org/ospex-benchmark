@@ -1,7 +1,7 @@
 import { BLEND_CLOSE_SOURCE, CLOSE_SOURCE } from './closeSource.js';
 import { HALF_MARGIN_DEVIG_METHOD, PROPORTIONAL_DEVIG_METHOD, SHIN_DEVIG_METHOD } from './devig.js';
 import { LADDER_VERSION, MAX_LADDER_LINE } from './ladder.js';
-import { MARKETS, SCHEDULE_CHANGE_TOLERANCE_MS, SCORING_POLICY_VERSION } from './scoring.js';
+import { countOfCloses, MARKETS, SCHEDULE_CHANGE_TOLERANCE_MS, SCORING_POLICY_VERSION } from './scoring.js';
 import type { LadderParams } from './ladder.js';
 import type { MarketStats, ParticipantStats, ScoredPick, SourceRun } from './scoring.js';
 import { SMOKE_LABEL } from './types.js';
@@ -132,7 +132,6 @@ export function buildScorecardMarkdown(
   ladderParams: LadderParams,
 ): string {
   const lines: string[] = [];
-  const closesFrom = (source: string): number => scored.filter((p) => p.close?.source === source).length;
   const models = stats.filter((s) => s.kind === 'model');
   const baselines = stats.filter((s) => s.kind === 'baseline');
 
@@ -162,7 +161,7 @@ export function buildScorecardMarkdown(
     '- Metrics: **reference-closing CLV** in expected-ROI percentage points, computed BOTH ways from the same formula and always shown side by side — **economic** (the vig-in entry price against the no-vig close: the industry-standard reading, which sits at about minus the vig when nothing moves) and **margin-adjusted** (the entry de-vigged as the close is, against the same close: 0 means the forecast exactly matched the market). Neither replaces the other. Decision CLV only; nothing was executed.',
   );
   lines.push(
-    `- De-vig method: it follows the close, and one method is used at both ends of a pick. A close of one feed (${closesFrom(CLOSE_SOURCE)} picks) has \`${PROPORTIONAL_DEVIG_METHOD}\`, identical to the production closing-line capture. A close made from several bookmakers' prices (${closesFrom(BLEND_CLOSE_SOURCE)} picks) has \`${HALF_MARGIN_DEVIG_METHOD}\`: half of the margin off each side, worked from the two American prices. For the first, a \`${SHIN_DEVIG_METHOD}\` sensitivity recompute of both metrics is reported separately below — the proportional-vs-Shin choice is published, not hidden.`,
+    `- De-vig method: it follows the close, and one method is used at both ends of a pick. A close of one feed (${countOfCloses(scored, CLOSE_SOURCE)} picks) has \`${PROPORTIONAL_DEVIG_METHOD}\`, identical to the production closing-line capture. A close made from several bookmakers' prices (${countOfCloses(scored, BLEND_CLOSE_SOURCE)} picks) has \`${HALF_MARGIN_DEVIG_METHOD}\`: half of the margin off each side, worked from the two American prices. For the first, a \`${SHIN_DEVIG_METHOD}\` sensitivity recompute of both metrics is reported separately below — the proportional-vs-Shin choice is published, not hidden.`,
   );
   lines.push(
     '- Primary summary: **equal-weight game-level aggregate** (per-game mean CLV, averaged across games). Per-pick numbers are secondary.',

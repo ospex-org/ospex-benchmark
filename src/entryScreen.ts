@@ -1,6 +1,6 @@
 import { MOST_BYTES, type ReadMarket } from './entry.js';
 import { durationOf } from './gameInput.js';
-import { lineOf, type MarketNumber } from './marketNumber.js';
+import { lineOf, MOST_SECONDS_OLD, type MarketNumber, type NoNumber } from './marketNumber.js';
 import { americanToDecimal } from './odds.js';
 import type { PlannedGame } from './plannedGame.js';
 import type { SideName } from './publicBoard.js';
@@ -41,6 +41,12 @@ export function sideWords(planned: PlannedGame, { market, side, number }: Choice
 /** The American price of a side, with its sign. */
 export const priceWords = ({ side, number: { sides: [first, second] } }: Choice): string =>
   signed((first.side === side ? first : second).price);
+
+/** Why a market has no number to pick at, and what a person does about one that is too old. */
+export const noNumberWords = ({ why, secondsOld }: NoNumber): string =>
+  secondsOld === null
+    ? `${why}.`
+    : `its number was last taken ${secondsOld} seconds ago, and a pick needs one that is at most ${MOST_SECONDS_OLD} seconds old. The next one comes within about a minute: run this command again then.`;
 
 /** The top of the screen: the two teams, the start, and each side with its price under a number of its own. */
 export function listWords(planned: PlannedGame, choices: readonly Choice[]): string[] {
