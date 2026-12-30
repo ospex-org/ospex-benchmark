@@ -301,6 +301,15 @@ const BAD_ENTRIES: Record<string, { change: (game: ListedGame) => void; line: Re
     change: (game) => (game.league = 'nhl'),
     line: /^game "769" on the nba listing: its listing gives the game with the league "nhl"$/,
   },
+  "a line of it was read at a block of another form than the chain's": {
+    change: ({ markets }) => {
+      assert.ok(markets.shown);
+      const [line] = markets.value.markets;
+      assert.ok(line?.page.shown);
+      line.page.value.block.hash = '0x1';
+    },
+    line: /^game "769": The board was not read: its entry has another form \(markets.*\)\. No free pick was decided\.$/,
+  },
   'its lines are ones that the rules refuse': {
     change: ({ markets }) => {
       assert.ok(markets.shown);

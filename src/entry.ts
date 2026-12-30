@@ -20,7 +20,14 @@ const ADDRESS_DIGITS = 40;
 export const NO_AUTHOR = `0x${'0'.repeat(ADDRESS_DIGITS)}`;
 
 /** An entry that is not written. Its message says why, and holds nothing of a key. */
-export class NotWritten extends Error {}
+export class NotWritten extends Error {
+  readonly #own = true;
+
+  /** Whether a thing is one of these. The thing itself is asked nothing, so it can neither throw here nor pass for one. */
+  static is(thing: unknown): thing is NotWritten {
+    return typeof thing === 'object' && thing !== null && #own in thing;
+  }
+}
 
 /** One market of a game, as one read of the board gave it. */
 export interface ReadMarket {

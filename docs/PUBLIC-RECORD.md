@@ -43,7 +43,7 @@ since 1970, rounded down.
 | `settings` | `model`, `effort`, `mostOutput` and `mostSearches`: the model that was asked, and how |
 | `input` | `version`, and the whole `text` that stood after the prompt |
 | `tries` | one row for each call, one or two |
-| `notAgain` | why no second call was made where one was due: `started` for a game that had started, `secret` for a request that would have held a key, or null |
+| `notAgain` | why no second call was made where one was due: `started` for a game that had started, `secret` for a request that would have held a key, `failed` for a request that could not be made, or null |
 | `stoppedBefore` | the time of each earlier ask that was stopped with no record. It may have been paid for |
 | `answer` | `version`, and `said`: the whole answer that was kept, its facts with its picks, or null |
 | `cost` | `usd`: the sum of every try, or null when the cost of one is not known |
@@ -56,7 +56,7 @@ Each row of `tries` has:
 | `sent` | `first` for the first request, also when it goes out once more, or `correction` |
 | `model` | the provider's own name for the model that answered: at most 64 small letters and digits, in parts with one `.` or `-` between them. For any other name it says `another model` |
 | `end` | `kept`, `faults` for an answer that was not used, or `no answer` |
-| `why` | with no answer one of `http error`, `provider error`, `broke off`, `cut off`, `not finished` and `no text`, and otherwise null |
+| `why` | with no answer one of `http error`, `provider error`, `broke off`, `cut off`, `not finished`, `no text`, `not read` for a body that this program failed to read, and `not checked` for an answer that it failed to check, and otherwise null |
 | `faults` | each fault of the answer: its `place`, and a `message` of this program. A field that the form does not have is not named |
 | `tokens` | `input`, `output`, `cacheWritten` and `cacheRead`, as the provider counted them |
 | `searches` | how many searches the provider counted |

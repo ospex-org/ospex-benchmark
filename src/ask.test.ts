@@ -10,10 +10,10 @@ import { PROVIDER } from './modelCall.js';
 import { MODELS } from './modelEntrants.js';
 import { fairChances } from './odds.js';
 import { readPrompt } from './promptFile.js';
-import type { BoardGame } from './publicBoard.js';
+import type { BoardBlock, BoardGame } from './publicBoard.js';
 import { ask, EACH_STRUCK_OUT, EVERY_KEY, KEYS, PART_OF_A_KEY, PLAIN, PROMPTS, scored, SEARCH, startEscaped, STRUCK_OUT, type AskEnd } from './testFixtures/askBench.js';
 import { pathsUsed } from './testFixtures/pathsUsed.js';
-import { Bench, capturedBoard, changed, ended, gameOf, page, type League, type Listing } from './testFixtures/picksBench.js';
+import { Bench, capturedBoard, changed, ended, gameOf, MOST_OF_A_TIME, OTHER_BLOCKS, page, withMostDigits, type League, type Listing } from './testFixtures/picksBench.js';
 import { namesIt, reachedFrom } from './testFixtures/sourceReader.js';
 
 const SOURCE = dirname(fileURLToPath(import.meta.url));
@@ -209,6 +209,13 @@ const NOT_MIRRORED = 'its two lines do not mirror each other';
 const NO_NUMBER = 'Expected number, received null';
 const NO_INSTANT = 'it is no time that can be read';
 
+/** A time that can be read, written with so many characters by the digits of its fraction. */
+const timeOf = (characters: number): string => {
+  const [before, after] = ['2026-12-28T00:00:00.', '+00:00'];
+  return `${before}${'0'.repeat(characters - before.length - after.length)}${after}`;
+};
+const TOO_LONG_A_TIME = timeOf(MOST_OF_A_TIME + 1);
+
 type Market = 'spread' | 'moneyline' | 'total';
 const GAME_OF_MARKET: Record<Market, [League, string]> = {
   spread: ['nba', BLAZERS_AT_PISTONS],
@@ -241,6 +248,9 @@ const NOT_WHOLE: [Market, Numbers, string][] = [
   ['spread', { pollCapturedAt: 1766860309000 }, 'pollCapturedAt: Expected string, received number'],
   ['total', { pollCapturedAt: 'yesterday' }, 'pollCapturedAt: Invalid datetime'],
   ['moneyline', { pollCapturedAt: '2026-12-28T00:00:00+99:00' }, `pollCapturedAt: ${NO_INSTANT}`],
+  ['spread', { changedAt: TOO_LONG_A_TIME }, 'changedAt: at most 40 characters'],
+  ['moneyline', { changedAt: TOO_LONG_A_TIME, pollCapturedAt: TOO_LONG_A_TIME }, 'changedAt: at most 40 characters; pollCapturedAt: at most 40 characters'],
+  ['total', { pollCapturedAt: TOO_LONG_A_TIME }, 'pollCapturedAt: at most 40 characters'],
   ['moneyline', { homeOddsAmerican: null }, `homeOddsAmerican: ${NO_NUMBER}`],
   ['moneyline', { awayOddsAmerican: 50 }, `awayOddsAmerican: ${NOT_A_PRICE}`],
   ['total', { overOddsAmerican: null }, `overOddsAmerican: ${NO_NUMBER}`],
@@ -294,6 +304,7 @@ const STILL_WHOLE: [Market, Numbers, unknown][] = [
   ['moneyline', { awayOddsAmerican: 2500, homeOddsAmerican: -10000 }, { price: { away: 2500, home: -10000 } }],
   ['total', { line: 218.1 }, { line: 218.1, price: { over: -110, under: -110 } }],
   ['total', { line: 0.1 }, { line: 0.1, price: { over: -110, under: -110 } }],
+  ['total', { changedAt: timeOf(MOST_OF_A_TIME), pollCapturedAt: timeOf(MOST_OF_A_TIME) }, { line: 218, price: { over: -110, under: -110 } }],
 ];
 
 for (const [market, change, expected] of STILL_WHOLE) {
@@ -546,12 +557,27 @@ test('a game that the board does not give is not asked: absent, of another leagu
     assert.match(await said(BLAZERS_AT_PISTONS), /^The board was not read: nba: a page failed \(.*503.*\)\.$/);
   }));
 
+test("never an ask from a board whose block has another form than the chain's, and one with the most digits is asked as before", () =>
+  Bench.use(async (bench) => {
+    const before = await show(bench, BLAZERS_AT_PISTONS);
+    assert.equal(before.code, 0);
+    const withBlock = (change: (block: BoardBlock) => BoardBlock): Promise<AskEnd> => {
+      bench.board = capturedBoard();
+      changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (_, listing) => (listing.block = change(listing.block)));
+      return show(bench, BLAZERS_AT_PISTONS);
+    };
+    const refused = { code: 1, out: [], err: ['The board was not read: nba: a page failed (its answer has another form).'] };
+    for (const [name, change] of Object.entries(OTHER_BLOCKS)) assert.deepEqual(await withBlock(change), refused, name);
+    assert.deepEqual(await withBlock(withMostDigits), before);
+  }));
+
 const UNSEEN_FAULT = 'it holds a character that cannot be seen';
 const withTeams = (names: { home?: string; away?: string }) => (game: BoardGame): unknown =>
   (game.identity = { shown: true, value: { home: PISTONS_INPUT.home, away: PISTONS_INPUT.away, ...names } });
 /** The whole of what is said of a team's name that is not sent, which holds no part of the name. */
 const nameRefused = (side: string, why: string): RegExp =>
-  new RegExp(`^The board's entry of game 769 has another form \\(identity\\.value\\.${side}: ${why}\\)\\.$`);
+  new RegExp(`^The board's entry of game ${BLAZERS_AT_PISTONS} has another form \\(identity\\.value\\.${side}: ${why}\\)\\.$`);
+const MOST_OF_A_NAME = 60;
 
 /** Entries that cannot be read: each stops the ask, and leaves `picks` as it was. */
 const UNREADABLE: Record<string, { change: (game: BoardGame) => void; words: RegExp }> = {
@@ -560,7 +586,7 @@ const UNREADABLE: Record<string, { change: (game: BoardGame) => void; words: Reg
   'no teams': { change: (game) => delete game.identity, words: /another form \(identity: / },
   'teams that are not shown': { change: (game) => (game.identity = { shown: false, why: 'chain' }), words: /does not show the teams of game 769 \(chain\)/ },
   'a team with no name': { change: withTeams({ home: '' }), words: /another form \(identity\.value\.home: a name is not empty\)\.$/ },
-  'a name of 61 characters': { change: withTeams({ away: 'a'.repeat(61) }), words: nameRefused('away', 'at most 60 characters') },
+  'a name of 61 characters': { change: withTeams({ away: 'a'.repeat(MOST_OF_A_NAME + 1) }), words: nameRefused('away', 'at most 60 characters') },
   'a name with a line break': { change: withTeams({ home: 'Detroit\nPistons' }), words: nameRefused('home', UNSEEN_FAULT) },
   'a name with a mark that turns the reading direction': { change: withTeams({ away: 'Portland \u202eTrail Blazers' }), words: nameRefused('away', UNSEEN_FAULT) },
 };
@@ -579,7 +605,7 @@ for (const [name, { change, words }] of Object.entries(UNREADABLE)) {
 
 test("a team's name is sent as the board writes it, at its most characters too; and never a game asked whose teams no entry can hold", () =>
   Bench.use(async (bench) => {
-    const [home, away] = ['~'.repeat(60), "O' b".padEnd(60, 'b')];
+    const [home, away] = ['~'.repeat(MOST_OF_A_NAME), "O' b".padEnd(MOST_OF_A_NAME, 'b')];
     changeGame(bench, 'nba', BLAZERS_AT_PISTONS, withTeams({ home, away }));
     const end = await show(bench, BLAZERS_AT_PISTONS);
     assert.deepEqual([end.code, end.err, inputOf(end)], [0, [], { ...PISTONS_INPUT, home, away }]);
