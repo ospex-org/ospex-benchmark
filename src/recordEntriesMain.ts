@@ -267,16 +267,14 @@ function keepSigned(run: Run, entry: OpenEntry, signed: SignedLine, older: Signe
 
 /**
  * Has the signed entries sent, in one run, and says what is new of every open entry. Without a signed one it runs only
- * where `send-entries` may have work from before, or an open entry was given to it: a transaction of one may still need
- * its proof.
+ * where `send-entries` may have work from before, such as a transaction that still needs its proof.
  */
 async function sendAll(run: Run, entries: readonly OpenEntry[]): Promise<void> {
   const given = entries.flatMap((entry) => {
     const { signed, check: { said }, path, name } = entry;
     return signed !== null && said !== null ? [{ entry, file: { path, name, said } }] : [];
   });
-  const mayHaveMore = senderMayHaveWork(run.home) || entries.some(({ note }) => note.wasGiven);
-  if (given.length === 0 && !mayHaveMore) return entries.forEach((entry) => tellHeld(run, entry));
+  if (given.length === 0 && !senderMayHaveWork(run.home)) return entries.forEach((entry) => tellHeld(run, entry));
 
   const setup: ByHandSetup = { main: run.main, home: run.home, limitMs: run.world.sendLimitMs };
   const started = run.world.clock();

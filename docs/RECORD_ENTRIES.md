@@ -62,16 +62,20 @@ its README explains them. An entry that is recorded in the pass that sent it has
 
 An entry that was given to `send-entries` is followed to its end, also when it fails a check since, or when its file is
 gone. `send-entries` keeps it in its own folder from before the first transaction until its end, and each pass runs
-`send-entries` while an entry is there. Such an entry is not signed or given again. One end can stay unsaid: when this
-command was stopped after `send-entries` had proved it and before the line was kept, the next pass learns it by giving the
-entry again, and an entry that fails its check by then, or whose file is gone, is not given.
+`send-entries` while an entry is there. Such an entry is not signed or given again.
+
+One end can stay unsaid here, and one stop is enough for it: of `send-entries` after it proved the end and before it said
+so, or of this command before it kept the line. An entry that still passes its check is given again, and its end is said.
+One that fails its check by then, or whose file is gone, is not given, and its end is missing here. Later passes run
+nothing for it, and say nothing but its refusal, once. So these lines are no proof of what is recorded: by-hand's
+`read-entries` is.
 
 `times` holds each time that is known: when the board was read (`read`), when the entry's file was written (`written`), when
 its signature was made (`signed`) and when it ends (`signatureEnds`), when `send-entries` started and ended (`sendStarted`,
 `sendEnded`), and the time of the block that proves the end (`block`). `noted` is when the line was made. One that cannot
 be read is null. However early or late one is, this command refuses, halts and skips nothing for it. Two of them tell it
-something else: `sendStarted` is there once an entry was given to `send-entries`, and another `signatureEnds` means a new
-signature.
+something else: with a `sendStarted`, a reason is one of `send-entries` and not of the signing, and another
+`signatureEnds` means a new signature.
 
 An entry that is written within about twenty minutes of its game's start may not be recorded. The recorder takes nothing
 once a game has started, and such an entry ends as `not recorded`.
@@ -119,7 +123,7 @@ A pass with nothing open starts one program and reads the names in `answers/`, i
 nothing. Only the first two lists grow with what was written before.
 
 A new entry costs one run of `sign-entry`, one after the other. What a pass costs does not grow with the entries that an
-earlier pass did not get signed, as the next part says. While an entry that was signed or given to `send-entries` has no
+earlier pass did not get signed, as the next part says. While an entry that has its signature and passes its check has no
 end, or `send-entries` has a file in `open/`, each pass runs `send-entries` once for all of them, and that asks the node.
 
 A run of `sign-entry` is stopped after 5 minutes and one of `send-entries` after 20. That is a stop of a run that hangs, and
@@ -147,7 +151,8 @@ Any other reason, such as `NODE_SILENT` or `SIGN_STOPPED`, may be gone in the ne
 a new entry has a run of its own whatever became of the others. An entry that an earlier pass did not get signed is asked
 again until one of the same entrant fails in that way: the rest of that entrant's wait for the next pass, and keep the line
 that they have. Those that failed in that way come last, in an order that is drawn by lot, so one that fails each time does
-not always stand before the same others.
+not always stand before the same others. A new entry that fails in that way counts too: while new ones of an entrant keep
+failing, no number of passes bounds how long an older one waits.
 
 Where the disk takes nothing more, no reason can be kept, and each entry without a signature counts as new in each pass.
 

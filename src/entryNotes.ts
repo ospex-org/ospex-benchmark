@@ -105,11 +105,6 @@ export class EntryNote {
     return last !== undefined && last.reason !== null && last.times.sendStarted === null ? last : null;
   }
 
-  /** Whether the entry was ever given to `send-entries`, which may have sent it also where its run was cut off. */
-  get wasGiven(): boolean {
-    return this.#held.events.some(({ times }) => times.sendStarted !== null);
-  }
-
   /** Whether an event says more than the last one of the entry: for a signature, than the last signature. */
   isNew(event: EntryEvent): boolean {
     const { events } = this.#held;

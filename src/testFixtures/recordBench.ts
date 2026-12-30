@@ -61,10 +61,11 @@ export interface SignAnswer extends Answer {
 /**
  * How the stand-in for `send-entries` answers: fields of the result, of each entry's line by its name, and lines of entries
  * that it was not given. With `keeps` it has those from its own folder, where it keeps each entry until that is proved, as
- * `send-entries` does.
+ * `send-entries` does. With `movesFirst` the proved ones leave that folder also in a run whose end does not come.
  */
 export interface SendAnswer extends Answer {
   keeps?: boolean;
+  movesFirst?: boolean;
   over?: Record<string, unknown>;
   each?: Record<string, unknown>;
   entries?: Record<string, Record<string, unknown> | string | null>;
@@ -113,6 +114,13 @@ function sign() {
   return { answer, code: 0, line: { state: 'signed', refusal: null, ...entry, expiry, signature, block, ...answer.over } };
 }
 const workFile = (commitment) => path.join(process.env.OSPEX_SENDER_STATE, 'open', commitment + '.json');
+function moveProved() {
+  const endedOnes = path.join(process.env.OSPEX_SENDER_STATE, 'ended');
+  fs.mkdirSync(endedOnes, { recursive: true });
+  for (const { state, commitment } of line.entries) {
+    if (/recorded/.test(state) && fs.existsSync(workFile(commitment))) fs.renameSync(workFile(commitment), path.join(endedOnes, commitment + '.json'));
+  }
+}
 function keptOnes() {
   const work = path.dirname(workFile(''));
   return fs.existsSync(work) ? fs.readdirSync(work).sort().map((file) => JSON.parse(fs.readFileSync(path.join(work, file), 'utf8'))) : [];
@@ -144,7 +152,7 @@ function send() {
 const { answer, code, line } = command === 'sign-entry' ? sign() : command === 'send-entries' ? send() : { answer: {}, code: 9, line: {} };
 if (answer.words !== undefined) process.stderr.write(answer.words + '\\n');
 function end() {
-  for (const { state, commitment } of answer.keeps ? line.entries : []) if (/recorded/.test(state)) fs.rmSync(workFile(commitment), { force: true });
+  if (answer.keeps) moveProved();
   process.exitCode = answer.code ?? code;
   process.stdout.write((answer.text ?? JSON.stringify(line)) + '\\n');
 }
@@ -152,6 +160,7 @@ function wait() {
   if (fs.existsSync(path.join(__dirname, 'release'))) end();
   else setTimeout(wait, ${POLL_MS});
 }
+if (answer.movesFirst) moveProved();
 if (answer.holds) {
   setTimeout(() => process.exit(9), ${LONG_LIMIT_MS}).unref();
   wait();
@@ -234,9 +243,15 @@ export class RecordBench {
     renameSync(join(this.answersFolder, file), join(away, file));
   }
 
-  /** The folder of what `send-entries` keeps of the entries that it still has work with. */
-  get senderWork(): string {
-    return join(this.bench.home, 'send-entry-sender', 'open');
+  /** One of the two folders of what `send-entries` keeps: of the entries that it still has work with, or of the proved ones. */
+  senderFolder(folder: 'open' | 'ended'): string {
+    return join(this.bench.home, 'send-entry-sender', folder);
+  }
+
+  /** How many entries are in each of the two, the ones with work first. */
+  senderHas(): [number, number] {
+    const inFolder = (folder: 'open' | 'ended'): number => (existsSync(this.senderFolder(folder)) ? readdirSync(this.senderFolder(folder)).length : 0);
+    return [inFolder('open'), inFolder('ended')];
   }
 
   /** What the stand-in answers from now on. */
