@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import http, { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import https from 'node:https';
 import { syncBuiltinESMExports } from 'node:module';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Call, Came } from './modelCall.js';
@@ -13,16 +15,18 @@ const BODY = '{"made":"up, café −110"}';
 const LONG_MS = 20_000;
 
 /** What the call to the provider itself opens. No connection is made: this stands in the place of Node's own `https`. */
-const opened: { options: unknown; request: EventEmitter }[] = [];
+const opened: { options: unknown; answered: (response: EventEmitter) => void; request: EventEmitter }[] = [];
 Object.assign(https, {
-  request: (options: unknown): EventEmitter => {
+  request: (options: unknown, answered: (response: EventEmitter) => void): EventEmitter => {
     const request = Object.assign(new EventEmitter(), { end: () => undefined, destroy: () => undefined });
-    opened.push({ options, request });
+    opened.push({ options, answered, request });
     return request;
   },
 });
 syncBuiltinESMExports();
 const { callProvider, callThrough } = await import('./modelCall.js');
+const { argvOf, ask, filesUnder, PISTONS, PISTONS_ANSWER, scored, streamOf } = await import('./testFixtures/askBench.js');
+const { Bench } = await import('./testFixtures/picksBench.js');
 
 interface Got {
   method: string | undefined;
@@ -51,7 +55,11 @@ async function served(answer: (response: ServerResponse) => void, body: (port: n
   }
 }
 
-const through = (port: number, silenceMs = LONG_MS): Call => callThrough(http.request, { host: '127.0.0.1', port }, silenceMs);
+/** The most bytes of a body in these cases, and what is said of a longer one. */
+const MOST_BYTES = 100_000;
+const tooLong = (most = MOST_BYTES): string => `its body is longer than ${most} bytes`;
+
+const through = (port: number, silenceMs = LONG_MS): Call => callThrough(http.request, { host: '127.0.0.1', port }, silenceMs, MOST_BYTES);
 
 test("never a key sent to a host other than the provider's own: the call opens one connection, to that host by https", async () => {
   const delays: unknown[] = [];
@@ -154,6 +162,77 @@ for (const [name, { answer, silenceMs, came, broken }] of Object.entries(BROKEN)
       assert.match(why ?? '', broken);
     }));
 }
+
+test('a body of the most bytes is taken whole, to the byte', () => {
+  const body = 'é'.repeat(MOST_BYTES / 2);
+  return served(
+    (response) => response.end(body),
+    async (port) => assert.deepEqual(await through(port)(BODY, KEY), { status: 200, id: null, body, broken: null }),
+  );
+});
+
+test('never more of a body than its most bytes: with one byte more the call breaks off, says why, and is closed', () => {
+  const closed: Promise<unknown>[] = [];
+  return served(
+    (response) => {
+      closed.push(once(response, 'close'));
+      response.writeHead(200, { 'request-id': 'req_made_up' }).write('x'.repeat(MOST_BYTES + 1));
+    },
+    async (port) => {
+      const { body, ...rest } = await through(port, 3_000)(BODY, KEY);
+      assert.deepEqual(rest, { status: 200, id: 'req_made_up', broken: tooLong() });
+      assert.ok(body.length <= MOST_BYTES, 'more is kept of a body than its most bytes');
+      assert.notEqual(await Promise.race([...closed, sleep(3_000, 'open')]), 'open');
+    },
+  );
+});
+
+test('the call to the provider takes a body of 16 MiB, and none that is longer', async () => {
+  const most = 16 * 1024 * 1024;
+  const ends = [];
+  for (const bytes of [most, most + 1]) {
+    const call = callProvider(BODY, KEY);
+    const response = Object.assign(new EventEmitter(), { statusCode: 200, headers: {} });
+    opened.at(-1)?.answered(response);
+    response.emit('data', Buffer.alloc(bytes));
+    response.emit('end');
+    const { body, broken } = await call;
+    ends.push([body.length, broken]);
+  }
+  assert.deepEqual(ends, [[most, null], [0, tooLong(most)]]);
+});
+
+test('never an ask with no record over a body that is too long: the try is kept as a call that broke off, with nothing that came after the most bytes, and the first request goes out once more', () => {
+  const good = streamOf(JSON.stringify(PISTONS_ANSWER));
+  const begun = good.slice(0, good.indexOf('event: message_delta'));
+  const late = 'a text that came too late';
+  const rest = `:${'x'.repeat(MOST_BYTES)}\n\ndata: {"type":"content_block_start","index":9,"content_block":{"type":"text","text":"${late}"}}\n\n`;
+  const answers = [[begun, rest], [good]];
+  return served(
+    (response) => {
+      response.writeHead(200, { 'request-id': 'req_made_up' });
+      for (const part of answers.shift() ?? []) response.write(part);
+      response.end();
+    },
+    (port, got) =>
+      Bench.use(async (bench) => {
+        const { code, out, err } = await ask(bench, argvOf(PISTONS), { ...scored(bench), call: through(port) });
+        const why = `the call broke off: ${tooLong()}`;
+        assert.deepEqual([code, err], [0, [`Try 1 gave no answer: ${why}.`]]);
+        assert.deepEqual([got.length, got[1]?.body], [2, got[0]?.body]);
+        const files = filesUnder(bench);
+        const texts = files.map((file) => readFileSync(join(bench.home, file), 'utf8'));
+        assert.ok(![...texts, ...out, ...err].join('\n').includes(late), 'what came after the most bytes is kept or said');
+        const { tries } = JSON.parse(texts[files.findIndex((file) => file.includes('/records/'))] ?? '') as { tries: Record<string, unknown>[] };
+        assert.deepEqual(tries.map(({ call, status, broken, cost, noAnswer }) => [call, status, broken, cost === 'not known', noAnswer]), [
+          ['req_made_up', 200, tooLong(), true, why],
+          ['req_made_up', 200, null, false, null],
+        ]);
+        const [first, second] = tries.map(({ came }) => (came as { blocks: unknown[] }).blocks);
+        assert.deepEqual(first, second);
+      }),
+  );
+});
 
 test('a call that cannot be made gives why, with no word of the key: no server there, and a key that no header can hold', async () => {
   let port = 0;

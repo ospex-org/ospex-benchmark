@@ -76,7 +76,7 @@ const fieldsForm = z.strictObject({
   settings: z.strictObject({ model: z.string(), effort: z.string(), mostOutput: countForm, mostSearches: countForm }),
   input: z.strictObject({ version: z.string(), text: z.string() }),
   tries: z.array(tryForm).min(1),
-  notAgain: z.enum(['started', 'secret']).nullable(),
+  notAgain: z.enum(['started', 'secret', 'failed']).nullable(),
   stoppedBefore: z.array(secondsForm),
   answer: z.strictObject({ version: z.string(), said: z.unknown() }),
   cost: z.strictObject({ usd: z.number().min(0).nullable() }),
@@ -234,7 +234,7 @@ export function misfitsOf(ask: Ask, said: { facts: object; picks: Record<string,
       heldText(MODEL_ENTRY_FORM, entryValue({ ...asked, author: ask.author ?? NO_AUTHOR, sha256: HASH_OF_NOTHING_YET }, on as PublicRecord['markets'][number], { facts: said.facts, pick }));
       return [];
     } catch (error) {
-      if (!(error instanceof NotWritten)) throw error;
+      if (!NotWritten.is(error)) throw error;
       return [{ market: on.market, why: error.message.replace(/\.$/, '') }];
     }
   });

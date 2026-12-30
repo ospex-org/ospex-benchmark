@@ -11,12 +11,12 @@ import { askTwice } from './askTries.js';
 import type { EntrantRow } from './entrants.js';
 import { heldText, MOST_BYTES, NotWritten } from './entry.js';
 import { marketNumber } from './marketNumber.js';
-import { MOST_PLAYERS } from './modelAnswer.js';
+import { checkAnswer, MOST_PLAYERS } from './modelAnswer.js';
 import { readPrices } from './modelCost.js';
 import { MODEL_ENTRY_FORM } from './modelEntryForm.js';
 import { MODELS } from './modelEntrants.js';
 import { MS_PER_SECOND } from './publicBoard.js';
-import { entryOf, picksIn, publicName, publicRecords, readPublicRecord, type KeptPublic, type PublicRecord } from './publicRecord.js';
+import { entryOf, misfitsOf, picksIn, publicName, publicRecords, readPublicRecord, type KeptPublic, type PublicRecord } from './publicRecord.js';
 import {
   argvOf,
   ask,
@@ -273,8 +273,8 @@ test('what is not known is null and never zero: the tokens, the searches and the
     assert.deepEqual(openAt(bench, plain).record.tries.map(({ searches, usd }) => [searches, usd]), [[null, null]]);
   }));
 
-/** What is kept of an ask with a good answer that is made by hand, so that `change` can put in what no board may give. */
-async function keptOfAsk(bench: Bench, change: Partial<Ask>): Promise<KeptFiles> {
+/** An ask that is made by hand, so that `change` can put in what no board may give. */
+function askByHand(change: Partial<Ask>): Ask {
   const [entrant] = MODELS;
   assert.ok(entrant);
   const game = gameOf(changed('nba', () => undefined), PISTONS);
@@ -284,11 +284,46 @@ async function keptOfAsk(bench: Bench, change: Partial<Ask>): Promise<KeptFiles>
     return { market, number };
   });
   const prompt = { file: 'full-v1.txt', version: 'v1', isDraft: false, sha256: '0'.repeat(64), text: 'Made up.' };
-  const made: Ask = { entrant, author: MODEL_ADDRESSES[SEARCH] ?? null, game: PISTONS, league: 'nba', away: 'Away', home: 'Home', start: START_MS, block: BLOCK, asked, prompt, input: 'Made up.', at: CAPTURED_AT_MS, trial: false, ...change };
+  return { entrant, author: MODEL_ADDRESSES[SEARCH] ?? null, game: PISTONS, league: 'nba', away: 'Away', home: 'Home', start: START_MS, block: BLOCK, asked, prompt, input: 'Made up.', at: CAPTURED_AT_MS, trial: false, ...change };
+}
+
+/** What is kept of an ask that is made by hand and has a good answer. */
+async function keptOfAsk(bench: Bench, change: Partial<Ask>): Promise<KeptFiles> {
+  const made = askByHand(change);
   const clock = (): number => made.at;
   const tried = await askTwice(made, 'a-made-up-key', { call: provider(GOOD).call, prices: {}, clock });
   return keepAsk(bench.home, made, { ...tried, stoppedBefore: [] }, { clock, recorded: () => undefined });
 }
+
+/** Things that are thrown and are no refusal of this program, though one passes for it and one cannot be asked. */
+const NO_REFUSALS: Record<string, unknown> = {
+  'a thing that passes for a refusal of this program': Object.create(NotWritten.prototype, { message: { value: 'a made-up text' } }),
+  'a thing that throws when its kind is asked for': new Proxy({}, {
+    getPrototypeOf: () => {
+      throw new TypeError('a made-up text');
+    },
+  }),
+};
+
+test('never a thing that is thrown taken for a refusal where a pick is held to the format of an entry: it is thrown on as it is', () => {
+  const good = checkAnswer(GOOD, 'nba', ['spread', 'total']).said?.picks['spread'];
+  assert.ok(good, 'the good answer has no pick on the spread');
+  for (const [what, thrown] of Object.entries(NO_REFUSALS)) {
+    const pick = {
+      ...good,
+      get side(): typeof good.side {
+        throw thrown;
+      },
+    };
+    let came: unknown;
+    try {
+      came = misfitsOf(askByHand({}), { facts: {}, picks: { spread: pick } });
+    } catch (error) {
+      came = error;
+    }
+    assert.ok(came === thrown, what);
+  }
+});
 
 /** Texts that are not a block's hash as the chain writes one. */
 const NO_HASHES = ['', 'A made-up text of the board.', BLOCK.hash.slice(2), BLOCK.hash.slice(0, -1), `${BLOCK.hash}0`, BLOCK.hash.toUpperCase(), `${BLOCK.hash}\n`];

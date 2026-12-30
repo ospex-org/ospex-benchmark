@@ -5,6 +5,7 @@ import type { Tried, Try } from './askTries.js';
 import { REDACTED, redactSecretsInJson } from './config.js';
 import { createFile } from './durableFile.js';
 import { entryName, keepEntry, NotWritten } from './entry.js';
+import { kindOf } from './failedStep.js';
 import { GAME_INPUT_VERSION, NOT_GIVEN } from './gameInput.js';
 import { ANSWER_VERSION } from './modelAnswer.js';
 import { PROVIDER } from './modelCall.js';
@@ -75,8 +76,7 @@ function keepOpen(folder: string, ask: Ask, told: Told): KeptPublic | string {
     keepPublic(folder, ask.entrant.entrant, ask.game, open);
     return open;
   } catch (error) {
-    if (error instanceof NotWritten) return error.message;
-    throw error;
+    return NotWritten.is(error) ? error.message : `The making of the public record failed (${kindOf(error)}).`;
   }
 }
 

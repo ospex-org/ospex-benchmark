@@ -102,9 +102,10 @@ function tell(home: string, { tries, notAgain }: Tried, kept: KeptFiles, world: 
   out(`record: ${relative(home, kept.record)}`);
   tellPicks(home, kept, world);
   if (kept.noPublic !== null) err(`No pick is kept. ${kept.noPublic}`);
-  for (const [index, { turn, checked }] of tries.entries()) {
+  for (const [index, { turn, checked, noCost }] of tries.entries()) {
     if (turn.why !== null) err(`Try ${index + 1} gave no answer: ${turn.why}.`);
     for (const fault of checked?.faults ?? []) err(`The answer of try ${index + 1} is not used: ${fault}.`);
+    if (noCost !== null) err(`The cost of try ${index + 1} is not known: ${noCost}.`);
   }
   if (notAgain !== null) err(`There was no other try: ${notAgain.words}`);
   for (const market of kept.answeredBefore) err(`The ${market} got a kept answer from another ask, which stays.`);
