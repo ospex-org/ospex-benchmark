@@ -99,10 +99,9 @@ import type {
  * pass that looks complete. No scoring math, membership, or per-record shape
  * changes; the bump exists because the meta record's shape is part of the
  * artifact contract and readers key strictness off this identity.
- * v0.7.0 grades a pick by the method of its close's source. A close made from
- * several bookmakers' prices is graded under `half-margin-v1` at both ends;
- * one feed's close keeps `proportional-v1` and every value it had. Each scored
- * record names its method and its close's source, and the meta record counts
+ *
+ * A pick is graded at both ends by the method of its close's source. Each
+ * scored record names that method and that source, and the meta record counts
  * the closes of each source.
  */
 export const SCORING_POLICY_VERSION = 'scoring-v0.7.0';
@@ -2345,6 +2344,10 @@ export interface ScoredPick extends SourcePick {
   scheduleChanged: boolean | null;
 }
 
+/** How many picks have a close from a source. */
+export const countOfCloses = (scored: readonly ScoredPick[], source: string): number =>
+  scored.filter((pick) => pick.close?.source === source).length;
+
 /**
  * Selection label → close-column side. Moneyline/spread selections are exact
  * team names; totals map over → away column, under → home column (the
@@ -3028,7 +3031,7 @@ export function scoredRecords(
     },
     devigMethods: DEVIG_METHODS,
     closeSources: Object.fromEntries(
-      SCORED_CLOSE_SOURCES.map((source) => [source, scored.filter((p) => p.close?.source === source).length]),
+      SCORED_CLOSE_SOURCES.map((source) => [source, countOfCloses(scored, source)]),
     ),
     ladder: {
       version: LADDER_VERSION,

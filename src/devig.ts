@@ -74,7 +74,11 @@ export function proportionalTwoWay(
   return { pSelected: piSelected / booksum, pOpposite: piOpposite / booksum };
 }
 
-/** Half-margin two-way de-vig, by {@link halfMarginOff}; null where a decimal is not an American price's. */
+/**
+ * Half-margin two-way de-vig, by {@link halfMarginOff}; null where a decimal is not an American price's. It is worked
+ * from the two American prices that {@link decimalToAmerican} gives, and not from the decimals. Where both sides are
+ * beyond -3216 each can be read as a neighbor's price, and the chance is then within 0.00001 of the first two prices'.
+ */
 export function halfMarginTwoWay(
   selectedDecimal: number | null,
   oppositeDecimal: number | null,

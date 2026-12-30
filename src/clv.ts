@@ -411,8 +411,6 @@ export function scoreDecision(
   entryLine: number | null,
   close: CloseQuote | null,
 ): ClvResult {
-  // The entry de-vig depends only on the frozen bundle, so it is recorded
-  // even on unscored rows (exact-line and ladder methods reuse it later).
   const devig: DevigMethod = devigFor(close?.source ?? CLOSE_SOURCE);
   const entryNovig = devig.twoWay(entryDecimal, entryOppositeDecimal);
   const entryExtras = {

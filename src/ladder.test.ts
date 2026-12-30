@@ -208,11 +208,11 @@ test('integer same-line ladder equals the conditional CLV shrunk by the push mas
 });
 
 test('against a blend, the ladder takes entry and close by the grade\'s own sum: an unmoved total is 0 on both sides', () => {
-  // Over -120 and under +100: (1 + 120/220 - 100/200) / 2 = 0.5227272727. What is stored is a little off, as it is when
-  // the prices were rounded, and the ladder reads the prices.
   const prices = { over: 1.83333, under: 2 } as const;
-  const unmoved = close({ source: BLEND_CLOSE_SOURCE, awayDecimal: prices.over, homeDecimal: prices.under, awayPNovig: 0.5235, homePNovig: 0.4765 });
-  for (const [selection, other, chance] of [['over', 'under', 0.5227], ['under', 'over', 0.4773]] as const) {
+  const chancesOfThePrices = { over: 0.5227, under: 0.4773 } as const;
+  const storedALittleOff = { awayPNovig: 0.5235, homePNovig: 0.4765 } as const;
+  const unmoved = close({ source: BLEND_CLOSE_SOURCE, awayDecimal: prices.over, homeDecimal: prices.under, ...storedALittleOff });
+  for (const [selection, other] of [['over', 'under'], ['under', 'over']] as const) {
     const result = scoreTotalsLadder({
       league: 'mlb',
       selection,
@@ -223,7 +223,7 @@ test('against a blend, the ladder takes entry and close by the grade\'s own sum:
       gateReason: null,
       params: PARAMS,
     });
-    assert.deepEqual([result.unscoredReason, result.qWinEntry], [null, chance], selection);
+    assert.deepEqual([result.unscoredReason, result.qWinEntry], [null, chancesOfThePrices[selection]], selection);
     assert.ok(result.marginAdjustedClvPct === 0, selection);
   }
 });
