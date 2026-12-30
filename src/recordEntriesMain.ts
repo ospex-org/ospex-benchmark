@@ -11,7 +11,7 @@ import { createFile, OWNER_ONLY_FOLDER, replaceFile } from './durableFile.js';
 import { ENTRANTS_FILE, readEntrants } from './entrants.js';
 import { ENTRY_ENDING } from './entry.js';
 import { checkEntry, ENTRY_FAULTS, pickOfFile, type EntryCheck, type EntryGrounds } from './entryCheck.js';
-import { endedNames, EntryNote, type EntryEvent } from './entryNotes.js';
+import { endedNames, EntryNote, type EntryEvent, type Standing } from './entryNotes.js';
 import {
   isAbout,
   runSendEntries,
@@ -28,10 +28,11 @@ import { kernelLock, type FileLock } from './kernelGuard.js';
 import { parsedJson } from './parsedJson.js';
 import type { PickName } from './pickName.js';
 import { MS_PER_SECOND } from './publicBoard.js';
+import { FoundReasons, mayPass, type Signer } from './signReasons.js';
 
 /**
  * What a pass gets from outside: its two outputs, its lock on a file, how long one run of each command may last, the
- * time now in milliseconds, and the file of the list of entrants.
+ * time now in milliseconds, a number by chance from 0 to below 1, and the file of the list of entrants.
  */
 export interface RecordWorld {
   out: (line: string) => void;
@@ -40,6 +41,7 @@ export interface RecordWorld {
   signLimitMs: number;
   sendLimitMs: number;
   clock: () => number;
+  lot: () => number;
   entrants: string;
 }
 
@@ -61,9 +63,6 @@ const OWN_REASONS = {
   UNEXPECTED: 'The pass met something that it does not know. The next pass tries again.',
 } as const;
 
-/** How an entry stands: what the pass says of it, and why. */
-type Standing = Omit<EntryEvent, 'times'>;
-
 /** An entry that has no proved end, in one pass. */
 interface OpenEntry {
   /** What its lines call it: its file's name without the ending, or the SHA-256 of a name of another form. */
@@ -82,6 +81,7 @@ interface Run {
   world: RecordWorld;
   home: string;
   main: string;
+  found: FoundReasons;
 }
 
 /** The start and the end of one run of `send-entries`, in milliseconds. */
@@ -101,7 +101,7 @@ export async function runRecordEntries(argv: readonly string[], given: RecordWor
   try {
     refuseProviderKeys(COMMAND);
     if (argv.length > 0) throw new PassStopped(`${USAGE}\n${NOTHING_RUN}`);
-    const run: Run = { world, home: homeFolder(), main: mainOfByHand() };
+    const run: Run = { world, home: homeFolder(), main: mainOfByHand(), found: new FoundReasons() };
     if (openFiles(run.home).length === 0) return DONE;
     mkdirSync(join(run.home, RECORDING_FOLDER), { recursive: true, mode: OWNER_ONLY_FOLDER });
     lock = openLock(world.lock, run.home, RECORDING_FOLDER);
@@ -129,8 +129,21 @@ function openFiles(home: string): string[] {
 async function passOver(run: Run): Promise<void> {
   const grounds: EntryGrounds = { home: run.home, rows: readEntrants(run.world.entrants) };
   const entries = openFiles(run.home).map((file) => opened(run, grounds, file));
-  for (const entry of entries) await signAlone(run, entry);
+  for (const entry of inTurn(run, entries)) await signAlone(run, entry);
   await sendAll(run, entries);
+}
+
+/**
+ * The entries in the order in which they are signed. Those that an earlier pass did not get signed for what may pass come
+ * last and in an order by chance: one that fails each time is then not always before the same others.
+ */
+function inTurn(run: Run, entries: readonly OpenEntry[]): OpenEntry[] {
+  const turnOf = ({ note: { notSigned } }: OpenEntry): number =>
+    notSigned !== null && notSigned.reason !== null && mayPass(notSigned.reason) ? 1 + run.world.lot() : 0;
+  return entries
+    .map((entry) => ({ entry, turn: turnOf(entry) }))
+    .sort((one, other) => one.turn - other.turn)
+    .map(({ entry }) => entry);
 }
 
 const heldBy = (event: 'refused' | 'waiting', reason: keyof typeof OWN_REASONS): Standing => ({
@@ -197,9 +210,18 @@ async function signWhereNeeded(run: Run, entry: OpenEntry, entrant: string, file
   }
   entry.signed = older;
   tellSigned(run, entry);
-  if (entry.note.heldSecret) {
-    if (older === null) entry.held = heldBy('refused', 'ENTRY_HOLDS_SECRET');
-  } else if (older === null || entry.note.needsNewSignature) await sign(run, entry, entrant, file, older);
+  const { neverSigned, needsNewSignature } = entry.note;
+  if (neverSigned !== null) {
+    if (older === null) entry.held = neverSigned;
+  } else if (older === null || needsNewSignature) await signOnce(run, entry, { entrant, said: file.said }, file, older);
+}
+
+/** Has an entry signed, unless this pass knows already why it would not be. */
+async function signOnce(run: Run, entry: OpenEntry, signer: Signer, file: EntryFile, older: SignedLine | null): Promise<void> {
+  entry.held = run.found.for(signer, entry.note.notSigned);
+  if (entry.held !== null) return;
+  await sign(run, entry, signer.entrant, file, older);
+  if (entry.held !== null) run.found.add(signer, entry.held);
 }
 
 function readSigned(path: string): SignedLine | 'no good' | null {
@@ -340,6 +362,7 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
     signLimitMs: SIGN_LIMIT_MS,
     sendLimitMs: SEND_LIMIT_MS,
     clock: Date.now,
+    lot: Math.random,
     entrants: ENTRANTS_FILE,
   }).then(
     (code) => {

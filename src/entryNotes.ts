@@ -5,6 +5,7 @@ import { namesIn, RECORDING_FOLDER } from './agentsHome.js';
 import { createFile, replaceFile } from './durableFile.js';
 import { blockForm, PROVED, SEND_STATES, signedForm, type SignedLine } from './entryRuns.js';
 import { parsedJson } from './parsedJson.js';
+import { HOLDS_SECRET, isOfItsBytes } from './signReasons.js';
 
 const FILE_VERSION = 'recording-v1';
 const ENDED_FOLDER = 'ended';
@@ -34,6 +35,8 @@ const eventForm = z.object({
 
 /** One thing that became of an entry: what, why and when. Null in it says that a thing is not known, or that there is none. */
 export type EntryEvent = z.infer<typeof eventForm>;
+/** How an entry stands: what is said of it, and why. */
+export type Standing = Omit<EntryEvent, 'times'>;
 
 const noteForm = z.object({
   version: z.literal(FILE_VERSION),
@@ -86,9 +89,19 @@ export class EntryNote {
     return since.some(({ reason }) => reason === ATTEMPT_OVER || (reason === SIGNATURE_EXPIRED && isUnused));
   }
 
-  /** Whether the entry was ever said to hold a secret. */
-  get heldSecret(): boolean {
-    return this.#held.events.some(({ reason }) => reason === 'ENTRY_HOLDS_SECRET');
+  /**
+   * Why the entry is never signed, or null: by-hand refused its own bytes, or it was ever said to hold a secret. A reason
+   * of by-hand has no sentence beside it. What the check of this program refused is checked again in each pass.
+   */
+  get neverSigned(): Standing | null {
+    const refused = this.#held.events.find(({ reason, says }) => reason !== null && isOfItsBytes(reason) && (says === null || reason === HOLDS_SECRET));
+    return refused === undefined ? null : { event: 'refused', reason: refused.reason, says: refused.says, transactions: [], block: null };
+  }
+
+  /** The last event of the entry where it says why the entry was not signed, or null. One of `send-entries` has the time at which that started. */
+  get notSigned(): Standing | null {
+    const last = this.#held.events.at(-1);
+    return last !== undefined && last.reason !== null && last.times.sendStarted === null ? last : null;
   }
 
   /** Whether the entry was ever given to `send-entries`, which may have sent it also where its run was cut off. */

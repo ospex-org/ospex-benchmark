@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -152,7 +153,8 @@ test('an entry that ends as not recorded has its line, is closed, and is not sen
   }));
 
 const SIGN_FAULTS: Record<string, { answer: SignAnswer; event: string; reason: string }> = {
-  'its account is refused': { answer: { refusal: 'WRONG_PASSWORD' }, event: 'refused', reason: 'WRONG_PASSWORD' },
+  'the node was silent': { answer: { refusal: 'NODE_SILENT' }, event: 'refused', reason: 'NODE_SILENT' },
+  'by-hand gives a name that this program does not know': { answer: { refusal: 'constructor' }, event: 'refused', reason: 'constructor' },
   'the line is no JSON': { answer: { text: 'something else' }, event: 'waiting', reason: 'SIGN_LINE' },
   'there is no line': { answer: { text: '', code: 1 }, event: 'waiting', reason: 'SIGN_LINE' },
   'it is signed, with the exit code of a refusal': { answer: { code: 1 }, event: 'waiting', reason: 'SIGN_LINE' },
@@ -180,6 +182,112 @@ for (const [what, { answer, event, reason }] of Object.entries(SIGN_FAULTS)) {
       }));
   }
 }
+
+const EARLIER_HOME = 'baseline-home.777.moneyline';
+const EARLIER_OVER = 'baseline-over.777.total';
+/** Entries of two games, of three accounts and in two formats, in the order in which they are signed. */
+const FIVE = [EARLIER_HOME, EARLIER_OVER, HOME_ENTRY, OVER_ENTRY, MODEL_TOTAL];
+const OF_HOME = [EARLIER_HOME, HOME_ENTRY];
+const refusing = (names: readonly string[], refusal: string): Record<string, SignAnswer> => Object.fromEntries(names.map((name) => [name, { refusal }]));
+
+/** Each reason of `sign-entry` that entries share, with the entries that have it. */
+const SHARED_REASONS: [string, string[]][] = [
+  ['SETTINGS', FIVE],
+  ['NO_RECORDER', FIVE],
+  ['WRONG_CHAIN', FIVE],
+  ['UNKNOWN_FORMAT', [EARLIER_HOME, EARLIER_OVER, HOME_ENTRY, OVER_ENTRY]],
+  ['NO_WRITTEN_START', [EARLIER_HOME, EARLIER_OVER]],
+  ['ARGUMENTS', OF_HOME],
+  ['PASSWORD_FILE', OF_HOME],
+  ['WRONG_PASSWORD', OF_HOME],
+  ['KEYSTORE', OF_HOME],
+  ['NOT_ITS_AUTHOR', OF_HOME],
+];
+
+for (const [reason, sharers] of SHARED_REASONS) {
+  test(`one run of sign-entry in a pass for what several entries share, a line for each of them, and no other one waits: ${reason}`, () =>
+    RecordBench.use(FIVE, async (bench) => {
+      const [first = ''] = sharers;
+      const others = FIVE.filter((name) => !sharers.includes(name));
+      bench.answers({ sign: refusing(sharers, reason) });
+      const end = await bench.pass();
+      assert.deepEqual(gist(end).filter(([, event]) => event === 'refused'), sharers.map((name) => [name, 'refused', reason]));
+      assert.deepEqual([recordedIn(end), bench.signedFor()], [[...others].sort(), FIVE.filter((name) => name === first || others.includes(name))]);
+      const runs = bench.signedFor().length;
+      assert.deepEqual([await bench.pass(), bench.signedFor().slice(runs)], [NOTHING, [first]]);
+      bench.answers({});
+      assert.deepEqual(recordedIn(await bench.pass()), [...sharers].sort());
+    }));
+}
+
+test('an account whose address is not the one of its entries: the entries of another address of the same entrant are signed', () =>
+  RecordBench.use(OF_HOME, async (bench) => {
+    const said = JSON.parse(bench.entries()[HOME_ENTRY] ?? '') as { author: string; read: { block: number } };
+    const next = said.read.block + 1;
+    const row = { entrant: 'baseline-home', address: said.author, first: 1, last: said.read.block };
+    bench.bench.lists([row, { ...row, address: NOBODY, first: next, last: null }]);
+    bench.change(HOME_ENTRY, `"author":"${said.author}"`, `"author":"${NOBODY}"`);
+    bench.change(HOME_ENTRY, `"block":${said.read.block}`, `"block":${next}`);
+    bench.answers({ sign: refusing([EARLIER_HOME], 'NOT_ITS_AUTHOR') });
+    const end = await bench.pass();
+    assert.deepEqual([gistOf(end, EARLIER_HOME), recordedIn(end)], [[['refused', 'NOT_ITS_AUTHOR']], [HOME_ENTRY]]);
+  }));
+
+test('a program that cannot be started is tried once in a pass, each entry says so, and the next pass signs them', () =>
+  RecordBench.use(FIVE, async (bench) => {
+    let started = 0;
+    const count = (): void => void (started += 1);
+    const program = process.execPath;
+    subscribe('child_process', count);
+    process.execPath = join(bench.bench.root, 'no-such-program');
+    try {
+      assert.deepEqual(gist(await bench.pass()), FIVE.map((name) => [name, 'waiting', 'SIGN_NOT_STARTED']));
+    } finally {
+      process.execPath = program;
+      unsubscribe('child_process', count);
+    }
+    assert.equal(started, 1);
+    assert.deepEqual(recordedIn(await bench.pass()), [...FIVE].sort());
+  }));
+
+const MAY_PASS: Record<string, SignAnswer> = { 'the node was silent': { refusal: 'NODE_SILENT' }, 'its line cannot be used': { text: 'something else' } };
+
+for (const [what, answer] of Object.entries(MAY_PASS)) {
+  test(`a reason that may pass: each entry has its own run at first, and then one failed run in a pass is all that an account's entries cost: ${what}`, () =>
+    RecordBench.use(FIVE, async (bench) => {
+      bench.answers({ sign: { [EARLIER_HOME]: answer, [HOME_ENTRY]: answer, [OVER_ENTRY]: answer } });
+      assert.deepEqual(recordedIn(await bench.pass()), [EARLIER_OVER, MODEL_TOTAL].sort());
+      assert.deepEqual(bench.signedFor(), FIVE);
+      assert.deepEqual([await bench.pass(), bench.signedFor().slice(FIVE.length)], [NOTHING, [EARLIER_HOME, OVER_ENTRY]]);
+      bench.answers({});
+      assert.deepEqual(recordedIn(await bench.pass()), [...OF_HOME, OVER_ENTRY].sort());
+    }));
+}
+
+test('never an entry held back for good by another one that fails each time: which of them is signed first is drawn by lot', () =>
+  RecordBench.use(FIVE, async (bench) => {
+    const draws: number[] = [];
+    bench.lot = () => draws.shift() ?? assert.fail('a lot was drawn for an entry that no pass failed to get signed');
+    bench.answers({ sign: refusing(OF_HOME, 'NODE_SILENT') });
+    await bench.pass();
+    bench.answers({ sign: refusing([EARLIER_HOME], 'NODE_SILENT') });
+    draws.push(0.1, 0.9);
+    assert.deepEqual([await bench.pass(), bench.signedFor().slice(FIVE.length)], [NOTHING, [EARLIER_HOME]]);
+    draws.push(0.9, 0.1);
+    assert.deepEqual(gist(await bench.pass()), [[HOME_ENTRY, 'signed', null], [HOME_ENTRY, 'recorded', null]]);
+    assert.deepEqual([draws, bench.signedFor().slice(FIVE.length + 1)], [[], [HOME_ENTRY, EARLIER_HOME]]);
+  }));
+
+test('a new entry of an account has its own run, before those that an earlier pass did not get signed', () =>
+  RecordBench.use(OF_HOME, async (bench) => {
+    const path = bench.entryPath(HOME_ENTRY);
+    renameSync(path, `${path}.away`);
+    bench.answers({ sign: refusing([EARLIER_HOME], 'NODE_SILENT') });
+    await bench.pass();
+    renameSync(`${path}.away`, path);
+    assert.deepEqual(gist(await bench.pass()), [[HOME_ENTRY, 'signed', null], [HOME_ENTRY, 'recorded', null]]);
+    assert.deepEqual(bench.signedFor(), [EARLIER_HOME, HOME_ENTRY, EARLIER_HOME]);
+  }));
 
 const SHORT_LIMIT_MS = 1_500;
 const LEFT = { entry: AWAY_ENTRY, state: 'waiting', reason: 'BEHIND', author: null, game: null, format: null, commitment: null, transactions: [], block: null };
@@ -289,7 +397,7 @@ test('with no address for the recorder: each entry has one refused line with tha
     bench.answers({ sign: { [EACH]: { refusal: 'NO_RECORDER' } } });
     assert.deepEqual(gist(await bench.pass()), THREE.map((name) => [name, 'refused', 'NO_RECORDER']));
     assert.deepEqual(await bench.pass(), NOTHING);
-    assert.deepEqual([bench.sentOnes(), bench.signedFor()], [[], [...THREE, ...THREE]]);
+    assert.deepEqual([bench.sentOnes(), bench.signedFor()], [[], [HOME_ENTRY, HOME_ENTRY]]);
   }));
 
 const OVER: Record<string, Record<string, unknown>> = {
@@ -375,15 +483,30 @@ test('never signed again for another reason: an entry that waits, is sent or is 
     assert.deepEqual([bench.signedFor(), bench.sentOnes().length], [[HOME_ENTRY], standings.length]);
   }));
 
-test('an entry that by-hand says holds a secret is never signed again, and holds back no other one', () =>
-  RecordBench.use(THREE, async (bench) => {
-    bench.answers({ sign: { [HOME_ENTRY]: { refusal: 'ENTRY_HOLDS_SECRET' } } });
-    const end = await bench.pass();
-    assert.deepEqual([gistOf(end, HOME_ENTRY), recordedIn(end)], [[['refused', 'ENTRY_HOLDS_SECRET']], without(HOME_ENTRY)]);
-    bench.answers({});
-    assert.deepEqual(await bench.pass(), NOTHING);
-    assert.deepEqual(bench.signedFor(), THREE);
-  }));
+for (const reason of ['ENTRY_HOLDS_SECRET', 'ENTRY_SIZE', 'ENTRY_TEXT', 'ENTRY_FORM']) {
+  test(`an entry whose own bytes by-hand refuses is never signed again, and holds back no other one of its account: ${reason}`, () =>
+    RecordBench.use(FIVE, async (bench) => {
+      bench.answers({ sign: refusing([EARLIER_HOME], reason) });
+      const end = await bench.pass();
+      assert.deepEqual([gistOf(end, EARLIER_HOME), recordedIn(end)], [[['refused', reason]], FIVE.filter((name) => name !== EARLIER_HOME).sort()]);
+      bench.answers({});
+      assert.deepEqual(await bench.pass(), NOTHING);
+      assert.deepEqual(bench.signedFor(), FIVE);
+    }));
+}
+
+const NOT_WHOLE: Record<string, (text: string) => string> = { ENTRY_SIZE: () => '', ENTRY_TEXT: () => 'no JSON', ENTRY_FORM: (text) => `${text}\n` };
+
+for (const [reason, damaged] of Object.entries(NOT_WHOLE)) {
+  test(`an entry whose bytes the check of the pass itself refused is checked again, and is signed once its file is right: ${reason}`, () =>
+    RecordBench.use([HOME_ENTRY], async (bench) => {
+      const text = bench.entries()[HOME_ENTRY] ?? '';
+      writeFileSync(bench.entryPath(HOME_ENTRY), damaged(text));
+      assert.deepEqual(gist(await bench.pass()), [[HOME_ENTRY, 'refused', reason]]);
+      writeFileSync(bench.entryPath(HOME_ENTRY), text);
+      assert.deepEqual(gist(await bench.pass()), [[HOME_ENTRY, 'signed', null], [HOME_ENTRY, 'recorded', null]]);
+    }));
+}
 
 test('an entry that send-entries says holds a secret is never signed again, also once its signature has ended', () =>
   RecordBench.use([HOME_ENTRY], async (bench) => {

@@ -12,5 +12,6 @@ process.exitCode = await runRecordEntries(process.argv.slice(2), {
   signLimitMs: SIGN_LIMIT_MS,
   sendLimitMs: SEND_LIMIT_MS,
   clock: () => Number(PICKS_CLOCK_MS),
+  lot: Math.random,
   entrants: RECORD_ENTRANTS ?? '',
 });

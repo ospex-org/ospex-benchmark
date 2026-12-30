@@ -175,6 +175,8 @@ export class RecordBench {
   readonly answersFolder: string;
   /** What the pass says of the time, in milliseconds. */
   clock = (): number => CAPTURED_AT_MS;
+  /** What the pass draws for an entry, from 0 to below 1. */
+  lot = (): number => 0;
 
   private constructor(readonly bench: Bench) {
     this.answersFolder = join(bench.home, 'answers');
@@ -276,6 +278,7 @@ export class RecordBench {
         signLimitMs,
         sendLimitMs,
         clock: () => this.clock(),
+        lot: () => this.lot(),
         entrants: this.bench.entrants,
       }),
     );

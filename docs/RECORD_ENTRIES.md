@@ -51,7 +51,7 @@ line of its own, and an entry has no new line while it stands as it did.
 | `sent` | A transaction for it is signed and has not failed. No final block proves the entry yet. |
 | `recorded` | `send-entries` read it as recorded at a final block. |
 | `not recorded` | `send-entries` proved at a final block that it is not recorded and cannot be any more. |
-| `waiting`, `refused`, `not known` | It is not further, and `reason` says why. The next pass tries it again. |
+| `waiting`, `refused`, `not known` | It is not further, and `reason` says why. A later pass tries it again, but for [a reason that is about its own bytes](#what-is-asked-again). |
 
 `recorded` and `not recorded` are the two ends. They come from `send-entries` alone: from a run whose exit code fits what
 its result says, and from a line that is about that entry and names the block that proves it. The file in `recording/` then
@@ -109,14 +109,38 @@ It needs a system with `/usr/bin/flock`, so it runs on Linux. Elsewhere it says 
 A pass with nothing open starts one program and reads the names in `answers/` and in `recording/ended/`. It asks the node
 nothing and writes nothing. Only those two lists grow with what was written before.
 
-An entry without a signature costs one run of `sign-entry`, one after the other. One whose signing is refused each time,
-such as for an account that is not there, costs that run in every pass, until a person puts it right or takes the entry's
-file away. While an entry that was signed or given to `send-entries` has no end, each pass runs `send-entries` once for all
-of them, and that asks the node.
+A new entry costs one run of `sign-entry`, one after the other. What a pass costs does not grow with the entries that an
+earlier pass did not get signed, as the next part says. While an entry that was signed or given to `send-entries` has no
+end, each pass runs `send-entries` once for all of them, and that asks the node.
 
 A run of `sign-entry` is stopped after 5 minutes and one of `send-entries` after 20. That is a stop of a run that hangs, and
 marks no entry as failed: the next pass goes on with the same entries. One that hangs while it signs holds up the rest of
 its pass until then.
+
+## What is asked again
+
+A reason for which `sign-entry` does not sign can be about more than one entry. It is then asked once in a pass, and every
+other entry without a signature that shares it has the same reason in that pass, with no run of its own:
+
+| `reason` | What it is about | How often it is asked |
+| --- | --- | --- |
+| `SETTINGS`, `NO_RECORDER`, `WRONG_CHAIN`, `SIGN_NOT_STARTED` | the settings, or by-hand as a whole | once in a pass |
+| `UNKNOWN_FORMAT` | a format that this by-hand does not know | once in a pass for that format |
+| `NO_WRITTEN_START` | a game whose start is not on the chain | once in a pass for that game |
+| `ARGUMENTS`, `PASSWORD_FILE`, `WRONG_PASSWORD`, `KEYSTORE` | the entrant's account: its name, its password file or its keystore | once in a pass for that entrant |
+| `NOT_ITS_AUTHOR` | the entrant's account, whose address is not the author of the entry | once in a pass for that entrant and that author |
+| `ENTRY_SIZE`, `ENTRY_TEXT`, `ENTRY_FORM`, `ENTRY_HOLDS_SECRET` | the entry's own bytes | once, and in no later pass |
+
+The first three of the last row are also names of this command's own check, with a sentence in `says`. That check is made
+again in each pass.
+
+Any other reason, such as `NODE_SILENT` or `SIGN_STOPPED`, may be gone in the next pass, and may be one entry's alone. So
+a new entry has a run of its own whatever became of the others. An entry that an earlier pass did not get signed is asked
+again until one of the same entrant fails in that way: the rest of that entrant's wait for the next pass, and keep the line
+that they have. Those that failed in that way come last, in an order that is drawn by lot, so one that fails each time does
+not always stand before the same others.
+
+Where the disk takes nothing more, no reason can be kept, and each entry without a signature counts as new in each pass.
 
 ## What it does not guard against
 
