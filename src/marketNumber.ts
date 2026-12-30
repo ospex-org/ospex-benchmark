@@ -90,7 +90,7 @@ export interface NoNumber {
 }
 
 /** Whether a number is too old to pick at. `now` is in milliseconds. */
-export const isTooOld = ({ pollCapturedAt }: MarketNumber, now: number): boolean => now - pollCapturedAt > MOST_SECONDS_OLD * MS_PER_SECOND;
+export const isTooOld = ({ pollCapturedAt }: Pick<MarketNumber, 'pollCapturedAt'>, now: number): boolean => now - pollCapturedAt > MOST_SECONDS_OLD * MS_PER_SECOND;
 
 /** The market's number for one market of a game, or why there is none to pick at. `now` is in milliseconds. */
 export function marketNumber({ reference }: BoardGame, market: MarketKey, now: number): MarketNumber | NoNumber {

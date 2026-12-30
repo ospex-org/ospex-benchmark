@@ -2896,7 +2896,7 @@ MUTANTS = [
      'Math.floor((now - pollCapturedAt) / MS_PER_SECOND) > MOST_SECONDS_OLD;',
      ['src/freshNumber.test.ts']),
     ('M639-the-age-is-that-of-the-last-change', 'src/marketNumber.ts',
-     '({ pollCapturedAt }: MarketNumber, now: number): boolean',
+     "({ pollCapturedAt }: Pick<MarketNumber, 'pollCapturedAt'>, now: number): boolean",
      '({ changedAt: pollCapturedAt }: MarketNumber, now: number): boolean',
      ['src/freshNumber.test.ts']),
     ('M640-the-age-is-by-the-clock-alone', 'src/plannedGame.ts',
@@ -2939,6 +2939,18 @@ MUTANTS = [
      'OnCalendar=minutely',
      'OnCalendar=*:0/10',
      ['src/picksEveryGame.test.ts']),
+    ('M650-a-stopped-ask-gets-an-entry-on-an-old-number', 'src/publicRecord.ts',
+     '.filter(({ taken }) => !isTooOld({ pollCapturedAt: taken * MS_PER_SECOND }, askedAt(record)))',
+     '',
+     ['src/freshNumber.test.ts']),
+    ('M651-a-stopped-asks-number-is-as-old-as-the-read-says', 'src/publicRecord.ts',
+     'Math.max(at, read.time) * MS_PER_SECOND',
+     'read.time * MS_PER_SECOND',
+     ['src/freshNumber.test.ts']),
+    ('M652-a-stopped-asks-number-is-as-old-as-the-clock-says', 'src/publicRecord.ts',
+     'Math.max(at, read.time) * MS_PER_SECOND',
+     'at * MS_PER_SECOND',
+     ['src/freshNumber.test.ts']),
 ]
 
 

@@ -107,5 +107,6 @@ too, and so has one that says back a key of the program.
 
 **After a stop** of an ask that is no trial, the next one of the same entrant and game first makes each entry and each
 kept answer that is missing from the public records there, byte for byte and with no call. Those markets are not asked
-again. A public record whose bytes do not have the hash in its name, or are not written as that page says, is left
-there, named in a line, and not used.
+again. A pick at a number that was last fetched more than 186 seconds before its market was asked, by the record's own
+times, gets neither, and its market is asked anew. A public record whose bytes do not have the hash in its name, or are
+not written as that page says, is left there, named in a line, and not used.

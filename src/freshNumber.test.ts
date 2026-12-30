@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { readPublicRecord } from './publicRecord.js';
+import { canonicalize, sha256Hex } from './canonical.js';
+import { publicName, readPublicRecord } from './publicRecord.js';
 import { argvOf, ask, filesUnder, PISTONS, PISTONS_ANSWER, provider, publicIn, scored, SEARCH, SPREAD_PICK, type Sent } from './testFixtures/askBench.js';
 import {
   Bench,
@@ -267,6 +268,44 @@ for (const [name, { ahead }] of Object.entries(CLOCKS)) {
       });
     }
   });
+}
+
+/** How many seconds after the time of its read a record says that its markets were asked, by this machine's clock. */
+const ASKED_AFTER: Record<string, number> = { 'by both of its times': 0, 'by the clock, a minute after the read': 60, 'by the time of the read, ten minutes after the clock': -600 };
+
+for (const [name, after] of Object.entries(ASKED_AFTER)) {
+  test(`never an entry or a kept answer made after a stop on a number that was more than 186 seconds old when it was asked: ${name}`, () =>
+    Bench.use(async (bench) => {
+      await askModel(bench);
+      const [path = ''] = publicIn(bench);
+      const { record } = readPublicRecord(readFileSync(join(bench.home, path)));
+      const at = record.read.time + after;
+      const both = record.markets.map(({ market }) => market);
+      const filesOf = (market: string): string[] => ['entry', 'json'].map((kind) => `answers/${SEARCH}.${PISTONS}.${market}.${kind}`);
+      const made = (): string[] => filesUnder(bench).filter((file) => both.flatMap(filesOf).includes(file));
+
+      for (const [old, over] of both.flatMap((market) => [[market, 0], [market, 1]] as const)) {
+        const place = `${old}, ${over} seconds over`;
+        const taken = Math.max(at, record.read.time) - MOST_AGE / SECOND - over;
+        const text = canonicalize({ ...record, at, markets: record.markets.map((each) => (each.market === old ? { ...each, taken } : each)) });
+        const file = join(bench.home, dirname(path), publicName(SEARCH, PISTONS, sha256Hex(text)));
+        rmSync(join(bench.home, 'answers'), { recursive: true });
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, text);
+
+        bench.board = boardFetchedAt(CAPTURED_AT_MS - MOST_AGE - 1);
+        const waits = await askModel(bench);
+        const kept = made();
+        assert.deepEqual([waits.sent, kept], [[], both.filter((market) => over === 0 || market !== old).flatMap(filesOf)], place);
+        assert.ok(Object.values(bench.entries()).every((entry) => ageIn(entry) <= MOST_AGE / SECOND), place);
+
+        const texts = [file, ...kept.map((each) => join(bench.home, each))].map((each) => [each, readFileSync(each, 'utf8')] as const);
+        bench.board = boardFetchedAt(CAPTURED_AT_MS);
+        const next = await askModel(bench);
+        assert.deepEqual([next.sent.map(marketsAsked), made()], [over === 0 ? [] : [[old]], both.flatMap(filesOf)], place);
+        for (const [each, before] of texts) assert.equal(readFileSync(each, 'utf8'), before, `${place}: ${each}`);
+      }
+    }));
 }
 
 test('a person whose number gets too old before the word is told how old it is and when to come back, and nothing is written', () =>
