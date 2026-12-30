@@ -7,12 +7,14 @@ import { BASELINE_RULES_PARTICIPANTS } from './baselineRules.js';
 import { SEARCH } from './testFixtures/askBench.js';
 import {
   Bench,
+  boardFetchedAt,
   capturedBoard,
   CAPTURED_AT_MS,
   changed,
   ENDPOINTS,
   EVERY_ROW,
   gameOf,
+  numbersOf,
   page,
   RULE_ADDRESSES,
   type League,
@@ -27,7 +29,6 @@ const NHL_BLOCK = 99793891;
 const GAMES_ON_THE_BOARD = 17;
 
 type Numbers = Record<string, Record<string, unknown>>;
-const numbersOf = ({ reference }: ListedGame): Numbers => (reference as { value: Numbers }).value;
 
 /** Changes one game on a bench's board. */
 function changeGame(bench: Bench, league: League, id: string, change: (game: ListedGame) => void): void {
@@ -143,7 +144,7 @@ test('never an entry for a game that has started, by the clock or by the time of
     bench.board.nhl[0] = page(changed('nhl', (listing) => (listing.block.time = String(start))));
     assert.equal((await bench.run(['--game', CANADIENS])).out.length, 0);
     assert.deepEqual(bench.entries(), {});
-    bench.board = capturedBoard();
+    bench.board = boardFetchedAt(start * 1000 - 1);
     bench.clock = () => start * 1000 - 1;
     assert.equal((await bench.run(['--game', CANADIENS])).out.length, 6);
   }));
@@ -151,6 +152,7 @@ test('never an entry for a game that has started, by the clock or by the time of
 test('never an entry for a game that starts while the pass writes: the start is looked at when the file is whole and has no name yet', () =>
   Bench.use(async (bench) => {
     const start = 1798416000 * 1000;
+    bench.board = boardFetchedAt(start - 1);
     const started = ['moneyline', 'total'].map((market) => `game "${CANADIENS}", ${market}: Game ${CANADIENS} has started.`);
 
     bench.clock = () => (bench.answerFiles().some((name) => name.endsWith('.new')) ? start : start - 1);

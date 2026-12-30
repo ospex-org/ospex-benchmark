@@ -24,7 +24,8 @@ In the NHL the first four pick on the moneyline. In the NBA they pick on the spr
 A pass without `--bet` decides from the market's number on the board, whatever our own book offers, and writes
 `answers/<entrant>.<game>.<market>.entry` for each pick that has none yet. [`ENTRIES.md`](ENTRIES.md) says what such a file
 holds, and which address it is written under. Nothing that is there is written over, and a second pass changes nothing.
-Each market is decided alone: one with no whole number is a line with its reason, and holds up no other.
+Each market is decided alone: one with no whole number is a line with its reason, and holds up no other. So is one whose
+number the board last fetched more than 186 seconds ago: nothing is written for it, and the next pass looks at it anew.
 
 For one game it prints each entry that it wrote on stdout, and on stderr each one that was there already and each reason
 for none. Over every open game it prints the new entries, and a reason only when the pass before did not have it. The exit
@@ -33,10 +34,10 @@ code is 1 only when the pass could not run: the arguments, the home folder, the 
 It needs `OSPEX_AGENTS_HOME` alone, takes no lock, reads no account, and runs on any system.
 
 [`picks.service`](../operations/picks.service) runs the pass over every open game once, and
-[`picks.timer`](../operations/picks.timer) starts it every 10 minutes. Nothing here installs the two files. Neither names
-`--bet` or a setting that a bet needs. One start reads each league's listing to its end, and then the board once more for
-each game that still lacks an entry of a rule. It looks at the games of the next 48 hours alone, so its cost does not
-grow with what was written before.
+[`picks.timer`](../operations/picks.timer) starts it every minute, and while one pass runs no second one starts. Nothing
+here installs the two files. Neither names `--bet` or a setting that a bet needs. One start reads each league's listing to
+its end, and then the board once more for each game that still lacks an entry of a rule, also when that is for a number
+that is old. It looks at the games of the next 48 hours alone, so its cost does not grow with what was written before.
 
 The rest of this page is about the bets.
 

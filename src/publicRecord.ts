@@ -77,7 +77,7 @@ const fieldsForm = z.strictObject({
   settings: z.strictObject({ model: z.string(), effort: z.string(), mostOutput: countForm, mostSearches: countForm }),
   input: z.strictObject({ version: z.string(), text: z.string() }),
   tries: z.array(tryForm).min(1),
-  notAgain: z.enum(['started', 'secret', 'failed']).nullable(),
+  notAgain: z.enum(['started', 'old', 'secret', 'failed']).nullable(),
   stoppedBefore: z.array(secondsForm),
   answer: z.strictObject({ version: z.string(), said: z.unknown() }),
   cost: z.strictObject({ usd: z.number().min(0).nullable() }),

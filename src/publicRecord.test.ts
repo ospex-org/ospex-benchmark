@@ -39,7 +39,7 @@ import {
   streamOf,
   USED,
 } from './testFixtures/askBench.js';
-import { Bench, CAPTURED_AT_MS, capturedBoard, changed, gameOf, page } from './testFixtures/picksBench.js';
+import { Bench, boardFetchedAt, CAPTURED_AT_MS, capturedBoard, changed, gameOf, page } from './testFixtures/picksBench.js';
 import type { MarketKey } from './types.js';
 
 const EXAMPLES = fileURLToPath(new URL('../fixtures/entries/', import.meta.url));
@@ -279,8 +279,8 @@ function askByHand(change: Partial<Ask>): Ask {
   assert.ok(entrant);
   const game = gameOf(changed('nba', () => undefined), PISTONS);
   const asked = (['spread', 'total'] as const).map((market) => {
-    const number = marketNumber(game, market);
-    assert.ok(typeof number !== 'string');
+    const number = marketNumber(game, market, CAPTURED_AT_MS);
+    assert.ok(!('why' in number));
     return { market, number };
   });
   const prompt = { file: 'full-v1.txt', version: 'v1', isDraft: false, sha256: '0'.repeat(64), text: 'Made up.' };
@@ -511,6 +511,7 @@ test('never an entry of a trial: its public record is under trials/, with no aut
 test('never an entry once the game has started, though it was asked before: the two records and the kept answers are there, and a line says why', () =>
   Bench.use(async (bench) => {
     let now = START_MS - 1;
+    bench.board = boardFetchedAt(now);
     const { call } = provider(GOOD);
     const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), clock: () => now, call: (...args) => call(...args).finally(() => (now = START_MS)) });
     assert.deepEqual([end.code, end.err], [1, ['No entry was written: Game 769 has started.']]);
@@ -520,6 +521,7 @@ test('never an entry once the game has started, though it was asked before: the 
 
 test('never a later entry once the game has started: the one that was written before is told of, and both kept answers are there', () =>
   Bench.use(async (bench) => {
+    bench.board = boardFetchedAt(START_MS - 1);
     const clock = (): number => (Object.keys(bench.entries()).length > 0 ? START_MS : START_MS - 1);
     const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), clock, call: provider(GOOD).call });
     assert.deepEqual([end.code, end.err], [1, ['No other entry was written: Game 769 has started.']]);

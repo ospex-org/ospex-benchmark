@@ -31,10 +31,12 @@ A market is asked when its number is whole and it has no kept answer and no entr
 is whole. A number that no entry can hold, such as a price beyond 100,000, is left out too. A number is whole when the
 board shows both prices, each a whole number at or beyond 100 either way, when it last changed and when it was last
 fetched, each a time of at most 40 characters, and the line in whole tenths of a point: for a spread two lines that
-mirror each other, and for a total one above 0. No market is left out because its number is old, and what our own book
-holds plays no part. A game that has started is not asked. A page of the board is not read when a block on it is not in
-the chain's form: a number and a time of at most 40 digits each, and a hash of `0x` and 64 hex digits in lower case.
-Whatever is left out is said with its reason.
+mirror each other, and for a total one above 0. No market is asked, in a trial either, at a number that the board last
+fetched more than 186 seconds ago, by this machine's clock or by the time of the read's block, whichever is later: it
+waits for a fresh one, and the other market is asked without it. When the number last changed plays no part, and neither
+does what our own book holds. A game that has started is not asked. A page of the board is not read when a block on it is
+not in the chain's form: a number and a time of at most 40 digits each, and a hash of `0x` and 64 hex digits in lower
+case. Whatever is left out is said with its reason.
 
 An ask that is no trial needs a row in [the list of entrants](ENTRIES.md#the-list-of-entrants) that counts at the block of
 the read. Without one no model is called.
@@ -47,7 +49,8 @@ A body of more than 16 MiB breaks the call off, and at most that much of it is r
 
 **One more try**, and never a third call. After an answer with a fault, the same request goes out again with that answer
 and each fault, and without search. After no finished answer (a refusal, a turn that was cut off, a call that failed), the
-first request goes out again unchanged. Without a good answer there is no pick.
+first request goes out again unchanged. Without a good answer there is no pick. There is no second call once a number that
+it would ask about was last fetched more than 186 seconds ago, and `notAgain` says so.
 
 **A step that fails after a call** does not end the ask, and its try is in the record with the same fields as any other.
 When the reading of what came fails, nothing was read of it. When the check of the answer fails, the turn is kept as it

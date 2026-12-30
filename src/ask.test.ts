@@ -13,7 +13,23 @@ import { readPrompt } from './promptFile.js';
 import type { BoardBlock, BoardGame } from './publicBoard.js';
 import { ask, EACH_STRUCK_OUT, EVERY_KEY, KEYS, PART_OF_A_KEY, PLAIN, PROMPTS, scored, SEARCH, startEscaped, STRUCK_OUT, type AskEnd } from './testFixtures/askBench.js';
 import { pathsUsed } from './testFixtures/pathsUsed.js';
-import { Bench, capturedBoard, changed, ended, gameOf, MOST_OF_A_TIME, OTHER_BLOCKS, page, withMostDigits, type League, type Listing } from './testFixtures/picksBench.js';
+import {
+  Bench,
+  boardFetchedAt,
+  CAPTURED_AT_MS,
+  capturedBoard,
+  changed,
+  ended,
+  fetchGameAt,
+  gameOf,
+  MOST_OF_A_TIME,
+  numbersOf,
+  OTHER_BLOCKS,
+  page,
+  withMostDigits,
+  type League,
+  type Listing,
+} from './testFixtures/picksBench.js';
 import { namesIt, reachedFrom } from './testFixtures/sourceReader.js';
 
 const SOURCE = dirname(fileURLToPath(import.meta.url));
@@ -127,9 +143,6 @@ function changeGame(bench: Bench, league: League, id: string, change: (game: Boa
 
 type Numbers = Record<string, unknown>;
 
-/** The market's number for each market of a game, as the board wrote it. */
-const numbersOf = ({ reference }: BoardGame): Record<string, Numbers> => (reference as { value: Record<string, Numbers> }).value;
-
 const secondsOf = (time: string): string => String(Date.parse(time) / 1000);
 
 const SHA256 = {
@@ -152,6 +165,7 @@ test('what is sent: the example of the form as a whole text, from a captured ent
   Bench.use(async (bench) => {
     changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game, { block }) => {
       block.time = secondsOf('2026-12-28T16:25:00Z');
+      fetchGameAt(game, Date.parse('2026-12-28T16:25:00Z'));
       game.start = secondsOf('2026-12-29T00:30:00Z');
       game.identity = { shown: true, value: { home: 'Toronto Raptors', away: 'New Orleans Pelicans' } };
       const prices = { homeOddsAmerican: -110, awayOddsAmerican: -110 };
@@ -423,6 +437,7 @@ async function timesOf(bench: Bench, read: string, startsIn: number, movedAgo: n
   changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game, { block }) => {
     block.time = secondsOf(read);
     game.start = String(Number(block.time) + startsIn);
+    fetchGameAt(game, Date.parse(read));
     Object.assign(numbersOf(game)['spread'] ?? {}, { changedAt: new Date(Date.parse(read) - movedAgo * 1000).toISOString() });
   });
   const input = inputOf(await show(bench, BLAZERS_AT_PISTONS, SEARCH, { clock: () => Date.parse(read) }));
@@ -468,7 +483,7 @@ test("never a time that a model must do sums on: no time in UTC or in seconds, a
 test("never another input from the same read: this machine's clock has no part in it", () =>
   Bench.use(async (bench) => {
     const first = await show(bench, BLAZERS_AT_PISTONS);
-    for (const clock of [0, Date.parse(PISTONS_START) - 1]) {
+    for (const clock of [0, CAPTURED_AT_MS + 2 * MINUTE * 1000]) {
       assert.deepEqual(await show(bench, BLAZERS_AT_PISTONS, SEARCH, { clock: () => clock }), first);
     }
   }));
@@ -531,10 +546,14 @@ test('a game that has started is not asked: not at its start, and still a second
   Bench.use(async (bench) => {
     const start = Date.parse(PISTONS_START);
     const started = { code: 1, out: [], err: ['Game 769 has started.'] };
+    bench.board = boardFetchedAt(start - 1000);
     assert.equal((await show(bench, BLAZERS_AT_PISTONS, SEARCH, { clock: () => start - 1000 })).code, 0);
     for (const now of [start, start + 1000]) assert.deepEqual(await show(bench, BLAZERS_AT_PISTONS, SEARCH, { clock: () => now }), started);
     for (const [read, code] of [[start - 1000, 0], [start, 1]] as const) {
-      changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (_, { block }) => (block.time = String(read / 1000)));
+      changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game, { block }) => {
+        block.time = String(read / 1000);
+        fetchGameAt(game, start - 1000);
+      });
       const end = await show(bench, BLAZERS_AT_PISTONS, SEARCH, { clock: () => start - 1000 });
       if (code === 0) assert.deepEqual([end.code, inputOf(end)['startsIn']], [0, 'less than a minute']);
       else assert.deepEqual(end, started);
@@ -699,6 +718,7 @@ test('the command itself, with no setting but the board: it prints the prompt an
   Bench.use(async (bench) => {
     changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game) => {
       game.start = START_OF_2100;
+      fetchGameAt(game, Date.now());
     });
     bench.environment = { OSPEX_AGENTS_HOME: undefined, OSPEX_TAKE_MAIN: undefined };
     const { code, out, err } = await ended(bench.askCommand(['--game', BLAZERS_AT_PISTONS, '--entrant', PLAIN, '--show']));
@@ -716,6 +736,7 @@ const runOf = (bench: Bench, ...flags: string[]): ReturnType<typeof ended> =>
 const openWithHome = (bench: Bench, home: string): void =>
   changeGame(bench, 'nba', BLAZERS_AT_PISTONS, (game) => {
     game.start = START_OF_2100;
+    fetchGameAt(game, Date.now());
     game.identity = { shown: true, value: { home, away: PISTONS_INPUT.away } };
   });
 

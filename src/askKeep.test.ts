@@ -173,10 +173,12 @@ test('the record of an ask holds when the board says that each number last chang
 
 const LONG_AGO = '2001-09-10T00:00:00+00:00';
 const LATER_THAN_THE_BLOCK = '2100-01-01T00:00:00Z';
+/** The oldest fetch at which a market is asked: 186 seconds before the time of the read. */
+const OLDEST_FETCH = '2026-12-27T18:29:41.000Z';
 /** A time of the 40 characters that one has at most. */
 const OF_THE_MOST_CHARACTERS = '2026-12-28T00:00:00.00000000000000+00:00';
 
-test('never a market refused for the age of its number: it is asked, the record says the age, and a fetch time changes nothing that is sent', () =>
+test('never a market refused because its number did not move for long: it is asked, the record says both times, and a fetch time changes nothing that is sent', () =>
   Bench.use(async (bench) => {
     const askWith = async (times: Record<string, string>) => {
       fs.rmSync(join(bench.home, 'answers'), { recursive: true, force: true });
@@ -192,8 +194,8 @@ test('never a market refused for the age of its number: it is asked, the record 
       return sent[0]?.text;
     };
     const text = await askWith({});
-    for (const pollCapturedAt of [LONG_AGO, LATER_THAN_THE_BLOCK]) assert.equal(await askWith({ pollCapturedAt }), text);
-    await askWith({ changedAt: LONG_AGO, pollCapturedAt: LONG_AGO });
+    for (const pollCapturedAt of [OLDEST_FETCH, LATER_THAN_THE_BLOCK]) assert.equal(await askWith({ pollCapturedAt }), text);
+    await askWith({ changedAt: LONG_AGO });
     await askWith({ changedAt: OF_THE_MOST_CHARACTERS, pollCapturedAt: OF_THE_MOST_CHARACTERS });
   }));
 

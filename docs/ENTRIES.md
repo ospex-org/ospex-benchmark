@@ -17,7 +17,9 @@ held to its format before the file is made. A text that does not fit, or that ho
 is refused whole, and a line says why without the key.
 
 Every entry holds the market's number as the public board gave it: both prices, the line, and under `read` the block and
-the time of the read and the time when the number was last taken. No entry is made for a game that has started, by the
+the time of the read and the time when the number was last taken. No entry is made on a number that was last taken more
+than 186 seconds before the board was read, so `read.time` less `read.taken` is at most 186. Where this machine's clock is
+later than the time of the read, the 186 seconds end at the clock. No entry is made for a game that has started, by the
 clock or by the time of the read. The clock is read once more for each entry, when its file is whole and has no name yet.
 
 ## The list of entrants
@@ -42,7 +44,8 @@ entry.
 
 `yarn -s picks --game <id>` and `yarn -s picks --every-open-game` write the entries of the six rules: [`PICKS.md`](PICKS.md).
 A rule picks from the market's number and not from what our own book offers. Each market is decided alone, so one with no
-number holds back no other: its entries are written by the first pass that reads its number whole.
+number, or with an old one, holds back no other: its entries are written by the first pass that reads its number whole
+and fresh.
 
 ## A model
 
@@ -57,7 +60,8 @@ yarn -s write-entry --game <id>
 
 The person is the one entrant in the list whose row counts and who is neither a rule nor a model. The command shows the
 game and each side that has a price, and asks for a side, for 1 to 5 units, and for words or none, at most 800 characters
-in one line. A character that cannot be seen is named with its place, and the words are asked again.
+in one line. A character that cannot be seen is named with its place, and the words are asked again. A market whose number
+is more than 186 seconds old is left out, with its age: the next one comes within about a minute.
 
 Then it shows the entry's exact text. Only the word `write` keeps it. After that word the board is read once more, and the
 entry holds that read, so its block and its two times are newer than those on the screen. When the line or a price has
