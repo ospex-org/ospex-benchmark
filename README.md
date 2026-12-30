@@ -163,8 +163,8 @@ yarn -s picks [--bet] --game <id> [--entrant <entrant>]
 ```
 
 Asks the rules of the six baseline entrants for one game, and writes each answer as an entry for the recorder: one file.
-`--every-open-game` does that for every game that has not started, and `operations/picks.timer` starts that pass every 10
-minutes where it is installed.
+`--every-open-game` does that for every game that has not started, and `operations/picks.timer` starts that pass every
+minute where it is installed.
 
 With `--bet` it writes no entry, and places each answer through by-hand's `take`: 0.01 USDC a bet, from an account of each
 entrant's own. These are real bets. For a model's entrant, named with `--entrant`, it places the picks of that entrant's

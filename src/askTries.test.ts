@@ -35,7 +35,7 @@ import {
   streamOf,
   USED,
 } from './testFixtures/askBench.js';
-import { Bench, CAPTURED_AT_MS, capturedBoard, changed, gameOf, page } from './testFixtures/picksBench.js';
+import { Bench, boardFetchedAt, CAPTURED_AT_MS, capturedBoard, changed, gameOf, page } from './testFixtures/picksBench.js';
 
 const START_MS = Date.parse('2026-12-28T00:00:00Z');
 const GOOD = JSON.stringify(PISTONS_ANSWER);
@@ -239,6 +239,7 @@ for (const [name, { answers, last }] of Object.entries(NO_PICK)) {
 test('never a second call once the game has started: the first try is kept, and why there is no other', () =>
   Bench.use(async (bench) => {
     let now = START_MS - 1;
+    bench.board = boardFetchedAt(now);
     const { call, sent } = provider(REFUSED, GOOD);
     const late: typeof call = (...args) => call(...args).finally(() => (now = START_MS));
     const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), clock: () => now, call: late });

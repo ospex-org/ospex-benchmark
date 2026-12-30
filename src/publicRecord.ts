@@ -10,7 +10,7 @@ import { createFile } from './durableFile.js';
 import { heldText, NO_AUTHOR, NotWritten } from './entry.js';
 import { GAME_INPUT_VERSION } from './gameInput.js';
 import { KEPT_ANSWER_V2, type KeptAnswerV2 } from './keptAnswerForm.js';
-import { TICKS_PER_POINT, lineOf, pricesOf } from './marketNumber.js';
+import { isTooOld, TICKS_PER_POINT, lineOf, pricesOf } from './marketNumber.js';
 import { ANSWER_VERSION, answerForm, type ModelPick } from './modelAnswer.js';
 import { dollarsOf, priceForm, searchesOf, sumOf } from './modelCost.js';
 import { MODEL_ENTRY_FORM, MODEL_PICK } from './modelEntryForm.js';
@@ -77,7 +77,7 @@ const fieldsForm = z.strictObject({
   settings: z.strictObject({ model: z.string(), effort: z.string(), mostOutput: countForm, mostSearches: countForm }),
   input: z.strictObject({ version: z.string(), text: z.string() }),
   tries: z.array(tryForm).min(1),
-  notAgain: z.enum(['started', 'secret', 'failed']).nullable(),
+  notAgain: z.enum(['started', 'old', 'secret', 'failed']).nullable(),
   stoppedBefore: z.array(secondsForm),
   answer: z.strictObject({ version: z.string(), said: z.unknown() }),
   cost: z.strictObject({ usd: z.number().min(0).nullable() }),
@@ -180,8 +180,12 @@ export function readPublicRecord(bytes: Buffer): KeptPublic {
 const saidIn = ({ answer, game, markets }: PublicRecord) =>
   answer.said === null ? null : answerForm(game.league, markets.map(({ market }) => market)).parse(answer.said);
 
-/** The markets for which a public record has a pick. */
-export const picksIn = ({ record }: KeptPublic): MarketKey[] => (saidIn(record) === null ? [] : record.markets.map(({ market }) => market));
+/** The markets for which a public record has a pick to make an entry of: one at a number that was not too old when the market was asked. */
+export const picksIn = ({ record }: KeptPublic): MarketKey[] =>
+  saidIn(record) === null ? [] : record.markets.filter(({ taken }) => !isTooOld({ pollCapturedAt: taken * MS_PER_SECOND }, askedAt(record))).map(({ market }) => market);
+
+/** When a record's markets were asked, in milliseconds: by the clock or by the block of the read, whichever is later. */
+const askedAt = ({ at, read }: PublicRecord): number => Math.max(at, read.time) * MS_PER_SECOND;
 
 /**
  * The entry of a public record's pick on one market. It is made from the record's bytes and from nothing else.
