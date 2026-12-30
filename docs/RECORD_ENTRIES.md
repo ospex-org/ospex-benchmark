@@ -64,11 +64,14 @@ An entry that was given to `send-entries` is followed to its end, also when it f
 gone. `send-entries` keeps it in its own folder from before the first transaction until its end, and each pass runs
 `send-entries` while an entry is there. Such an entry is not signed or given again.
 
-One end can stay unsaid here, and one stop is enough for it: of `send-entries` after it proved the end and before it said
-so, or of this command before it kept the line. An entry that still passes its check is given again, and its end is said.
-One that fails its check by then, or whose file is gone, is not given, and its end is missing here. Later passes run
-nothing for it, and say nothing but its refusal, once. So these lines are no proof of what is recorded: by-hand's
-`read-entries` is.
+`send-entries` says the end of an entry in two runs, and this command prints it once. So one stop loses no end, of
+`send-entries` or of this command: the next pass has it, also for an entry that fails its check by then, or whose file is
+gone. An end is missing here only where two passes in turn did not keep it, and the entry is not given again. So these
+lines are still no proof of what is recorded: by-hand's `read-entries` is.
+
+Where `send-entry-sender/open/` does not empty, `send-entries` has work that it cannot finish, such as a file that the disk
+does not let it move. Each pass then runs it again, and the lines here do not always say why. Run `send-entries` by hand,
+with no file: it says on stderr what to do.
 
 `times` holds each time that is known: when the board was read (`read`), when the entry's file was written (`written`), when
 its signature was made (`signed`) and when it ends (`signatureEnds`), when `send-entries` started and ended (`sendStarted`,
@@ -125,6 +128,7 @@ nothing. Only the first two lists grow with what was written before.
 A new entry costs one run of `sign-entry`, one after the other. What a pass costs does not grow with the entries that an
 earlier pass did not get signed, as the next part says. While an entry that has its signature and passes its check has no
 end, or `send-entries` has a file in `open/`, each pass runs `send-entries` once for all of them, and that asks the node.
+Each entry has its file there for one run more after its end was said.
 
 A run of `sign-entry` is stopped after 5 minutes and one of `send-entries` after 20. That is a stop of a run that hangs, and
 marks no entry as failed: the next pass goes on with the same entries. One that hangs while it signs holds up the rest of

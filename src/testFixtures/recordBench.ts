@@ -41,12 +41,13 @@ export const PROOF_TIME = new Date(Number(PROOF.time) * 1000).toISOString();
 /** A made-up transaction. */
 export const TRANSACTION = `0x${'7a'.repeat(32)}`;
 
-/** How the stand-in answers one command: a text in the place of its line, another exit code, words on stderr, an end that does not come. */
+/** How the stand-in answers one command: a text in the place of its line, another exit code, words on stderr, a line that does not come, an end that does not come after it. */
 interface Answer {
   text?: string;
   code?: number;
   words?: string;
   holds?: boolean;
+  lingers?: boolean;
 }
 
 /** How the stand-in for `sign-entry` answers for one entry. Without anything it signs it. */
@@ -60,12 +61,11 @@ export interface SignAnswer extends Answer {
 
 /**
  * How the stand-in for `send-entries` answers: fields of the result, of each entry's line by its name, and lines of entries
- * that it was not given. With `keeps` it has those from its own folder, where it keeps each entry until that is proved, as
- * `send-entries` does. With `movesFirst` the proved ones leave that folder also in a run whose end does not come.
+ * that it was not given. With `keeps` it has those from its own folder, where it keeps each entry until its proved end was
+ * in the lines of two runs, as `send-entries` does.
  */
 export interface SendAnswer extends Answer {
   keeps?: boolean;
-  movesFirst?: boolean;
   over?: Record<string, unknown>;
   each?: Record<string, unknown>;
   entries?: Record<string, Record<string, unknown> | string | null>;
@@ -114,11 +114,14 @@ function sign() {
   return { answer, code: 0, line: { state: 'signed', refusal: null, ...entry, expiry, signature, block, ...answer.over } };
 }
 const workFile = (commitment) => path.join(process.env.OSPEX_SENDER_STATE, 'open', commitment + '.json');
-function moveProved() {
+function moveSaid() {
   const endedOnes = path.join(process.env.OSPEX_SENDER_STATE, 'ended');
   fs.mkdirSync(endedOnes, { recursive: true });
   for (const { state, commitment } of line.entries) {
-    if (/recorded/.test(state) && fs.existsSync(workFile(commitment))) fs.renameSync(workFile(commitment), path.join(endedOnes, commitment + '.json'));
+    if (!/recorded/.test(state) || !fs.existsSync(workFile(commitment))) continue;
+    const endedOne = path.join(endedOnes, commitment + '.json');
+    if (fs.existsSync(endedOne)) fs.rmSync(workFile(commitment));
+    else fs.copyFileSync(workFile(commitment), endedOne);
   }
 }
 function keptOnes() {
@@ -152,19 +155,18 @@ function send() {
 const { answer, code, line } = command === 'sign-entry' ? sign() : command === 'send-entries' ? send() : { answer: {}, code: 9, line: {} };
 if (answer.words !== undefined) process.stderr.write(answer.words + '\\n');
 function end() {
-  if (answer.keeps) moveProved();
   process.exitCode = answer.code ?? code;
   process.stdout.write((answer.text ?? JSON.stringify(line)) + '\\n');
+  if (answer.keeps) moveSaid();
+  if (answer.lingers) waitTo(() => undefined);
 }
-function wait() {
-  if (fs.existsSync(path.join(__dirname, 'release'))) end();
-  else setTimeout(wait, ${POLL_MS});
-}
-if (answer.movesFirst) moveProved();
-if (answer.holds) {
+function waitTo(then) {
   setTimeout(() => process.exit(9), ${LONG_LIMIT_MS}).unref();
-  wait();
-} else end();
+  const look = () => (fs.existsSync(path.join(__dirname, 'release')) ? then() : setTimeout(look, ${POLL_MS}));
+  look();
+}
+if (answer.holds) waitTo(end);
+else end();
 `;
 
 /** One line that a pass printed. */
