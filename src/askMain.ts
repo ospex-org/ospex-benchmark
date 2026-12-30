@@ -21,16 +21,20 @@ import { GAME_ID, marketsOf, pickPath } from './pickName.js';
 import { plannedGame, readListed, type Listed, type PlannedGame } from './plannedGame.js';
 import { readPrompt, type PromptFile } from './promptFile.js';
 import { marketSchema, type BoardGame } from './publicBoard.js';
+import { runClock, type RunClock, type Times } from './runClock.js';
 import type { MarketKey } from './types.js';
 
-/** What an ask gets from outside, beside what one market does: its lock on a file, the models' entrants and the folder of the prompts. */
-export interface AskWorld extends MarketWorld {
+/** What an ask gets from outside, beside what one market does but the run's own reads: its lock on a file, the models' entrants and the folder of the prompts. */
+export interface AskWorld extends Omit<MarketWorld, keyof RunClock>, Times {
   lock: (path: string) => FileLock;
   models: readonly ModelEntrant[];
   prompts: string;
   /** The file of the list of entrants. */
   entrants: string;
 }
+
+/** The same with the clock of a run that has started, and its reads of the board. */
+type RunWorld = AskWorld & RunClock;
 
 const PROMPTS = fileURLToPath(new URL('../prompts/', import.meta.url));
 const USAGE = 'usage: yarn -s ask --game <id> --entrant <entrant> [--trial] [--show]';
@@ -90,7 +94,8 @@ const noneLeft = (game: string): string => `No market of game ${game} is left to
  * Asks the model under the lock of its entrant and game, one market after the other. First it ends what an earlier run
  * left open. What goes wrong with one market is said, and the other one is asked all the same.
  */
-async function askAndKeep(plan: Plan, world: AskWorld): Promise<number> {
+async function askAndKeep(plan: Plan, outside: AskWorld): Promise<number> {
+  const world: RunWorld = { ...outside, ...runClock(outside) };
   const key = envValue(PROVIDER.keyName);
   if (key === undefined) throw new NotAsked(`${PROVIDER.keyName} is not set, and no model is asked without it. With --show ask prints what would be sent.`);
   const home = homeFolder();
@@ -103,7 +108,7 @@ async function askAndKeep(plan: Plan, world: AskWorld): Promise<number> {
     if (end !== null) ends.set(market, end);
   };
 
-  const listed = await readListed(game);
+  const listed = await world.read(game);
   for (const market of marketSchema.options) await endBy(market, async () => endEarlier(placeOf(market), listed, world));
   const planned = plannedNow(listed, world);
   authorOf(plan, planned, world);
@@ -112,7 +117,7 @@ async function askAndKeep(plan: Plan, world: AskWorld): Promise<number> {
   for (const market of marketsOf(planned.league)) {
     const left = ends.get(market) ?? UNTOUCHED;
     if (left.calls === 0) continue;
-    const read: Listed = next ?? (await readListed(game));
+    const read: Listed = next ?? (await world.read(game));
     next = null;
     await endBy(market, () => askWhileLeft(plan, placeOf(market), read, left, key, world));
   }
@@ -121,7 +126,7 @@ async function askAndKeep(plan: Plan, world: AskWorld): Promise<number> {
 }
 
 /** Asks one market, and once more at the number that then stands where the answer's own did not. Null when it is not asked at all. */
-async function askWhileLeft(plan: Plan, place: AskedPlace, listed: Listed, left: Left, key: string, world: AskWorld): Promise<MarketEnd | null> {
+async function askWhileLeft(plan: Plan, place: AskedPlace, listed: Listed, left: Left, key: string, world: RunWorld): Promise<MarketEnd | null> {
   const { home, market } = place;
   const author = authorOf(plan, plannedNow(listed, world), world);
   const ask = makeAsk(plan, market, listed, { home: plan.trial ? null : home, author }, world);
@@ -240,7 +245,7 @@ const err = (line: string): void => printError(redactSecretsInJson(line));
 
 const entry = process.argv[1];
 if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
-  runAsk(process.argv.slice(2), { out, err, clock: Date.now, models: MODELS, prompts: PROMPTS, prices: readPrices(), call: callProvider, lock: kernelLock, entrants: ENTRANTS_FILE }).then(
+  runAsk(process.argv.slice(2), { out, err, clock: Date.now, count: () => Math.floor(performance.now()), models: MODELS, prompts: PROMPTS, prices: readPrices(), call: callProvider, lock: kernelLock, entrants: ENTRANTS_FILE }).then(
     (code) => {
       process.exitCode = code;
     },

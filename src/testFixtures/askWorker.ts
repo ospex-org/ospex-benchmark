@@ -16,10 +16,13 @@ function neverAnswers(): Promise<never> {
   return new Promise(() => setInterval(() => undefined, HOUR_MS));
 }
 
+const clock = (): number => Number(process.env.PICKS_CLOCK_MS);
+
 process.exitCode = await runAsk(argv, {
   out: printLine,
   err: printError,
-  clock: () => Number(process.env.PICKS_CLOCK_MS),
+  clock,
+  count: clock,
   models: MODELS,
   prompts: PROMPTS,
   entrants: ENTRANTS_FILE,

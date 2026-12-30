@@ -4,14 +4,15 @@ import { keepAsk, keepStopped, openAskOf, type KeptFiles, type KeptPicks, type O
 import type { OpenFile } from './askLock.js';
 import { askTwice, isAnotherDue, type NotSent, type Try, type TryWorld } from './askTries.js';
 import { orInstead } from './failedStep.js';
-import { readListed, type Listed } from './plannedGame.js';
+import type { Listed } from './plannedGame.js';
 import { hasAnswer, NOT_READ_YET, picksIn, publicRecords, STOOD, isEndOf, type Again } from './publicRecord.js';
+import type { RunClock } from './runClock.js';
 import { againOf, isTooLate, marketRead } from './secondRead.js';
 import { publicFolder, askFolder } from './agentsHome.js';
 import type { MarketKey } from './types.js';
 
-/** What asking a market gets from outside, beside what a try does: its two outputs. */
-export interface MarketWorld extends TryWorld {
+/** What asking a market gets from outside, beside what a try does: the run's clock with its reads of the board, and its two outputs. */
+export interface MarketWorld extends TryWorld, RunClock {
   out: (line: string) => void;
   err: (line: string) => void;
 }
@@ -60,7 +61,7 @@ export async function askMarket(ask: Ask, place: AskedPlace, { calls, after }: L
     settles: async (made) => {
       const open = openAskOf(ask, { tries: made, notAgain: null, stoppedBefore, after });
       file.write({ stopped: [], came: open });
-      const listed = await readListed(ask.game);
+      const listed = await world.read(ask.game);
       return { open, listed, ...settledBy(open, market, listed, false, world) };
     },
   });
@@ -89,7 +90,7 @@ export function endEarlier(place: AskedPlace, listed: Listed, world: MarketWorld
   return { isKept, calls: isKept || isWaiting ? 0 : 1, after };
 }
 
-/** The time now after the answer of an open ask, in milliseconds. It is never before the answer came, also where this machine's clock is behind. */
+/** The time now after the answer of an open ask, in milliseconds. It is never before the answer came, also in a later run whose clock is behind. */
 const nowAfter = ({ cameAt }: OpenAsk, { clock }: MarketWorld): number => Math.max(clock(), cameAt);
 
 /** What a read of the board says of an open ask. Where the comparing itself throws, the read settled nothing, and the kind of the error is said. */

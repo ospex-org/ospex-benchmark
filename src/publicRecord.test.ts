@@ -305,7 +305,7 @@ async function keptOfAsk(bench: Bench, change: Partial<Ask>): Promise<KeptFiles>
   const made = askByHand(change);
   const clock = (): number => made.at;
   const stands = { again: STANDS, start: made.start };
-  const tried = await askTwice(made, 'a-made-up-key', { call: provider(GOOD).call, prices: {}, clock }, { most: 1, begins: () => undefined, settles: () => Promise.resolve(stands) });
+  const tried = await askTwice(made, 'a-made-up-key', { call: provider(GOOD).call, prices: {}, clock, count: clock }, { most: 1, begins: () => undefined, settles: () => Promise.resolve(stands) });
   const place = { home: bench.home, trial: made.trial, entrant: made.entrant.entrant, game: made.game };
   return keepAsk(place, openAskOf(made, { ...tried, stoppedBefore: [], after: null }), { ...stands, notAgain: tried.notAgain }, clock);
 }

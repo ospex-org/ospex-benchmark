@@ -7,6 +7,7 @@ import type { Call, Came } from './modelCall.js';
 import { costOf, priceOf, type Price, type Prices } from './modelCost.js';
 import { readTurn, turnNotRead, type Turn } from './modelTurn.js';
 import { hasStarted, startedWords } from './plannedGame.js';
+import type { Times } from './runClock.js';
 import { MS_PER_SECOND } from './publicBoard.js';
 import { misfitsOf, NOT_READ_YET, STOOD, type Again, type PublicRecord } from './publicRecord.js';
 
@@ -15,10 +16,10 @@ export const MOST_TRIES = 2;
 
 /** One call to a model, and what came of it. */
 export interface Try {
-  /** The time at which it was sent, in milliseconds, and the seconds until its end. */
+  /** The time at which it was sent, in milliseconds, and the seconds until its end, by the count that no change of the clock moves. */
   at: number;
   seconds: number;
-  /** The time of its end, in milliseconds. It counts what this machine's clock was behind the block of the ask's read. */
+  /** The time of its end, in milliseconds: those seconds after it was sent. */
   cameAt: number;
   request: ModelRequest;
   came: Came;
@@ -46,11 +47,10 @@ export interface Tried {
   notAgain: NotSent | null;
 }
 
-/** What a try gets from outside: the call to a model's provider, the published prices, and the time now in milliseconds. */
-export interface TryWorld {
+/** What a try gets from outside: the call to a model's provider, the published prices, and its two times, of which the clock is the run's. */
+export interface TryWorld extends Times {
   call: Call;
   prices: Prices;
-  clock: () => number;
 }
 
 /** What the read of the board after a try said: how the number stands, and the game's start by then, in milliseconds. */
@@ -78,7 +78,7 @@ export const isAnotherDue = ({ checked }: Try): boolean => checked?.faults.lengt
  */
 export async function askTwice<After extends AfterTry>(ask: Ask, key: string, world: TryWorld, { most, begins, settles }: AroundTries<After>): Promise<Tried & { settled: After }> {
   const first = requestOf(ask);
-  const ready = readyOf(ask, first, world.clock);
+  const ready = readyOf(ask, first, world);
   if ('why' in ready) throw new NotAsked(ready.words);
   const tries: Try[] = [];
   const goesOut = async (request: Ready, call: Call): Promise<{ last: Try; settled: After }> => {
@@ -94,7 +94,7 @@ export async function askTwice<After extends AfterTry>(ask: Ask, key: string, wo
     const { again: { end }, start } = settled;
     if (end !== STOOD) return { tries, notAgain: end === 'started' ? hasBegun(ask) : null, settled };
     const next = orInstead<Ready | NotSent>(
-      () => readyOf({ ...ask, start }, requestAfter(first, last), world.clock),
+      () => readyOf({ ...ask, start }, requestAfter(first, last), world),
       (kind) => ({ why: 'failed', words: `The making of the second request failed (${kind}).` }),
     );
     if ('why' in next) return { tries, notAgain: next, settled };
@@ -107,19 +107,17 @@ export async function askTwice<After extends AfterTry>(ask: Ask, key: string, wo
 const requestAfter = (first: ModelRequest, { turn: { answer }, checked }: Try): ModelRequest =>
   checked === null || answer === null ? first : correctionOf(first, answer, checked.faults);
 
-/** A request with its text and the time at which it goes out, in milliseconds. */
+/** A request with its text, and the time and the count at which it goes out, both in milliseconds. */
 interface Ready {
   request: ModelRequest;
   body: string;
   at: number;
+  countAt: number;
 }
 
 /** A request that goes out now, or why it does not. */
-const readyOf = (ask: Ask, request: ModelRequest, clock: () => number): Ready | NotSent =>
-  whyNotSent(ask, request, clock() + clockLag(ask)) ?? { request, body: JSON.stringify(request), at: clock() };
-
-/** How far this machine's clock was behind the block of the ask's read, in milliseconds. It is taken to be as far behind still. */
-const clockLag = ({ block, at }: Ask): number => Math.max(0, Number(block.time) * MS_PER_SECOND - at);
+const readyOf = (ask: Ask, request: ModelRequest, { clock, count }: Times): Ready | NotSent =>
+  whyNotSent(ask, request, clock()) ?? { request, body: JSON.stringify(request), at: clock(), countAt: count() };
 
 const hasBegun = ({ game }: Ask): NotSent => ({ why: 'started', words: startedWords(game) });
 
@@ -142,9 +140,9 @@ const orBrokenOff =
   };
 
 /** One call and what came of it. Where the reading, the check or the cost of it throws, the try says so and stands. */
-async function tryOnce(ask: Ask, { request, body, at }: Ready, key: string, { call, prices, clock }: TryWorld): Promise<Try> {
+async function tryOnce(ask: Ask, { request, body, at, countAt }: Ready, key: string, { call, prices, count }: TryWorld): Promise<Try> {
   const came = await call(body, key);
-  const took = Math.max(0, clock() - at);
+  const took = count() - countAt;
   const turn = orInstead(() => readTurn(came), (kind) => turnNotRead(came, `the reading of what came failed (${kind})`));
   const judged = orInstead<Pick<Try, 'turn' | 'checked'>>(
     () => ({ turn, checked: turn.answer === null ? null : checkWhole(ask, turn.answer) }),
@@ -154,7 +152,7 @@ async function tryOnce(ask: Ask, { request, body, at }: Ready, key: string, { ca
     () => ({ cost: costOf(turn, prices), price: priceOf(turn.model, prices), noCost: null }),
     (kind) => ({ cost: null, price: null, noCost: `its reckoning failed (${kind})` }),
   );
-  return { at, seconds: took / MS_PER_SECOND, cameAt: at + took + clockLag(ask), request, came, ...judged, ...costs, again: NOT_READ_YET };
+  return { at, seconds: took / MS_PER_SECOND, cameAt: at + took, request, came, ...judged, ...costs, again: NOT_READ_YET };
 }
 
 /** An answer held to its form, and then each of its picks to the format of an entry. */

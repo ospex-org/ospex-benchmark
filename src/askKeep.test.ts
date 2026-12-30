@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { requestOf, type Ask } from './ask.js';
 import { keepAsk, openAskOf } from './askKeep.js';
 import type { AskWorld } from './askMain.js';
+import { createFile } from './durableFile.js';
 import { readPrices } from './modelCost.js';
 import { MODELS } from './modelEntrants.js';
 import { marketNumber } from './marketNumber.js';
@@ -47,6 +48,7 @@ import {
   SPREAD_ANSWER,
   SPREAD_PICK,
   STAMP,
+  STAMPS,
   streamOf,
   STRUCK_OUT,
   TOTAL_PICK,
@@ -163,7 +165,7 @@ test('what is kept of an ask of one market: its own record, whole, and beside it
   }));
 
 /** The first record of an ask about a game. */
-const recordOf = (bench: Bench, game: string): Record<string, unknown> => readJson(join(bench.home, `answers/records/${SEARCH}.${game}.${STAMP}.json`));
+const recordOf = (bench: Bench, game: string): Record<string, unknown> => readJson(join(bench.home, `answers/records/${SEARCH}.${game}.${STAMPS[game]}.json`));
 
 /** When the board says that each number of a game last changed and was last fetched, from the record of every ask. */
 const timesIn = (bench: Bench): object =>
@@ -412,7 +414,7 @@ const BROKEN: Record<string, { change: Change; faults: RegExp[] }> = {
 /** Asks the first market of a game, with an answer that must not pass: the two records are there, its own with each fault, and nothing else is. */
 async function refused(bench: Bench, game: string, body: string, faults: RegExp[]): Promise<void> {
   const end = await askFirst(bench, argvOf(game), { ...scored(bench), call: provider(body).call });
-  const file = `answers/records/${SEARCH}.${game}.${STAMP}.json`;
+  const file = `answers/records/${SEARCH}.${game}.${STAMPS[game]}.json`;
   assert.deepEqual([end.code, filesUnder(bench)], [1, [...publicIn(bench), file]]);
   assert.equal(publicIn(bench).length, 1);
   const record = readJson(join(bench.home, file)) as { answer: { came: string }; check: { passed: boolean; faults: string[] } };
@@ -1084,6 +1086,15 @@ test('a file is written whole or not at all: stopped at each step of its writing
     }
     assert.ok(steps >= 30, String(steps));
     assert.ok(paidWithNoRecord > 0);
+  }));
+
+test('never a kept file written through its second name, which a stopped process left beside it: the file stays as it is', () =>
+  Bench.use(async (bench) => {
+    const path = join(bench.root, 'kept.json');
+    assert.equal(createFile(path, 'The first text.'), true);
+    fs.linkSync(path, `${path}.${process.pid}.new`);
+    assert.equal(createFile(path, 'Another text.'), false);
+    assert.equal(readFileSync(path, 'utf8'), 'The first text.');
   }));
 
 test('never a second call for a market that a public record answers: after a stop at any step the next ask makes what is missing from that record, byte for byte, with no call', () =>

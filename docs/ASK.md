@@ -68,9 +68,11 @@ Such a late read cannot see what the board had when the answer came. So it also 
 change is the one from before the call: a number that went away and came back has `moved`. When the board cannot be read
 and the game has started, by the start that was last read, the answer is no pick, and its record keeps `not settled`.
 
-The age of the number at either read is never reckoned from before the answer came. That time is counted on from the
-time of the first read's block where this machine's clock was behind it. So a clock that runs behind does not make an old
-copy of the board a fresh one.
+**The time in a run** is this machine's clock, and never less than what the run counts by itself: from the clock at its
+start, or from the block of a read where that is later, with the time that has gone by since. No change of the clock
+moves that count. So a clock that is behind, or is set back while a model answers, does not make an old copy of the board
+a fresh one. The time at which the answer came goes by the same count, and is kept with it: a later run reckons no age
+from before that.
 
 The number on the board can itself be up to 186 seconds old. A move of that last while before the answer came can pass
 unseen.
@@ -136,8 +138,9 @@ too, and so has one that says back a key of the program.
 - `trials/`: the same for a draft and for `--trial`, each ask with files of its own, and no entry. `picks` never reads it.
 
 **After a stop** the next `ask` of the same entrant and game goes on from what is on the disk, and makes no call for an
-answer that is there:
-- a call that was stopped before its end leaves its time and nothing that came. The market is asked again, and
+answer that is there. An answer is there once its `.open.json` stands under that name. A stop before that, also while the
+file is being written, is a stop before the call's end:
+- a call that was stopped before its end leaves its time and no answer that is used. The market is asked again, and
   `stoppedBefore` in both of its next records has that time;
 - what came of a call that ended is there whole. An answer with no fault is settled by the read of this run, as a late
   one. One with a fault gets its records and no correction, and the market is asked once in this run, from the first

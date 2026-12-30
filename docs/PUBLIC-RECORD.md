@@ -40,7 +40,7 @@ is in whole seconds since 1970, rounded down.
 | `game` | `id`, `league`, `away` and `home`, as the board names them |
 | `read` | `block`, `hash` and `time` of the block that the board was read at. The hash is `0x` and 64 small hex digits |
 | `markets` | one row, for the market that was asked: `market`; `line`, each team's for a spread and one for a total; `price` of both sides; `taken`, when the number was last fetched; `changed`, when it last moved |
-| `after` | the SHA-256 of the public record of the answer before this one, when its number did not stand and the market was asked anew for that, or null |
+| `after` | the SHA-256 of the public record of the answer before this one, when its number did not stand and the run that ended that answer asked the market anew for it. Otherwise null, also after a stop or in a later run: no run looks for the record of an earlier one |
 | `prompt` | `file`, `version` and `sha256` of the prompt |
 | `settings` | `model`, `effort`, `mostOutput` and `mostSearches`: the model that was asked, and how |
 | `input` | `version`, and the whole `text` that stood after the prompt |

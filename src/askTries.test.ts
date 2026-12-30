@@ -378,8 +378,8 @@ function saidInPublic(bench: Bench): unknown {
   return { tries: tries.map((each) => [each.end, each.why, each.usd]), notAgain, usd };
 }
 
-/** How often the clock is read between a call and the request that follows it: for its seconds, and beside the board's time in the read after it. */
-const LOOKS_AFTER_A_CALL = 2;
+/** How often the clock is read between a call and the request that follows it: beside the board's time in the read after it. */
+const LOOKS_AFTER_A_CALL = 1;
 
 /** How far a clock is behind the board's time, in milliseconds. */
 const BEHIND = { 'a clock that is right': 0, 'a clock ten minutes behind': 10 * MINUTE };
@@ -395,21 +395,23 @@ for (const [name, behind] of Object.entries(BEHIND)) {
       bench.board.nba[0] = page(lastSecond);
       const { call, sent } = provider(REFUSED, GOOD);
       let looksLeft = Infinity;
+      const count = (): number => (looksLeft < 0 ? START_MS : read);
       const clock = (): number => {
         looksLeft -= 1;
-        return (looksLeft < 0 ? START_MS : read) - behind;
+        return count() - behind;
       };
-      const end = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), clock, call: (...args) => call(...args).finally(() => (looksLeft = LOOKS_AFTER_A_CALL)) });
+      const end = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), clock, count, call: (...args) => call(...args).finally(() => (looksLeft = LOOKS_AFTER_A_CALL)) });
       assert.deepEqual([end.code, sent.length, saidInPublic(bench)], [1, 1, { tries: [['faults', null, COST]], notAgain: 'started', usd: COST }]);
       assert.ok(end.err.includes('There was no other try: Game 769 has started.'), end.err.join('\n'));
     }));
 }
 
 /** A call, and a clock that throws once, where the second request reads it. */
-function clockThatThrows(thrown: unknown, call: Call): Pick<AskWorld, 'call' | 'clock'> {
+function clockThatThrows(thrown: unknown, call: Call): Pick<AskWorld, 'call' | 'clock' | 'count'> {
   let left = Infinity;
   return {
     call: (...args) => call(...args).finally(() => (left = LOOKS_AFTER_A_CALL)),
+    count: () => CAPTURED_AT_MS,
     clock: () => {
       left -= 1;
       if (left === -1) throw thrown;

@@ -51,7 +51,9 @@ export interface AskEnd {
 
 export const PISTONS = '769';
 export const CANADIENS = '778';
+/** The time of an ask in the names of its files, on a bench whose clock is not moved: of the first game, and of each by the block of its league's capture. */
 export const STAMP = '20261227T183247000Z';
+export const STAMPS: Readonly<Record<string, string>> = { [PISTONS]: STAMP, [CANADIENS]: '20261227T183249000Z' };
 export const BLOCK = { number: '99793890', hash: '0x8683df3c2494251b5fb80adc5ef64e8f156a114e29f6cfb903355baf2772fc95', time: '1798396367' };
 
 export const SPREAD_PICK = {
@@ -228,7 +230,8 @@ const HELD = new Set<string>();
 
 /**
  * One ask in this process, on a bench's board, with a made-up key. A call fails the case unless `over` gives a
- * stand-in. Its end drops the locks that it took, as the end of a process does.
+ * stand-in, and its count goes with its clock unless `over` has another. Its end drops the locks that it took, as the
+ * end of a process does.
  */
 export async function ask(bench: Bench, argv: string[], over: Partial<AskWorld> = {}): Promise<AskEnd> {
   const out: string[] = [];
@@ -240,10 +243,12 @@ export async function ask(bench: Bench, argv: string[], over: Partial<AskWorld> 
     mine.push(path);
     return { release: () => HELD.delete(path) };
   };
+  const clock = over.clock ?? ((): number => CAPTURED_AT_MS);
   const world: AskWorld = {
     out: (line) => out.push(line),
     err: (line) => err.push(line),
-    clock: () => CAPTURED_AT_MS,
+    clock,
+    count: clock,
     models: MODELS,
     prompts: PROMPTS,
     entrants: ENTRANTS_FILE,

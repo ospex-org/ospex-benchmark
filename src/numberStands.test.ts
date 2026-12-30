@@ -193,6 +193,7 @@ class Scene {
     const end = await ask(this.bench, argvOf(game, SEARCH, ...extra), {
       ...this.world,
       clock: () => this.bench.clock(),
+      count: () => this.now,
       call: async (text, key) => {
         await call(text, key);
         const turn = { number: sent.length, markets: marketsAsked(sent.at(-1)) };
@@ -622,22 +623,36 @@ for (const [name, { before, after }] of Object.entries(CLOCKS)) {
   });
 }
 
-test('never a paid answer lost over a clock that steps back while the model answers: its call took 0 seconds, and the pick is kept', () =>
-  Scene.use(async (scene) => {
-    scene.only(PISTONS, 'total');
-    const { code, err } = await scene.ask(PISTONS, { thinks: () => (scene.skew = -HOUR) });
-    const ends = scene.records().map((record) => [record.tries[0]?.seconds, lastRead(record).end]);
-    assert.deepEqual([code, err.filter((line) => line.startsWith('No ')), ends, scene.entry(PISTONS, 'total') === null], [0, [], [[0, 'stood']], false]);
-  }));
+for (const [name, step] of Object.entries({ 'set back an hour': -HOUR, 'set forward an hour': HOUR })) {
+  test(`never a paid answer lost over a clock that is ${name} while the model answers: its pick is kept, and the seconds of its call are the true ones`, () =>
+    Scene.use(async (scene) => {
+      scene.only(PISTONS, 'total');
+      const first = await scene.ask(PISTONS, { thinks: () => (scene.skew = step) });
+      scene.skew = 0;
+      const second = await scene.ask(PISTONS);
+      const ends = scene.records().map((record) => [record.tries[0]?.seconds, lastRead(record).end]);
+      assert.deepEqual([first.sent.length, second.sent.length, ends, scene.entry(PISTONS, 'total') === null], [1, 0, [[CALL_TIME / SECOND, 'stood']], false]);
+    }));
+}
 
-for (const [name, skew] of Object.entries({ 'a clock that is right': 0, 'a clock an hour behind': -HOUR })) {
+/** How far this machine's clock is from the true time: when a run starts, after its first read of the board, and when the model has answered. */
+const CLOCKS_OF_A_RUN: Record<string, readonly [number, number, number]> = {
+  'a clock that is right': [0, 0, 0],
+  'a clock an hour behind': [-HOUR, -HOUR, -HOUR],
+  'a clock that is set back an hour while the model answers': [0, 0, -HOUR],
+  'a clock that is set back an hour between the read and the call': [0, -HOUR, -HOUR],
+};
+for (const [name, [atTheStart, afterTheRead, afterTheAnswer]] of Object.entries(CLOCKS_OF_A_RUN)) {
   test(`never a moved number that passes by an old copy of the board, in this run or a later one: the answer waits until the board is read as it is: ${name}`, () =>
     Scene.use(async (scene) => {
-      scene.skew = skew;
+      scene.skew = atTheStart;
       scene.only(PISTONS, 'total');
       let copy: Board | undefined;
       scene.blocked = (board) => (copy ??= board);
+      scene.atRead = () => (scene.skew = afterTheRead);
       const thinks = (): void => {
+        scene.atRead = () => undefined;
+        scene.skew = afterTheAnswer;
         scene.passes(3 * MINUTE);
         scene.moves(PISTONS, 'total');
       };
@@ -650,6 +665,18 @@ for (const [name, skew] of Object.entries({ 'a clock that is right': 0, 'a clock
       assert.deepEqual(numberIn(scene.entry(PISTONS, 'total') ?? {}), scene.shown(PISTONS, 'total'));
     }));
 }
+
+test("never a call on an old copy of the board for a game's second market, where the clock is set back while the model answers on the first", () =>
+  Scene.use(async (scene) => {
+    let copy: Board | undefined;
+    scene.blocked = (board) => (copy ??= board);
+    const thinks = (): void => {
+      scene.passes(3 * MINUTE);
+      scene.skew = -HOUR;
+    };
+    const { code, sent, err } = await scene.ask(PISTONS, { thinks });
+    assert.deepEqual([code, sent.map(marketsAsked), err.filter((line) => line.startsWith('The total is not asked: ')).length], [1, [['spread']], 1], err.join('\n'));
+  }));
 
 test('never an entry where the board has the game started at the second read, though its first start had not come; one that starts later than it did gets its entry', async () => {
   for (const [startsIn, becomes, end] of [[HOUR, -SECOND, 'started'], [30 * SECOND, HOUR, 'stood'], [30 * SECOND, null, 'started']] as const) {
@@ -684,18 +711,13 @@ test('never a correction where the read after an answer with faults settled noth
   }
 });
 
-/** The look at the clock with which the read after a call is compared. The one before it is for the seconds of the call. */
-const LOOK_OF_THE_READ = 2;
-
 test('never a word of an error where the comparing of the read after an answer throws: the answer waits, and a later read settles it with no call', () =>
   Scene.use(async (scene) => {
     scene.only(PISTONS, 'spread');
     const { clock } = scene.bench;
-    let looks = 0;
     const throwsOnce = (): number => {
-      looks += 1;
-      if (looks === LOOK_OF_THE_READ) throw new TypeError('MadeUpMark');
-      return clock();
+      scene.bench.clock = clock;
+      throw new TypeError('MadeUpMark');
     };
     const first = await scene.ask(PISTONS, { thinks: () => (scene.bench.clock = throwsOnce) });
     const said = 'The answer on the spread waits for a read of the board that settles whether its number stood. The reading of the board failed (TypeError).';
