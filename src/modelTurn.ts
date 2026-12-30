@@ -9,7 +9,11 @@ const FINISHED = 'end_turn';
 
 const TEXT = 'text';
 const SEARCH = { type: 'server_tool_use', name: 'web_search' } as const;
-const NO_RESULT = 'no result that can be read';
+/** What is said of a search whose results cannot be read. */
+export const NO_RESULT = 'no result that can be read';
+
+/** The provider's plain words: the texts that a record keeps of its count, the names of its fields, and its word for a search that failed. */
+export const PLAIN_WORD = /^[a-z0-9_]{1,64}$/;
 const DATA = 'data:';
 const BYTE_ORDER_MARK = /^\uFEFF/;
 const LINE_END = /\r\n|\n|\r/;

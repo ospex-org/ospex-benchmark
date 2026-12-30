@@ -1,41 +1,40 @@
 import { statSync } from 'node:fs';
-import { relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { agentsHome, answersFolder, askFolder, HOME_NOT_THERE } from './agentsHome.js';
 import type { Ask } from './ask.js';
-import { keepAsk, mendStopped, type KeptFiles, type KeptPicks } from './askKeep.js';
+import { mendStopped } from './askKeep.js';
 import { takeLock } from './askLock.js';
-import { askTwice, type Tried, type TryWorld } from './askTries.js';
+import { askMarket, endEarlier, tellPicks, type AskedPlace, type Left, type MarketEnd, type MarketWorld } from './askMarket.js';
+import { MOST_TRIES } from './askTries.js';
 import { describeErrorWithStack, envValue, redactSecretsInJson } from './config.js';
 import { printError, printLine } from './console.js';
 import { ENTRANTS_FILE, readEntrants, rowsAt } from './entrants.js';
 import { boardMisfit, hasEntry, NO_AUTHOR } from './entry.js';
-import { checkTeams, gameInput, NotAsked, type AskedMarket } from './gameInput.js';
+import { checkTeams, gameInput, NotAsked } from './gameInput.js';
 import { kernelLock, type FileLock } from './kernelGuard.js';
 import { marketNumber, type MarketNumber } from './marketNumber.js';
 import { callProvider, PROVIDER } from './modelCall.js';
 import { readPrices } from './modelCost.js';
 import { MODELS, type ModelEntrant } from './modelEntrants.js';
 import { GAME_ID, marketsOf, pickPath } from './pickName.js';
-import { plannedGame, readListed, type PlannedGame } from './plannedGame.js';
+import { plannedGame, readListed, type Listed, type PlannedGame } from './plannedGame.js';
 import { readPrompt, type PromptFile } from './promptFile.js';
-import type { BoardGame } from './publicBoard.js';
+import { marketSchema, type BoardGame } from './publicBoard.js';
+import { runClock, timeUp, type RunClock, type Times } from './runClock.js';
 import type { MarketKey } from './types.js';
 
-/**
- * What an ask gets from outside, beside what a try does: its two outputs, its lock on a file, the models' entrants
- * and the folder of the prompts.
- */
-export interface AskWorld extends TryWorld {
-  out: (line: string) => void;
-  err: (line: string) => void;
+/** What an ask gets from outside, beside what one market does but the run's own reads: its lock on a file, the models' entrants and the folder of the prompts. */
+export interface AskWorld extends Omit<MarketWorld, keyof RunClock>, Times {
   lock: (path: string) => FileLock;
   models: readonly ModelEntrant[];
   prompts: string;
   /** The file of the list of entrants. */
   entrants: string;
 }
+
+/** The same with the clock of a run that has started, and its reads of the board. */
+type RunWorld = AskWorld & RunClock;
 
 const PROMPTS = fileURLToPath(new URL('../prompts/', import.meta.url));
 const USAGE = 'usage: yarn -s ask --game <id> --entrant <entrant> [--trial] [--show]';
@@ -54,15 +53,20 @@ interface Plan extends Arguments {
   prompt: PromptFile;
 }
 
+/** What is left to do for a market that nothing was done for in a run. */
+const UNTOUCHED: Left = { calls: MOST_TRIES, after: null };
+/** How a market ended for which a step threw. */
+const FAILED: MarketEnd = { isKept: false, calls: 0, after: null };
+
 /**
- * One ask. With `--show` it prints what would be sent, and writes nothing. Without it the model is asked, and what it
- * answered is kept. Its exit code is 0 when that was shown, or when each market that was asked got its kept answer, and
- * its entry unless it is a trial.
+ * One run for one entrant and one game, each of whose markets is asked by itself. With `--show` it prints what would be
+ * sent, and writes nothing. Without it the model is asked, and what it answered is kept. Its exit code is 0 when that was
+ * shown, or when each market that was asked got its kept answer, and its entry unless it is a trial.
  */
 export async function runAsk(argv: readonly string[], world: AskWorld): Promise<number> {
   try {
     const plan = planOf(readArguments(argv, world.models), world);
-    return plan.show ? show(await makeAsk(plan, world), world) : await askAndKeep(plan, world);
+    return plan.show ? await show(plan, world) : await askAndKeep(plan, world);
   } catch (error) {
     if (!(error instanceof NotAsked)) throw error;
     world.err(error.message);
@@ -70,51 +74,75 @@ export async function runAsk(argv: readonly string[], world: AskWorld): Promise<
   }
 }
 
-function show({ entrant, prompt, input }: Ask, world: AskWorld): number {
+async function show(plan: Plan, world: AskWorld): Promise<number> {
+  const { entrant, prompt, trial, game } = plan;
   const { model, effort, mostOutput, search } = entrant;
+  const home = trial ? null : homeFolder();
+  const listed = await readListed(game);
+  const planned = plannedNow(listed, world);
+  const asks = marketsOf(planned.league).flatMap((market) => makeAsk(plan, market, listed, { home, author: null }, world) ?? []);
+  if (asks.length === 0) throw new NotAsked(noneLeft(game));
   world.out(`prompt ${prompt.file}, version ${prompt.version}, SHA-256 ${prompt.sha256}`);
   world.out(`model ${model}, effort ${effort}, at most ${mostOutput} tokens out, search ${search.on ? `on, at most ${search.most} times` : 'off'}`);
-  world.out(input);
+  for (const { input } of asks) world.out(input);
   return DONE;
 }
 
-/** Asks the model under the lock of its entrant and game, and keeps what came before it says so. */
-async function askAndKeep(plan: Plan, world: AskWorld): Promise<number> {
+const noneLeft = (game: string): string => `No market of game ${game} is left to ask.`;
+
+/**
+ * Asks the model under the lock of its entrant and game, one market after the other. First it ends what an earlier run
+ * left open. What goes wrong with one market is said, and the other one is asked all the same.
+ */
+async function askAndKeep(plan: Plan, outside: AskWorld): Promise<number> {
+  const world: RunWorld = { ...outside, ...runClock(outside) };
   const key = envValue(PROVIDER.keyName);
   if (key === undefined) throw new NotAsked(`${PROVIDER.keyName} is not set, and no model is asked without it. With --show ask prints what would be sent.`);
   const home = homeFolder();
-  const lock = takeLock(home, askFolder(home, plan.trial), { entrant: plan.entrant.entrant, game: plan.game }, world);
+  const { trial, game, entrant: { entrant } } = plan;
+  const lock = takeLock(home, askFolder(home, trial), { entrant, game }, world);
+  const placeOf = (market: MarketKey): AskedPlace => ({ home, trial, entrant, game, market, file: lock.fileOf(market) });
+  const ends = new Map<MarketKey, MarketEnd>();
+  const endBy = async (market: MarketKey, step: () => Promise<MarketEnd | null>): Promise<void> => {
+    const end = await orSaid(step, world);
+    if (end !== null) ends.set(market, end);
+  };
+
+  const listed = await world.read(game);
+  for (const market of marketSchema.options) await endBy(market, async () => endEarlier(placeOf(market), listed, world));
+  const planned = plannedNow(listed, world);
+  authorOf(plan, planned, world);
+  if (!trial) mend(home, entrant, planned, world);
+  let next: Listed | null = listed;
+  for (const market of marketsOf(planned.league)) {
+    const left = ends.get(market) ?? UNTOUCHED;
+    if (left.calls === 0) continue;
+    const read: Listed = next ?? (await world.read(game));
+    next = null;
+    await endBy(market, () => askWhileLeft(plan, placeOf(market), read, left, key, world));
+  }
+  if (ends.size === 0) throw new NotAsked(noneLeft(game));
+  return [...ends.values()].every(({ isKept }) => isKept) ? DONE : NOT_DONE;
+}
+
+/** Asks one market, and once more at the number that then stands where the answer's own did not. Null when it is not asked at all. */
+async function askWhileLeft(plan: Plan, place: AskedPlace, listed: Listed, left: Left, key: string, world: RunWorld): Promise<MarketEnd | null> {
+  const { home, market } = place;
+  const author = authorOf(plan, plannedNow(listed, world), world);
+  const ask = makeAsk(plan, market, listed, { home: plan.trial ? null : home, author }, world);
+  if (ask === null) return null;
+  const { end, listed: last } = await askMarket(ask, place, left, key, world);
+  return end.calls === 0 ? end : ((await askWhileLeft(plan, place, last, end, key, world)) ?? end);
+}
+
+/** How a market ended by a step of a run, and what went wrong in it as a line. */
+async function orSaid(step: () => Promise<MarketEnd | null>, world: AskWorld): Promise<MarketEnd | null> {
   try {
-    const ask = await makeAsk(plan, world);
-    const tried = await askTwice(ask, key, world);
-    const kept = keepAsk(home, ask, { ...tried, stoppedBefore: lock.stoppedBefore }, { clock: world.clock, recorded: lock.told });
-    tell(home, tried, kept, world);
-    return kept.answers.length === ask.asked.length && kept.noEntry === null ? DONE : NOT_DONE;
+    return await step();
   } catch (error) {
-    if (error instanceof NotAsked) lock.notAsked();
-    throw error;
+    world.err(error instanceof NotAsked ? error.message : describeErrorWithStack(error));
+    return FAILED;
   }
-}
-
-function tell(home: string, { tries, notAgain }: Tried, kept: KeptFiles, world: AskWorld): void {
-  const { out, err } = world;
-  if (kept.public !== null) out(`public record: ${relative(home, kept.public)}`);
-  out(`record: ${relative(home, kept.record)}`);
-  tellPicks(home, kept, world);
-  if (kept.noPublic !== null) err(`No pick is kept. ${kept.noPublic}`);
-  for (const [index, { turn, checked, noCost }] of tries.entries()) {
-    if (turn.why !== null) err(`Try ${index + 1} gave no answer: ${turn.why}.`);
-    for (const fault of checked?.faults ?? []) err(`The answer of try ${index + 1} is not used: ${fault}.`);
-    if (noCost !== null) err(`The cost of try ${index + 1} is not known: ${noCost}.`);
-  }
-  if (notAgain !== null) err(`There was no other try: ${notAgain.words}`);
-  for (const market of kept.answeredBefore) err(`The ${market} got a kept answer from another ask, which stays.`);
-}
-
-function tellPicks(home: string, { entries, answers, noEntry }: KeptPicks, { out, err }: AskWorld): void {
-  for (const { market, file } of entries) out(`${market}: entry, ${relative(home, file)}`);
-  for (const { market, side, file } of answers) out(`${market}: ${side}, ${relative(home, file)}`);
-  if (noEntry !== null) err(`No ${entries.length === 0 ? '' : 'other '}entry was written: ${noEntry}`);
 }
 
 function readArguments(argv: readonly string[], models: readonly ModelEntrant[]): Arguments {
@@ -146,19 +174,26 @@ function planOf(args: Arguments, { prompts }: AskWorld): Plan {
   return { ...args, prompt, trial: args.trial || prompt.isDraft };
 }
 
-/** Reads the game and makes its ask. One that will be sent and is no trial first gets what an ask that was stopped left out. */
-async function makeAsk({ entrant, prompt, trial, show: isShown, game: id }: Plan, world: AskWorld): Promise<Ask> {
-  const home = trial ? null : homeFolder();
-  const read = await readListed(id);
-  if (typeof read === 'string') throw new NotAsked(read);
-  const { game, block } = read;
-  const at = world.clock();
-  const planned = plannedGame(game, block, at);
+/** @throws {NotAsked} when the board was not read, or gives the game in another form, as started, or with a team that is not sent to a model. */
+function plannedNow(listed: Listed, { clock }: AskWorld): PlannedGame {
+  const planned = typeof listed === 'string' ? listed : plannedGame(listed.game, listed.block, clock());
   if (typeof planned === 'string') throw new NotAsked(planned);
   checkTeams(planned);
-  const author = home === null || isShown ? null : authorOf(entrant.entrant, planned, world);
-  if (home !== null && !isShown) mend(home, entrant.entrant, planned, world);
-  const asked = marketsToAsk(game, planned, { entrant: entrant.entrant, author, home }, world.err);
+  return planned;
+}
+
+/** The ask of one market at one read of the board, or null when the market is not asked. Then a line says why. */
+function makeAsk({ entrant, prompt, trial }: Plan, market: MarketKey, listed: Listed, { home, author }: { home: string | null; author: string | null }, world: AskWorld): Ask | null {
+  const planned = plannedNow(listed, world);
+  if (typeof listed === 'string') return null;
+  const { game, block } = listed;
+  const at = world.clock();
+  const number = numberToAsk(game, planned, market, { entrant: entrant.entrant, author, home });
+  if (typeof number === 'string') {
+    world.err(`The ${market} is not asked: ${number}.`);
+    return null;
+  }
+  const asked = [{ market, number }] as const;
   const { gameId, league, away, home: homeTeam, startsAt: start } = planned;
   return { entrant, author, game: gameId, league, away, home: homeTeam, start, block, asked, prompt, input: gameInput(planned, asked), at, trial };
 }
@@ -170,8 +205,9 @@ function mend(home: string, entrant: string, { gameId, startsAt }: PlannedGame, 
   for (const name of notUsed) world.err(`The public record ${name} is not used: its bytes are not those that its name says, or are no public record.`);
 }
 
-/** The address of the entrant's row that counts at the block of the read. */
-function authorOf(entrant: string, { block }: PlannedGame, world: AskWorld): string {
+/** The address of the entrant's row that counts at the block of the read, or null for a trial, which needs none. */
+function authorOf({ entrant: { entrant }, trial }: Plan, { block }: PlannedGame, world: AskWorld): string | null {
+  if (trial) return null;
   const rows = readEntrants(world.entrants);
   if (typeof rows === 'string') throw new NotAsked(rows);
   const row = rowsAt(rows, block).find((each) => each.entrant === entrant);
@@ -185,35 +221,21 @@ function homeFolder(): string {
   return home;
 }
 
-/**
- * The league's two markets, without those whose number is not whole, is too old or fits no entry, and those that have a
- * kept answer or an entry under `home`.
- */
-function marketsToAsk(
+/** The market's number, or why the market is not asked: the number is not whole, is too old or fits no entry, or the market has a kept answer or an entry under `home`. */
+function numberToAsk(
   game: BoardGame,
   planned: PlannedGame,
+  market: MarketKey,
   { entrant, author, home }: { entrant: string; author: string | null; home: string | null },
-  say: (line: string) => void,
-): AskedMarket[] {
-  const asked: AskedMarket[] = [];
-  for (const market of marketsOf(game.league)) {
-    const number = numberToAsk(game, planned, market, author ?? NO_AUTHOR);
-    const pick = { entrant, game: game.gameId, market };
-    if (typeof number === 'string') say(`The ${market} is not asked: ${number}.`);
-    else if (home !== null && isThere(pickPath(answersFolder(home), pick))) say(`The ${market} is not asked: it has a kept answer.`);
-    else if (home !== null && hasEntry(home, pick)) say(`The ${market} is not asked: it has an entry.`);
-    else asked.push({ market, number });
-  }
-  if (asked.length === 0) throw new NotAsked(`No market of game ${game.gameId} is left to ask.`);
-  return asked;
-}
-
-/** The market's number, or why the market is not asked at it. */
-function numberToAsk(game: BoardGame, planned: PlannedGame, market: MarketKey, author: string): MarketNumber | string {
+): MarketNumber | string {
   const number = marketNumber(game, market, planned.now);
+  const pick = { entrant, game: game.gameId, market };
   if ('why' in number) return number.why;
-  const misfit = boardMisfit(author, { planned, market, number });
-  return misfit === null ? number : `no entry can hold what the board says of it (${misfit})`;
+  const misfit = boardMisfit(author ?? NO_AUTHOR, { planned, market, number });
+  if (misfit !== null) return `no entry can hold what the board says of it (${misfit})`;
+  if (home !== null && isThere(pickPath(answersFolder(home), pick))) return 'it has a kept answer';
+  if (home !== null && hasEntry(home, pick)) return 'it has an entry';
+  return number;
 }
 
 const isThere = (path: string): boolean => statSync(path, { throwIfNoEntry: false }) !== undefined;
@@ -223,7 +245,7 @@ const err = (line: string): void => printError(redactSecretsInJson(line));
 
 const entry = process.argv[1];
 if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
-  runAsk(process.argv.slice(2), { out, err, clock: Date.now, models: MODELS, prompts: PROMPTS, prices: readPrices(), call: callProvider, lock: kernelLock, entrants: ENTRANTS_FILE }).then(
+  runAsk(process.argv.slice(2), { out, err, clock: Date.now, count: timeUp, models: MODELS, prompts: PROMPTS, prices: readPrices(), call: callProvider, lock: kernelLock, entrants: ENTRANTS_FILE }).then(
     (code) => {
       process.exitCode = code;
     },

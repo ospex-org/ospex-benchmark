@@ -187,8 +187,13 @@ export function boardFetchedAt(ms: number): Record<League, PageAnswer[]> {
   return board;
 }
 
+/** Lengths of time, in milliseconds. */
+export const SECOND = 1000;
+export const MINUTE = 60 * SECOND;
+export const HOUR = 60 * MINUTE;
+
 /** The time of the capture's first block, in milliseconds: before the start of every game in it. */
-export const CAPTURED_AT_MS = Number(captured('nba').block.time) * 1000;
+export const CAPTURED_AT_MS = Number(captured('nba').block.time) * SECOND;
 
 /** The address of the author in the formats' own examples. Its key is published for tests. */
 export const TEST_AUTHOR = '0xf02b60da7631b1ed43d7d98220265e1212fb3321';
@@ -238,6 +243,24 @@ export function fileLock(path: string): FileLock {
       unlinkSync(held);
     },
   };
+}
+
+/** One game as a bench's board lists it now. */
+export function listedGame(bench: Pick<Bench, 'board'>, id: string): ListedGame {
+  const games = Object.values(bench.board).flatMap((pages) => pages.flatMap(({ body }) => (body as { value?: Listing }).value?.games ?? []));
+  const game = games.find(({ gameId }) => gameId === id);
+  if (game === undefined) throw new Error(`game ${id} is not on the bench's board`);
+  return game;
+}
+
+/** Changes the market's number for some markets of a game, on a bench's board as it is now. */
+export function changeNumbers(bench: Pick<Bench, 'board'>, game: string, markets: readonly string[], fields: Record<string, unknown>): void {
+  const numbers = numbersOf(listedGame(bench, game));
+  for (const market of markets) {
+    const number = numbers[market];
+    if (number === undefined) throw new Error(`game ${game} has no ${market}`);
+    Object.assign(number, fields);
+  }
 }
 
 /** Waits until something is so, and fails after half a minute. */

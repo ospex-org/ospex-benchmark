@@ -10,7 +10,7 @@ import { PROVIDER, type Call, type Came } from '../modelCall.js';
 import { readPrices } from '../modelCost.js';
 import { MODELS } from '../modelEntrants.js';
 import type { BodyRead } from '../modelTurn.js';
-import { CAPTURED_AT_MS, type Bench } from './picksBench.js';
+import { CAPTURED_AT_MS, changeNumbers, type Bench } from './picksBench.js';
 
 export const SEARCH = 'claude-opus-5-6-search';
 export const PLAIN = 'claude-opus-5-6-plain';
@@ -36,6 +36,9 @@ export const startEscaped = (text: string): string => escaped(text.slice(0, 1)) 
 /** What a text that holds a part of one of those values matches. */
 export const PART_OF_A_KEY = new RegExp([KEY_MARK, ...PROVIDER_KEY_VARS].join('|'));
 
+/** The public records, each of every market of its ask, that were written before an ask was of one market, and their entries. */
+export const OLD_ASKS = fileURLToPath(new URL('../../fixtures/public-asks/', import.meta.url));
+
 /** The folder of the prompts of this repo. */
 export const PROMPTS = fileURLToPath(new URL('../../prompts/', import.meta.url));
 
@@ -48,7 +51,9 @@ export interface AskEnd {
 
 export const PISTONS = '769';
 export const CANADIENS = '778';
+/** The time of an ask in the names of its files, on a bench whose clock is not moved: of the first game, and of each by the block of its league's capture. */
 export const STAMP = '20261227T183247000Z';
+export const STAMPS: Readonly<Record<string, string>> = { [PISTONS]: STAMP, [CANADIENS]: '20261227T183249000Z' };
 export const BLOCK = { number: '99793890', hash: '0x8683df3c2494251b5fb80adc5ef64e8f156a114e29f6cfb903355baf2772fc95', time: '1798396367' };
 
 export const SPREAD_PICK = {
@@ -70,6 +75,8 @@ export const TOTAL_PICK = { ...SPREAD_PICK, side: 'under', driver: 'trend', clos
 export const PLAYER = { team: 'home', name: 'Made-up Player', plays: false, note: 'Made up for a test.' };
 export const FACTS = { players: [PLAYER] };
 export const PISTONS_ANSWER = { facts: FACTS, picks: { spread: SPREAD_PICK, total: TOTAL_PICK } };
+/** The same answer to a question on the spread alone. */
+export const SPREAD_ANSWER = { facts: FACTS, picks: { spread: SPREAD_PICK } };
 export const CANADIENS_ANSWER = {
   facts: { ...FACTS, goalies: { home: 'Made-up Goalie', away: null } },
   picks: { moneyline: { ...SPREAD_PICK, side: 'home', close: 106 }, total: { ...TOTAL_PICK, close: 5.5 } },
@@ -166,18 +173,38 @@ export interface Sent {
   key: string;
 }
 
+/** The markets in the input of a request, or none where there is no request. */
+export function marketsAsked(request: Sent | undefined): string[] {
+  const [message] = request?.body.messages ?? [];
+  const input = JSON.parse(message?.content.at(-1)?.text ?? '{"markets":{}}') as { markets: object };
+  return Object.keys(input.markets);
+}
+
+/** An answer with a pick for each market of a game. */
+export interface WholeAnswer {
+  facts: object;
+  picks: object;
+}
+
+/** A whole answer as it is given to a request: with its picks on the markets that the request asks. */
+const givenTo = (request: Sent | undefined, { facts, picks }: WholeAnswer): string =>
+  JSON.stringify({ facts, picks: Object.fromEntries(Object.entries(picks).filter(([market]) => marketsAsked(request).includes(market))) });
+
+const isWhole = (answer: Partial<Came> | WholeAnswer): answer is WholeAnswer => 'picks' in answer;
+
 /**
  * A stand-in for the provider. It gives its answers in turn, and the last one again to each call after it: the text of
- * a finished turn, or what else comes back of a call.
+ * a finished turn, a whole answer of which each call gets its own part, or what else comes back of a call.
  */
-export function provider(...answers: (string | Partial<Came>)[]): { call: Call; sent: Sent[] } {
+export function provider(...answers: (string | Partial<Came> | WholeAnswer)[]): { call: Call; sent: Sent[] } {
   const sent: Sent[] = [];
   return {
     sent,
     call: async (text, key) => {
       const answer = answers[Math.min(sent.length, answers.length - 1)] ?? '';
       sent.push({ text, body: JSON.parse(text) as ModelRequest, key });
-      const came = typeof answer === 'string' ? { body: streamOf(answer) } : answer;
+      const given = typeof answer !== 'string' && isWhole(answer) ? givenTo(sent.at(-1), answer) : answer;
+      const came = typeof given === 'string' ? { body: streamOf(given) } : given;
       return { status: 200, id: 'req_made_up', body: '', broken: null, ...came };
     },
   };
@@ -203,7 +230,8 @@ const HELD = new Set<string>();
 
 /**
  * One ask in this process, on a bench's board, with a made-up key. A call fails the case unless `over` gives a
- * stand-in. Its end drops the locks that it took, as the end of a process does.
+ * stand-in, and its count goes with its clock unless `over` has another. Its end drops the locks that it took, as the
+ * end of a process does.
  */
 export async function ask(bench: Bench, argv: string[], over: Partial<AskWorld> = {}): Promise<AskEnd> {
   const out: string[] = [];
@@ -215,10 +243,12 @@ export async function ask(bench: Bench, argv: string[], over: Partial<AskWorld> 
     mine.push(path);
     return { release: () => HELD.delete(path) };
   };
+  const clock = over.clock ?? ((): number => CAPTURED_AT_MS);
   const world: AskWorld = {
     out: (line) => out.push(line),
     err: (line) => err.push(line),
-    clock: () => CAPTURED_AT_MS,
+    clock,
+    count: clock,
     models: MODELS,
     prompts: PROMPTS,
     entrants: ENTRANTS_FILE,
@@ -235,6 +265,13 @@ export async function ask(bench: Bench, argv: string[], over: Partial<AskWorld> 
     bench.environment = environment;
     for (const path of mine) HELD.delete(path);
   }
+}
+
+/** One ask of the first market of a game alone, its spread or its moneyline: the board has no number for its total. What is said of the total is left out. */
+export async function askFirst(bench: Bench, argv: string[], over: Partial<AskWorld> = {}): Promise<AskEnd> {
+  changeNumbers(bench, argv[argv.indexOf('--game') + 1] ?? '', ['total'], { overOddsAmerican: null });
+  const { code, out, err } = await ask(bench, argv, over);
+  return { code, out, err: err.filter((line) => !line.startsWith('The total is not asked: ')) };
 }
 
 /** The models' entrants as they would be with a prompt that is no draft, a folder that holds it, and a list that they stand in. */

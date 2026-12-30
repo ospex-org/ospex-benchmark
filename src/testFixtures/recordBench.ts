@@ -7,10 +7,10 @@ import type { EntrantRow } from '../entrants.js';
 import type { FileLock } from '../kernelGuard.js';
 import { MODEL_ENTRANTS } from '../modelEntrants.js';
 import { runRecordEntries } from '../recordEntriesMain.js';
+import { OLD_ASKS } from './askBench.js';
 import { Bench, CAPTURED_AT_MS, EVERY_ROW, fileLock, TEST_AUTHOR, type Call } from './picksBench.js';
 
 const SOURCE = fileURLToPath(new URL('../', import.meta.url));
-const ASKS = fileURLToPath(new URL('../../fixtures/public-asks/', import.meta.url));
 const ASKED = 'made-up-model';
 const LONG_LIMIT_MS = 60_000;
 const POLL_MS = 20;
@@ -230,9 +230,9 @@ export class RecordBench {
     const games = [...new Set(names.map((name) => name.split('.')[1] ?? ''))];
     for (const game of games) assert.equal((await this.bench.run(['--game', game])).code, 0);
     mkdirSync(join(this.answersFolder, 'public'), { recursive: true });
-    for (const file of readdirSync(ASKS).filter((each) => games.some((game) => each.startsWith(`${ASKED}.${game}.`)))) {
+    for (const file of readdirSync(OLD_ASKS).filter((each) => games.some((game) => each.startsWith(`${ASKED}.${game}.`)))) {
       const folder = file.endsWith('.entry') ? this.answersFolder : join(this.answersFolder, 'public');
-      copyFileSync(join(ASKS, file), join(folder, file.replace(ASKED, MODEL)));
+      copyFileSync(join(OLD_ASKS, file), join(folder, file.replace(ASKED, MODEL)));
     }
     for (const name of Object.keys(this.entries()).filter((each) => !names.includes(each))) this.remove(`${name}.entry`);
     assert.deepEqual(Object.keys(this.entries()).sort(), [...names].sort());

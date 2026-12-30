@@ -4,7 +4,7 @@ import type { ModelEntrant } from './modelEntrants.js';
 import type { PromptFile } from './promptFile.js';
 import type { BoardBlock } from './publicBoard.js';
 
-/** One ask: a game, the markets of it that one entrant's model is asked, and what it is sent. */
+/** One ask: a game, the market of it that one entrant's model is asked, and what it is sent. */
 export interface Ask {
   entrant: ModelEntrant;
   /** The address that its entries stand under, or null for an ask that makes none. */
@@ -17,7 +17,8 @@ export interface Ask {
   /** The start of the game, in milliseconds. */
   start: number;
   block: BoardBlock;
-  asked: readonly AskedMarket[];
+  /** The one market that is asked. */
+  asked: readonly [AskedMarket];
   prompt: PromptFile;
   input: string;
   /** The time of the ask, in milliseconds. */

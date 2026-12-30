@@ -1,29 +1,30 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { canonicalize, sha256Hex } from './canonical.js';
-import { publicName, readPublicRecord } from './publicRecord.js';
-import { argvOf, ask, filesUnder, PISTONS, PISTONS_ANSWER, provider, publicIn, scored, SEARCH, SPREAD_PICK, type Sent } from './testFixtures/askBench.js';
+import { PUBLIC_RECORD, publicName, readPublicRecord } from './publicRecord.js';
+import { argvOf, ask, filesUnder, marketsAsked, OLD_ASKS, PISTONS, PISTONS_ANSWER, provider, publicIn, scored, SEARCH, SPREAD_PICK, type Sent } from './testFixtures/askBench.js';
 import {
   Bench,
   boardFetchedAt,
   CAPTURED_AT_MS,
   changed,
+  changeNumbers,
   fetchedAt,
   gameOf,
+  HOUR,
+  MINUTE,
   numbersOf,
   page,
   PERSON,
-  type Listing,
+  SECOND,
 } from './testFixtures/picksBench.js';
 import { runWriteEntry } from './writeEntryMain.js';
 
 const CANADIENS = '778';
 const EVERY = ['--every-open-game'];
-const SECOND = 1000;
-const MINUTE = 60 * SECOND;
-const DAY = 24 * 60 * MINUTE;
+const DAY = 24 * HOUR;
 const MOST_AGE = 186 * SECOND;
 const TOO_LONG_AGO = 'was last taken more than 186 seconds ago';
 const OLD = `the market's number ${TOO_LONG_AGO}`;
@@ -58,25 +59,10 @@ async function write(bench: Bench, beforeTheWord = (): void => undefined): Promi
 
 /** One ask of a model whose answer has a pick for each market that it was asked. */
 async function askModel(bench: Bench, ...extra: string[]): Promise<Run> {
-  const { call, sent } = provider('');
-  const { err } = await ask(bench, argvOf(PISTONS, SEARCH, ...extra), {
-    ...scored(bench),
-    clock: () => bench.clock(),
-    call: async (text, key) => {
-      await call(text, key);
-      const picks = Object.fromEntries(Object.entries(PISTONS_ANSWER.picks).filter(([market]) => marketsAsked(sent.at(-1)).includes(market)));
-      return provider(JSON.stringify({ ...PISTONS_ANSWER, picks })).call(text, key);
-    },
-  });
+  const { call, sent } = provider(PISTONS_ANSWER);
+  const { err } = await ask(bench, argvOf(PISTONS, SEARCH, ...extra), { ...scored(bench), clock: () => bench.clock(), call });
   return { said: err, sent };
 }
-
-/** The markets in the input of a request. */
-const marketsAsked = (request: Sent | undefined): string[] => {
-  const [message] = request?.body.messages ?? [];
-  const input = JSON.parse(message?.content.at(-1)?.text ?? '{}') as { markets: object };
-  return Object.keys(input.markets);
-};
 
 const PRODUCERS: Record<string, Producer> = {
   'a rule': {
@@ -103,13 +89,9 @@ const PRODUCERS: Record<string, Producer> = {
   },
 };
 
-/** Changes the market's number for some markets of the Pistons' game, on the board as a bench has it now. */
-function change(bench: Bench, markets: readonly string[], fields: Record<string, unknown>): void {
-  const { value: listing } = bench.board.nba[0]?.body as { value: Listing };
-  for (const market of markets) Object.assign(numbersOf(gameOf(listing, PISTONS))[market] ?? assert.fail(market), fields);
-}
-
 const MARKETS = ['moneyline', 'spread', 'total'];
+
+const change = (bench: Bench, markets: readonly string[], fields: Record<string, unknown>): void => changeNumbers(bench, PISTONS, markets, fields);
 
 /** How old an entry says that its number was when the board was read, in seconds. */
 const ageIn = (text: string): number => {
@@ -166,7 +148,7 @@ for (const [who, { run, writes, leavesOut, old }] of Object.entries(PRODUCERS)) 
         const asked = Object.keys(writes).filter((each) => each !== market);
         if (who !== 'a person') assert.deepEqual(Object.keys(bench.entries()), asked.flatMap((each) => writes[each] ?? []).sort(), market);
         else assert.deepEqual(Object.keys(bench.entries()), [`${PERSON}.${PISTONS}.${market === 'moneyline' ? 'spread' : 'moneyline'}.entry`], market);
-        assert.deepEqual(sent.map(marketsAsked), who === 'a model' ? [asked] : []);
+        assert.deepEqual(sent.map(marketsAsked), who === 'a model' ? asked.map((each) => [each]) : []);
         const left = said.filter((line) => line.includes('186 seconds'));
         assert.deepEqual(left, market in writes || who === 'a person' ? [leavesOut(market, old(270))] : [], market);
       });
@@ -237,11 +219,13 @@ test('never a first call on a number that got too old after the board was read',
     bench.clock = () => CAPTURED_AT_MS + (bench.requests.length > 0 && (looks += 1) > 1 ? 1 : 0);
     bench.board = boardFetchedAt(CAPTURED_AT_MS - MOST_AGE);
     const { said, sent } = await askModel(bench);
-    assert.deepEqual([said, sent, leftBy(bench)], [[`The market's number for the spread ${TOO_LONG_AGO}.`], [], {}]);
+    const leftOut = ['spread', 'total'].map((market) => `The ${market} is not asked: ${OLD}.`);
+    assert.deepEqual([said, sent, leftBy(bench)], [[...leftOut, `No market of game ${PISTONS} is left to ask.`], [], {}]);
   }));
 
-/** An answer that the check refuses, so that a second call is due. */
-const REFUSED = JSON.stringify({ ...PISTONS_ANSWER, picks: { ...PISTONS_ANSWER.picks, spread: { ...SPREAD_PICK, news: 6 } } });
+/** An answer that the check refuses for each market, so that a second call is due. */
+const REFUSED = { ...PISTONS_ANSWER, picks: { spread: { ...SPREAD_PICK, news: 6 }, total: { ...SPREAD_PICK, news: 6 } } };
+const NO_PRICE = { awayOddsAmerican: null, overOddsAmerican: null };
 
 for (const [name, { ahead }] of Object.entries(CLOCKS)) {
   test(`never a second call on a number that got too old while the model answered, and the first try is kept: ${name}`, async () => {
@@ -252,19 +236,21 @@ for (const [name, { ahead }] of Object.entries(CLOCKS)) {
         const read = CAPTURED_AT_MS + Math.max(ahead, 0);
         bench.board = boardFetchedAt(read);
         change(bench, [market], fetchedAt(read + taken - MOST_AGE - over));
-        const { call, sent } = provider(REFUSED, JSON.stringify(PISTONS_ANSWER));
+        change(bench, MARKETS.filter((other) => other !== market), NO_PRICE);
+        const { call, sent } = provider(REFUSED, PISTONS_ANSWER);
         const { code, err } = await ask(bench, argvOf(PISTONS), {
           ...scored(bench),
           clock: () => now,
-          call: (...args) => call(...args).finally(() => (now += taken)),
+          call: (...args) => call(...args).finally(() => (now += sent.length === 1 ? taken : 0)),
         });
         const [path = ''] = publicIn(bench);
-        const { record: { tries, notAgain } } = readPublicRecord(readFileSync(join(bench.home, path)));
-        if (over === 0) assert.deepEqual([code, sent.length, tries.length, notAgain, Object.keys(bench.entries()).length], [0, 2, 2, null, 2]);
-        else {
-          assert.deepEqual([code, sent.length, tries.length, notAgain, bench.entries()], [1, 1, 1, 'old', {}]);
-          assert.equal(err.at(-1), `There was no other try: The market's number for the ${market} ${TOO_LONG_AGO}.`);
-        }
+        const { record } = readPublicRecord(readFileSync(join(bench.home, path)));
+        assert.ok(record.version === PUBLIC_RECORD, record.version);
+        const reads = record.tries.map(({ again: { end, why } }) => [end, why]);
+        const entries = Object.keys(bench.entries()).length;
+        const words = `There was no other try: For the ${market} ${OLD}.`;
+        const said = err.filter((line) => line === words).length;
+        assert.deepEqual([code, sent.length, reads, record.notAgain, entries, said], over === 0 ? [0, 2, [['stood', null], ['stood', null]], null, 1, 0] : [1, 1, [['not settled', 'too old']], null, 0, 1]);
       });
     }
   });
@@ -277,21 +263,28 @@ for (const [name, after] of Object.entries(ASKED_AFTER)) {
   test(`never an entry or a kept answer made after a stop on a number that was more than 186 seconds old when it was asked: ${name}`, () =>
     Bench.use(async (bench) => {
       await askModel(bench);
-      const [path = ''] = publicIn(bench);
-      const { record } = readPublicRecord(readFileSync(join(bench.home, path)));
-      const at = record.read.time + after;
-      const both = record.markets.map(({ market }) => market);
+      const folder = join(bench.home, 'answers', 'public');
+      const oldNames = readdirSync(OLD_ASKS).filter((each) => each.includes(`.${PISTONS}.`) && each.endsWith('.json'));
+      const readAll = (from: string, names: string[]) => names.map((each) => readPublicRecord(readFileSync(join(from, each))).record);
+      const forms = { 'one record of both markets': readAll(OLD_ASKS, oldNames), 'a record of each market': readAll(folder, readdirSync(folder)) };
+      const both = ['spread', 'total'];
       const filesOf = (market: string): string[] => ['entry', 'json'].map((kind) => `answers/${SEARCH}.${PISTONS}.${market}.${kind}`);
       const made = (): string[] => filesUnder(bench).filter((file) => both.flatMap(filesOf).includes(file));
 
-      for (const [old, over] of both.flatMap((market) => [[market, 0], [market, 1]] as const)) {
-        const place = `${old}, ${over} seconds over`;
-        const taken = Math.max(at, record.read.time) - MOST_AGE / SECOND - over;
-        const text = canonicalize({ ...record, at, markets: record.markets.map((each) => (each.market === old ? { ...each, taken } : each)) });
-        const file = join(bench.home, dirname(path), publicName(SEARCH, PISTONS, sha256Hex(text)));
+      const cases = Object.entries(forms).flatMap(([form, records]) => both.flatMap((old) => [0, 1].map((over) => ({ form, records, old, over }))));
+      for (const { form, records, old, over } of cases) {
+        const place = `${form}: ${old}, ${over} seconds over`;
+        assert.deepEqual(records.flatMap(({ markets }) => markets.map(({ market }) => market)).sort(), both, place);
         rmSync(join(bench.home, 'answers'), { recursive: true });
-        mkdirSync(dirname(file), { recursive: true });
-        writeFileSync(file, text);
+        mkdirSync(folder, { recursive: true });
+        const files = records.map((record) => {
+          const at = record.read.time + after;
+          const taken = Math.max(at, record.read.time) - MOST_AGE / SECOND - over;
+          const text = canonicalize({ ...record, at, markets: record.markets.map((each) => (each.market === old ? { ...each, taken } : each)) });
+          const file = join(folder, publicName(SEARCH, PISTONS, sha256Hex(text)));
+          writeFileSync(file, text);
+          return file;
+        });
 
         bench.board = boardFetchedAt(CAPTURED_AT_MS - MOST_AGE - 1);
         const waits = await askModel(bench);
@@ -299,7 +292,7 @@ for (const [name, after] of Object.entries(ASKED_AFTER)) {
         assert.deepEqual([waits.sent, kept], [[], both.filter((market) => over === 0 || market !== old).flatMap(filesOf)], place);
         assert.ok(Object.values(bench.entries()).every((entry) => ageIn(entry) <= MOST_AGE / SECOND), place);
 
-        const texts = [file, ...kept.map((each) => join(bench.home, each))].map((each) => [each, readFileSync(each, 'utf8')] as const);
+        const texts = [...files, ...kept.map((each) => join(bench.home, each))].map((each) => [each, readFileSync(each, 'utf8')] as const);
         bench.board = boardFetchedAt(CAPTURED_AT_MS);
         const next = await askModel(bench);
         assert.deepEqual([next.sent.map(marketsAsked), made()], [over === 0 ? [] : [[old]], both.flatMap(filesOf)], place);

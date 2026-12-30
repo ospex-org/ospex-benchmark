@@ -20,6 +20,7 @@ An entry is signed only when it is what the programs of this repo write, as far 
 - Its bytes fit the format of the entrant's kind, and are written as RFC 8785 says.
 - A rule's entry has the side that the rule takes at the number in the entry. The rule is asked again.
 - A model's entry has exactly the bytes that its [public record](PUBLIC-RECORD.md) gives. The hash in the entry names it.
+  A record of an answer whose number did not stand gives none.
 - Neither the node's address nor any key of this program's environment is in it.
 - Neither the file, nor `answers/`, nor `OSPEX_AGENTS_HOME` can be written by the group or by others. Windows has no such
   modes, and nothing is checked there.

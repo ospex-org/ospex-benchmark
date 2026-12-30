@@ -25,7 +25,7 @@ Object.assign(https, {
 });
 syncBuiltinESMExports();
 const { callProvider, callThrough } = await import('./modelCall.js');
-const { argvOf, ask, filesUnder, PISTONS, PISTONS_ANSWER, scored, streamOf } = await import('./testFixtures/askBench.js');
+const { argvOf, askFirst, filesUnder, PISTONS, scored, SPREAD_ANSWER, streamOf } = await import('./testFixtures/askBench.js');
 const { Bench } = await import('./testFixtures/picksBench.js');
 
 interface Got {
@@ -203,7 +203,7 @@ test('the call to the provider takes a body of 16 MiB, and none that is longer',
 });
 
 test('never an ask with no record over a body that is too long: the try is kept as a call that broke off, with nothing that came after the most bytes, and the first request goes out once more', () => {
-  const good = streamOf(JSON.stringify(PISTONS_ANSWER));
+  const good = streamOf(JSON.stringify(SPREAD_ANSWER));
   const begun = good.slice(0, good.indexOf('event: message_delta'));
   const late = 'a text that came too late';
   const rest = `:${'x'.repeat(MOST_BYTES)}\n\ndata: {"type":"content_block_start","index":9,"content_block":{"type":"text","text":"${late}"}}\n\n`;
@@ -216,9 +216,9 @@ test('never an ask with no record over a body that is too long: the try is kept 
     },
     (port, got) =>
       Bench.use(async (bench) => {
-        const { code, out, err } = await ask(bench, argvOf(PISTONS), { ...scored(bench), call: through(port) });
+        const { code, out, err } = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), call: through(port) });
         const why = `the call broke off: ${tooLong()}`;
-        assert.deepEqual([code, err], [0, [`Try 1 gave no answer: ${why}.`]]);
+        assert.deepEqual([code, err], [0, [`Try 1 on the spread gave no answer: ${why}.`]]);
         assert.deepEqual([got.length, got[1]?.body], [2, got[0]?.body]);
         const files = filesUnder(bench);
         const texts = files.map((file) => readFileSync(join(bench.home, file), 'utf8'));

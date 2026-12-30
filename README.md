@@ -178,8 +178,11 @@ list that says which address is whose: [`docs/ENTRIES.md`](docs/ENTRIES.md).
 author's own account, and all of them sent to the recorder contract from one wallet. It places no bet. This runs on Linux
 only, every minute where `operations/record-entries.timer` is installed: [`docs/RECORD_ENTRIES.md`](docs/RECORD_ENTRIES.md).
 
-`yarn -s ask --game <id> --entrant <entrant> --show` prints what a model is sent for a game. It calls no model
-yet: [`docs/ASK.md`](docs/ASK.md).
+`yarn -s ask --game <id> --entrant <entrant>` asks a model about each market of one game, one market in a call, and keeps
+a public record of each answer. An answer is a pick only where the number that the model was shown still stands when the
+answer comes. Each call costs money at the model's provider. It is started by hand alone, and no timer may start it yet.
+With `--show` it prints what would be sent, and calls no model: [`docs/ASK.md`](docs/ASK.md). What a public record holds:
+[`docs/PUBLIC-RECORD.md`](docs/PUBLIC-RECORD.md).
 
 ## Scoring (reference-closing CLV)
 
