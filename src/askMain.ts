@@ -186,8 +186,8 @@ function homeFolder(): string {
 }
 
 /**
- * The league's two markets, without those whose number is not whole or fits no entry, and those that have a kept answer
- * or an entry under `home`.
+ * The league's two markets, without those whose number is not whole, is too old or fits no entry, and those that have a
+ * kept answer or an entry under `home`.
  */
 function marketsToAsk(
   game: BoardGame,
@@ -210,8 +210,8 @@ function marketsToAsk(
 
 /** The market's number, or why the market is not asked at it. */
 function numberToAsk(game: BoardGame, planned: PlannedGame, market: MarketKey, author: string): MarketNumber | string {
-  const number = marketNumber(game, market);
-  if (typeof number === 'string') return number;
+  const number = marketNumber(game, market, planned.now);
+  if ('why' in number) return number.why;
   const misfit = boardMisfit(author, { planned, market, number });
   return misfit === null ? number : `no entry can hold what the board says of it (${misfit})`;
 }

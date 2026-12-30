@@ -15,6 +15,8 @@ export interface PlannedGame {
   /** The number of the block at which the board was read, and that block's time in milliseconds. */
   block: number;
   readAt: number;
+  /** The time now, in milliseconds: this machine's clock, or that block's time where the clock is behind it. */
+  now: number;
 }
 
 /** What is read here of a game's entry on the board, with the time and the number of the block of that read. */
@@ -26,17 +28,18 @@ const entrySchema = z.object({
 });
 
 /** What a read of the board says of a game that has not started, now or at that read; or why it cannot be used. */
-export function plannedGame(game: BoardGame, block: BoardBlock, now: number): PlannedGame | string {
+export function plannedGame(game: BoardGame, block: BoardBlock, clock: number): PlannedGame | string {
   const { gameId, league } = game;
   const entry = entrySchema.safeParse({ ...game, read: block.time, block: block.number });
   if (!entry.success) return otherForm(gameId, entry.error);
   const { identity } = entry.data;
   const startsAt = Number(entry.data.start) * MS_PER_SECOND;
   const readAt = Number(entry.data.read) * MS_PER_SECOND;
-  if (hasStarted(startsAt, Math.max(now, readAt))) return startedWords(gameId);
+  const now = Math.max(clock, readAt);
+  if (hasStarted(startsAt, now)) return startedWords(gameId);
   if (!identity.shown) return `The board does not show the teams of game ${gameId} (${identity.why}).`;
   const { away, home } = identity.value;
-  return { gameId, league, away, home, startsAt, block: Number(entry.data.block), readAt };
+  return { gameId, league, away, home, startsAt, block: Number(entry.data.block), readAt, now };
 }
 
 /** What is said of a game whose entry on the board has another form. */

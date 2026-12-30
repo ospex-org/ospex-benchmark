@@ -55,7 +55,12 @@ export function readEntrants(path: string): EntrantRow[] | string {
 export const rowsAt = (rows: readonly EntrantRow[], block: number): EntrantRow[] =>
   rows.filter((row) => row.first <= block && block <= endOf(row));
 
-const PROGRAMS: readonly string[] = [...BASELINE_RULES_PARTICIPANTS, ...MODEL_ENTRANTS];
+const RULES: readonly string[] = BASELINE_RULES_PARTICIPANTS;
+const MODELS: readonly string[] = MODEL_ENTRANTS;
 
-/** Whether an entrant is a person: it is no rule and no model's entrant. */
-export const isPerson = ({ entrant }: EntrantRow): boolean => !PROGRAMS.includes(entrant);
+/** Who makes an entrant's picks. A name that is no rule's and no model's entrant's is a person's. */
+export const kindOf = (entrant: string): 'rule' | 'model' | 'person' =>
+  RULES.includes(entrant) ? 'rule' : MODELS.includes(entrant) ? 'model' : 'person';
+
+/** Whether an entrant is a person. */
+export const isPerson = ({ entrant }: EntrantRow): boolean => kindOf(entrant) === 'person';

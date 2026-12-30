@@ -166,6 +166,27 @@ export const capturedBoard = (): Record<League, PageAnswer[]> => ({
   nhl: [page(captured('nhl'))],
 });
 
+/** The market's number for each market of a listed game, as the board wrote it. */
+export const numbersOf = ({ reference }: ListedGame): Record<string, Record<string, unknown>> =>
+  (reference as { value: Record<string, Record<string, unknown>> }).value;
+
+/** Changes to a number after which the board last fetched it at a time, in milliseconds. */
+export const fetchedAt = (ms: number): { pollCapturedAt: string } => ({ pollCapturedAt: new Date(ms).toISOString() });
+
+/** Has the board last fetch every number of a game at a time, in milliseconds. */
+export function fetchGameAt(game: ListedGame, ms: number): void {
+  for (const number of Object.values(numbersOf(game))) Object.assign(number, fetchedAt(ms));
+}
+
+/** The captured board, with every number of every game last fetched at a time, in milliseconds. */
+export function boardFetchedAt(ms: number): Record<League, PageAnswer[]> {
+  const board = capturedBoard();
+  for (const league of ['nba', 'nhl'] as const) {
+    board[league][0] = page(changed(league, ({ games }) => games.forEach((game) => fetchGameAt(game, ms))));
+  }
+  return board;
+}
+
 /** The time of the capture's first block, in milliseconds: before the start of every game in it. */
 export const CAPTURED_AT_MS = Number(captured('nba').block.time) * 1000;
 
@@ -401,7 +422,8 @@ export class Bench {
     return readFileSync(join(this.root, LIMITS_FILE), 'utf8').trimEnd().split('\n');
   }
 
-  private start(script: string, argv: string[], stdin: 'ignore' | 'pipe' = 'ignore'): ChildProcess {
+  /** A program of this repo in a process of its own, with this bench's environment and time. */
+  start(script: string, argv: string[], stdin: 'ignore' | 'pipe' = 'ignore'): ChildProcess {
     return spawn(process.execPath, ['--import', 'tsx', script, ...argv], {
       cwd: REPO,
       env: { ...process.env, PICKS_CLOCK_MS: String(this.clock()), ...this.settings() },

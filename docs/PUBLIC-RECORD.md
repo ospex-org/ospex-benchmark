@@ -43,7 +43,7 @@ since 1970, rounded down.
 | `settings` | `model`, `effort`, `mostOutput` and `mostSearches`: the model that was asked, and how |
 | `input` | `version`, and the whole `text` that stood after the prompt |
 | `tries` | one row for each call, one or two |
-| `notAgain` | why no second call was made where one was due: `started` for a game that had started, `secret` for a request that would have held a key, `failed` for a request that could not be made, or null |
+| `notAgain` | why no second call was made where one was due: `started` for a game that had started, `old` for a number that was last fetched more than 186 seconds before, `secret` for a request that would have held a key, `failed` for a request that could not be made, or null |
 | `stoppedBefore` | the time of each earlier ask that was stopped with no record. It may have been paid for |
 | `answer` | `version`, and `said`: the whole answer that was kept, its facts with its picks, or null |
 | `cost` | `usd`: the sum of every try, or null when the cost of one is not known |

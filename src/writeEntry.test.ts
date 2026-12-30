@@ -3,16 +3,17 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import {
   Bench,
+  boardFetchedAt,
   capturedBoard,
   CAPTURED_AT_MS,
   changed,
   ended,
   EVERY_ROW,
   gameOf,
+  numbersOf,
   page,
   PERSON,
   TEST_AUTHOR,
-  type ListedGame,
 } from './testFixtures/picksBench.js';
 import { runWriteEntry, typedLines } from './writeEntryMain.js';
 
@@ -22,7 +23,6 @@ const START = 1798416000;
 const BLOCK = { number: 99793891, time: 1798396369 };
 
 type Numbers = Record<string, Record<string, unknown>>;
-const numbersOf = ({ reference }: ListedGame): Numbers => (reference as { value: Numbers }).value;
 
 /** What a person types to one question, or a change to make to the board and the clock before it is typed. */
 type Typed = string | null | { type: string | null; first: () => void };
@@ -214,12 +214,14 @@ test('never an entry for a game that has started: at the first read, before the 
       assert.deepEqual([code, lines.at(-1)], [1, `Game ${CANADIENS} has started. Nothing was written.`]);
     }
     assert.deepEqual(bench.entries(), {});
+    bench.board = boardFetchedAt(START * 1000 - 1);
     bench.clock = () => START * 1000 - 1;
     assert.equal((await write(bench, [...PICK, 'write'])).code, 0);
   }));
 
 test('never an entry for a game that starts while its file is written: the start is looked at before the file gets its name', () =>
   Bench.use(async (bench) => {
+    bench.board = boardFetchedAt(START * 1000 - 1);
     bench.clock = () => (bench.answerFiles().length > 0 ? START * 1000 : START * 1000 - 1);
     const { code, lines } = await write(bench, [...PICK, 'write']);
     assert.deepEqual([code, lines.at(-1), bench.answerFiles()], [1, `Game ${CANADIENS} has started. Nothing was written.`, []]);
@@ -320,7 +322,7 @@ test('a market with no number is left out by name with the reason, and its numbe
 
     bench.board = capturedBoard();
     const gone = await write(bench, ['1', '1', '', { type: 'write', first: without('moneyline') }]);
-    assert.deepEqual([gone.code, gone.lines.at(-1)], [1, "The moneyline has no number now: the market's number is not whole (Required). Nothing was written."]);
+    assert.deepEqual([gone.code, gone.lines.at(-1)], [1, "The moneyline gets no entry now: the market's number is not whole (Required). Nothing was written."]);
     assert.deepEqual(Object.keys(bench.entries()), [FILE]);
   }));
 

@@ -8,9 +8,11 @@ import { isFileModule, namesIt, reachedFrom, readSource, WAYS_TO_START, type Sou
 
 const SOURCE = dirname(fileURLToPath(import.meta.url));
 const ENTRY = 'picksMain.ts';
-const TAKE_RUN = 'takeRun.ts';
+const BY_HAND_RUN = 'byHandRun.ts';
 const LOCK_STEP = 'kernelGuard.ts';
-const SECRET_NAMES = ['secrets', 'agents-keystores', 'OSPEX_TAKE_PASSWORD_FILE'];
+/** The one file that names each of these. */
+const HOME_OF_SECRET: Record<string, string> = { secrets: BY_HAND_RUN, 'agents-keystores': BY_HAND_RUN, OSPEX_TAKE_PASSWORD_FILE: 'takeRun.ts' };
+const SECRET_NAMES = Object.keys(HOME_OF_SECRET);
 const STARTERS = ['child_process', 'cluster', 'worker_threads'];
 const OUTSIDE_MODULES = ['child_process', 'crypto', 'fs', 'path', 'readline', 'url', 'util', 'zod'];
 const NOT_A_WAY_TO_START = ['ChildProcess', '_forkChild', 'default'];
@@ -31,17 +33,17 @@ const unreadIn = (reached: Map<string, SourceRead>): string[] =>
 const outsideModulesOf = (reached: Map<string, SourceRead>): string[] =>
   [...new Set([...reached.values()].flatMap(({ modules }) => modules))].filter((name) => !name.startsWith('.')).sort();
 
-test("by the source, read as TypeScript reads it: the file that starts take brings in no module of files", () => {
+test("by the source, read as TypeScript reads it: neither the file that starts by-hand nor the one that asks for take brings in a module of files", () => {
   const reached = program();
-  const { modules } = readOf(reached, TAKE_RUN);
-  assert.deepEqual(modules.filter(isFileModule), []);
-  assert.deepEqual(modules.filter((name) => !name.startsWith('.')).sort(), ['child_process', 'path', 'readline', 'zod']);
+  const outsideOf = (file: string): string[] => readOf(reached, file).modules.filter((name) => !name.startsWith('.')).sort();
+  assert.deepEqual([...outsideOf(BY_HAND_RUN), ...outsideOf('takeRun.ts')].filter(isFileModule), []);
+  assert.deepEqual([outsideOf(BY_HAND_RUN), outsideOf('takeRun.ts')], [['child_process', 'path', 'readline'], ['path', 'zod']]);
   assert.deepEqual(readOf(reached, 'pickFile.ts').modules.filter(isFileModule), ['fs']);
 });
 
-test('by the source, read as TypeScript reads it: one start in the file that runs take, one in the lock, and none elsewhere', () => {
+test('by the source, read as TypeScript reads it: one start in the file that runs by-hand, one in the lock, and none elsewhere', () => {
   const starting = [...program()].filter(([, { modules }]) => modules.some((name) => STARTERS.includes(name)));
-  assert.deepEqual(new Map(starting.map(([file, { starts }]) => [file, starts])), new Map([[TAKE_RUN, ['spawn']], [LOCK_STEP, ['spawnSync']]]));
+  assert.deepEqual(new Map(starting.map(([file, { starts }]) => [file, starts])), new Map([[BY_HAND_RUN, ['spawn']], [LOCK_STEP, ['spawnSync']]]));
   assert.deepEqual(unreadIn(program()), []);
   assert.deepEqual(Object.keys(childProcess).filter((name) => !NOT_A_WAY_TO_START.includes(name)).sort(), WAYS_TO_START);
 });
@@ -52,10 +54,10 @@ test('by the source, read as TypeScript reads it: every module is brought in by 
   assert.deepEqual(outsideModulesOf(program()), OUTSIDE_MODULES);
 });
 
-for (const name of SECRET_NAMES) {
+for (const [name, home] of Object.entries(HOME_OF_SECRET)) {
   test(`by the source, read as TypeScript reads it: one file names ${name}`, () => {
     const naming = [...program()].filter(([, read]) => namesIt(read, name));
-    assert.deepEqual(naming.map(([file]) => file), [TAKE_RUN]);
+    assert.deepEqual(naming.map(([file]) => file), [home]);
   });
 }
 

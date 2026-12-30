@@ -2,6 +2,7 @@ import { correctionOf, requestOf, type Ask, type ModelRequest } from './ask.js';
 import { redactSecretsInJson } from './config.js';
 import { kindOf, orInstead } from './failedStep.js';
 import { NotAsked } from './gameInput.js';
+import { isTooOld, TOO_LONG_AGO } from './marketNumber.js';
 import { checkAnswer, refused, type Checked } from './modelAnswer.js';
 import type { Call, Came } from './modelCall.js';
 import { costOf, priceOf, type Price, type Prices } from './modelCost.js';
@@ -86,10 +87,15 @@ interface Ready {
 
 /** A request that goes out now, or why it does not. */
 const readyOf = (ask: Ask, request: ModelRequest, clock: () => number): Ready | NotSent =>
-  whyNotSent(ask, request, clock()) ?? { request, body: JSON.stringify(request), at: clock() };
+  whyNotSent(ask, request, clock() + clockLag(ask)) ?? { request, body: JSON.stringify(request), at: clock() };
 
-function whyNotSent({ game, start }: Ask, request: ModelRequest, now: number): NotSent | null {
+/** How far this machine's clock was behind the block of the ask's read, in milliseconds. It is taken to be as far behind still. */
+const clockLag = ({ block, at }: Ask): number => Math.max(0, Number(block.time) * MS_PER_SECOND - at);
+
+function whyNotSent({ game, start, asked }: Ask, request: ModelRequest, now: number): NotSent | null {
   if (hasStarted(start, now)) return { why: 'started', words: startedWords(game) };
+  const old = asked.find(({ number }) => isTooOld(number, now));
+  if (old !== undefined) return { why: 'old', words: `The market's number for the ${old.market} ${TOO_LONG_AGO}.` };
   const body = JSON.stringify(request);
   if (redactSecretsInJson(body) === body) return null;
   return { why: 'secret', words: 'What would be sent holds a secret of this program, or more layers of escapes than are read for one.' };

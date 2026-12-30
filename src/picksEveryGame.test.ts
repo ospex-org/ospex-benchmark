@@ -700,14 +700,14 @@ const UNITS = ['picks.service', 'picks.timer'].map((name) => join(OPERATIONS, na
 const settingsOf = (path: string): string[] =>
   readFileSync(path, 'utf8').split(/\r?\n/).filter((line) => /^[^#]*=/.test(line) && !line.startsWith('Description='));
 
-test('the timer: its two files start one pass every ten minutes, and name each setting by its name alone', () => {
+test('the timer: its two files start one pass every minute, and name each setting by its name alone', () => {
   const [service = '', timer = ''] = UNITS;
   assert.deepEqual(settingsOf(service), [
     'Type=oneshot',
     'PassEnvironment=OSPEX_AGENTS_HOME OSPEX_API_URL',
     'ExecStart=/usr/bin/env yarn -s picks --every-open-game',
   ]);
-  assert.deepEqual(settingsOf(timer), ['OnCalendar=*:0/10', 'WantedBy=timers.target']);
+  assert.deepEqual(settingsOf(timer), ['OnCalendar=minutely', 'AccuracySec=1s', 'WantedBy=timers.target']);
 });
 
 const hasVerifier = spawnSync('systemd-analyze', ['--version']).status === 0;
@@ -721,7 +721,7 @@ test('the timer: systemd reads its two files with no complaint', { skip: hasVeri
     assert.deepEqual(complaints(UNITS), []);
     const spoilt = UNITS.map((path) => {
       const copy = join(bench.root, basename(path));
-      writeFileSync(copy, readFileSync(path, 'utf8').replace('Type=oneshot', 'Type=once').replace('*:0/10', 'sometimes'));
+      writeFileSync(copy, readFileSync(path, 'utf8').replace('Type=oneshot', 'Type=once').replace('=minutely', '=sometimes'));
       return copy;
     });
     assert.notDeepEqual(complaints(spoilt), []);
