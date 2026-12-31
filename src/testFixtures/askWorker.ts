@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { runAsk } from '../askMain.js';
 import { printError, printLine } from '../console.js';
 import { ENTRANTS_FILE } from '../entrants.js';
@@ -18,7 +19,7 @@ function neverAnswers(): Promise<never> {
 
 const clock = (): number => Number(process.env.PICKS_CLOCK_MS);
 
-process.exitCode = await runAsk(argv, {
+const world = {
   out: printLine,
   err: printError,
   clock,
@@ -29,4 +30,7 @@ process.exitCode = await runAsk(argv, {
   prices: readPrices(),
   call: neverAnswers,
   lock: kernelLock,
-});
+  dayCap: join(dirname(called), 'day-cap.json'),
+};
+
+process.exitCode = await runAsk(argv, world);
