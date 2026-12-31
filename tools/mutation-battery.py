@@ -3481,6 +3481,14 @@ MUTANTS = [
      'lastOfSending: z.string().nullable().default(null),',
      'lastOfSending: z.string().nullable(),',
      ['src/recordProofs.test.ts']),
+    ('M856-with-file-modes-the-folder-of-a-new-file-takes-its-mode-from-the-umask', 'src/durableFile.ts',
+     '  mkdirSync(folder, { recursive: true, mode: OWNER_ONLY_FOLDER });\n',
+     '  mkdirSync(folder, { recursive: true });\n',
+     ['src/entryCheck.test.ts']),
+    ('M857-with-file-modes-the-rules-folder-takes-its-mode-from-the-umask', 'src/picksMain.ts',
+     '  mkdirSync(folder, { recursive: true, mode: OWNER_ONLY_FOLDER });\n',
+     '  mkdirSync(folder, { recursive: true });\n',
+     ['src/entryCheck.test.ts']),
 ]
 
 
