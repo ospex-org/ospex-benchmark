@@ -5,11 +5,12 @@ import { NotAsked } from './gameInput.js';
 import { checkAnswer, refused, type Checked } from './modelAnswer.js';
 import type { Call, Came } from './modelCall.js';
 import { costOf, priceOf, type Price, type Prices } from './modelCost.js';
+import { isTooOld } from './marketNumber.js';
 import { isHttpError, readTurn, turnNotRead, type Turn } from './modelTurn.js';
 import { hasStarted, startedWords } from './plannedGame.js';
 import type { Times } from './runClock.js';
 import { MS_PER_SECOND } from './publicBoard.js';
-import { misfitsOf, NOT_READ_YET, STOOD, type Again, type PublicRecord } from './publicRecord.js';
+import { HELD_BY_CAP, misfitsOf, NOT_READ_YET, STOOD, type Again, type PublicRecord } from './publicRecord.js';
 
 /** The most calls that are ever made for one entrant and one market, over every run. */
 export const MOST_TRIES = 2;
@@ -59,12 +60,40 @@ export interface AfterTry {
   start: number;
 }
 
-/** What stands around each try of an ask: the most of them, what is done before each one with its time in milliseconds, and what keeps the tries so far and reads the board again. */
-export interface AroundTries<After extends AfterTry> {
+/** The same with the time at which the board last fetched the number of that read, in milliseconds, or null where it had none. */
+export interface ReadAfterTry extends AfterTry {
+  takenAt: number | null;
+}
+
+/** What is said of a number that became too old before its call could go out. */
+export const TOO_OLD = 'too old';
+
+/** A request with its text, the start of its game in milliseconds, and why it may not go out at a time, or null. */
+export interface Ready {
+  request: ModelRequest;
+  body: string;
+  start: number;
+  whyNot: (at: number) => NotSent | typeof TOO_OLD | null;
+}
+
+/** The leave of a call: the time and the count at which it was counted on the disk, both in milliseconds, or why it does not go out. */
+export type Leave = { at: number; countAt: number } | NotSent | typeof TOO_OLD;
+
+/** What stands around each try of an ask: the most of them, what counts each one before it goes out, and what keeps the tries so far and reads the board again. */
+export interface AroundTries<After extends ReadAfterTry> {
   most: number;
-  begins: (at: number) => void;
+  begins: (ready: Ready) => Promise<Leave>;
   settles: (tries: readonly Try[], last: Try) => Promise<After>;
 }
+
+/** An ask that made a call, with what the read after the last one said. `isOld` says that a second one was due and that its number had become too old for it. */
+export interface Made<After> extends Tried {
+  settled: After;
+  isOld: boolean;
+}
+
+/** Why an ask made no call: the cap of the day holds it, or its number became too old. */
+export type NotMade = typeof HELD_BY_CAP | typeof TOO_OLD;
 
 /** Whether a try gave no answer to use, so that another one is due while the number stands. */
 export const isAnotherDue = ({ checked }: Try): boolean => checked?.faults.length !== 0;
@@ -75,53 +104,63 @@ export const hasReached = ({ came }: Try): boolean => came.isConnected && !isHtt
 /**
  * Asks a model, and once more when that gave no answer to use and the number still stands: after an answer with faults
  * with that answer and each fault, and after no finished answer with the first request as it was. After a try that did
- * not reach the model there is no other one here: it is left for a later run. `settled` is what the read after the last
- * try said.
+ * not reach the model there is no other one here: it is left for a later run. No call goes out without its leave.
  *
  * @throws {NotAsked} when no call may be made at all.
  */
-export async function askTwice<After extends AfterTry>(ask: Ask, key: string, world: TryWorld, { most, begins, settles }: AroundTries<After>): Promise<Tried & { settled: After }> {
+export async function askTwice<After extends ReadAfterTry>(ask: Ask, key: string, world: TryWorld, { most, begins, settles }: AroundTries<After>): Promise<Made<After> | NotMade> {
   const first = requestOf(ask);
-  const ready = readyOf(ask, first, world);
+  const [{ number }] = ask.asked;
+  const ready = readyOf(ask, first, number.pollCapturedAt, world);
   if ('why' in ready) throw new NotAsked(ready.words);
   const tries: Try[] = [];
-  const goesOut = async (request: Ready, call: Call): Promise<{ last: Try; settled: After }> => {
-    begins(request.at);
-    const last = await tryOnce(ask, request, key, { ...world, call });
+  const goesOut = async (request: Ready, call: Call): Promise<{ last: Try; settled: After } | NotSent | typeof TOO_OLD> => {
+    const leave = await begins(request);
+    if (leave === TOO_OLD || 'why' in leave) return leave;
+    const last = await tryOnce(ask, { ...request, ...leave }, key, { ...world, call });
     tries.push(last);
     const settled = await settles(tries, last);
     last.again = settled.again;
     return { last, settled };
   };
-  let { last, settled } = await goesOut(ready, world.call);
+  const made = await goesOut(ready, world.call);
+  if (made === TOO_OLD) return TOO_OLD;
+  if ('why' in made) {
+    if (made.why === HELD_BY_CAP) return HELD_BY_CAP;
+    throw new NotAsked(made.words);
+  }
+  let { last, settled } = made;
   while (isAnotherDue(last) && hasReached(last) && tries.length < most) {
-    const { again: { end }, start } = settled;
-    if (end !== STOOD) return { tries, notAgain: end === 'started' ? hasBegun(ask) : null, settled };
+    const { again: { end }, start, takenAt } = settled;
+    if (end !== STOOD) return { tries, notAgain: end === 'started' ? hasBegun(ask) : null, settled, isOld: false };
     const next = orInstead<Ready | NotSent>(
-      () => readyOf({ ...ask, start }, requestAfter(first, last), world),
+      () => readyOf({ ...ask, start }, requestAfter(first, last), takenAt ?? 0, world),
       (kind) => ({ why: 'failed', words: `The making of the second request failed (${kind}).` }),
     );
-    if ('why' in next) return { tries, notAgain: next, settled };
-    ({ last, settled } = await goesOut(next, orBrokenOff(world.call)));
+    if ('why' in next) return { tries, notAgain: next, settled, isOld: false };
+    const again = await goesOut(next, orBrokenOff(world.call));
+    if (again === TOO_OLD) return { tries, notAgain: null, settled, isOld: true };
+    if ('why' in again) return { tries, notAgain: again, settled, isOld: false };
+    ({ last, settled } = again);
   }
-  return { tries, notAgain: null, settled };
+  return { tries, notAgain: null, settled, isOld: false };
 }
 
 /** The request that follows a try with no pick. */
 const requestAfter = (first: ModelRequest, { turn: { answer }, checked }: Try): ModelRequest =>
   checked === null || answer === null ? first : correctionOf(first, answer, checked.faults);
 
-/** A request with its text, and the time and the count at which it goes out, both in milliseconds. */
-interface Ready {
-  request: ModelRequest;
-  body: string;
-  at: number;
-  countAt: number;
-}
-
-/** A request that goes out now, or why it does not. */
-const readyOf = (ask: Ask, request: ModelRequest, { clock, count }: Times): Ready | NotSent =>
-  whyNotSent(ask, request, clock()) ?? { request, body: JSON.stringify(request), at: clock(), countAt: count() };
+/** A request that can go out now, or why it does not. `takenAt` is when the board last fetched the number in it, in milliseconds. */
+const readyOf = (ask: Ask, request: ModelRequest, takenAt: number, { clock }: Times): Ready | NotSent =>
+  whyNotSent(ask, request, clock()) ?? {
+    request,
+    body: JSON.stringify(request),
+    start: ask.start,
+    whyNot: (at) => {
+      if (hasStarted(ask.start, at)) return hasBegun(ask);
+      return isTooOld({ pollCapturedAt: takenAt }, at) ? TOO_OLD : null;
+    },
+  };
 
 const hasBegun = ({ game }: Ask): NotSent => ({ why: 'started', words: startedWords(game) });
 
@@ -144,7 +183,7 @@ const orBrokenOff =
   };
 
 /** One call and what came of it. Where the reading, the check or the cost of it throws, the try says so and stands. */
-async function tryOnce(ask: Ask, { request, body, at, countAt }: Ready, key: string, { call, prices, count }: TryWorld): Promise<Try> {
+async function tryOnce(ask: Ask, { request, body, at, countAt }: Pick<Ready, 'request' | 'body'> & { at: number; countAt: number }, key: string, { call, prices, count }: TryWorld): Promise<Try> {
   const came = await call(body, key);
   const took = count() - countAt;
   const turn = orInstead(() => readTurn(came), (kind) => turnNotRead(came, `the reading of what came failed (${kind})`));

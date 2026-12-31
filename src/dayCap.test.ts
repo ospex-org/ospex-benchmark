@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { callsTold } from './askKeep.js';
 import type { AskWorld } from './askMain.js';
 import { canonicalize, sha256Hex } from './canonical.js';
@@ -38,7 +37,8 @@ import { stoppedAt } from './testFixtures/stoppedAt.js';
 const DOLLAR = 1_000_000;
 const CENT = DOLLAR / 100;
 const LEAST = 1;
-const PRICE = readPrices()['claude-opus-5-6'] ?? assert.fail('the model has no price');
+const MODEL = 'claude-opus-5-6';
+const PRICE = readPrices()[MODEL] ?? assert.fail('the model has no price');
 const PER_SEARCH = (PRICE.perThousandSearches * DOLLAR) / 1000;
 /** The tokens that one search is taken to put into a call. */
 const SEARCH_ROOM = 25_000;
@@ -143,16 +143,17 @@ async function spends(scene: Scene, costs: number, asked: Asked = OTHER): Promis
   assert.equal(sent.length, 1, 'the call that costs was not made');
 }
 
-/** The requests that an ask sends when no cap is near. */
-async function requestsOf(asked: Asked = {}): Promise<Sent[]> {
+/** The requests that an ask sends when no cap is near, on a board that `sets` changes first. */
+async function requestsOf(asked: Asked = {}, sets: (scene: Scene) => void = () => undefined): Promise<Sent[]> {
   let requests: Sent[] = [];
   await useTotals(async (scene) => {
+    sets(scene);
     ({ sent: requests } = await run(scene, { ...asked, cap: NO_LIMIT }));
   });
   return requests;
 }
 
-const firstReserve = async (asked: Asked = {}): Promise<number> => reserveOf((await requestsOf(asked))[0] ?? assert.fail('no request'));
+const firstReserve = async (asked?: Asked, sets?: (scene: Scene) => void): Promise<number> => reserveOf((await requestsOf(asked, sets))[0] ?? assert.fail('no request'));
 
 const marketFile = ({ bench }: Scene, { entrant = SEARCH, game = PISTONS, extra = [] }: Asked = {}): string =>
   countFile(bench, 'total', { entrant, game, folder: extra.includes('--trial') ? 'trials' : 'answers' });
@@ -396,9 +397,10 @@ test('a held ask whose game starts has no pick, and one public record of it says
   }));
 
 test('a second call that the cap holds back: the record of the first says so, and the next day the market is asked once, from the first request', async () => {
-  const cap = await firstReserve();
+  const setsLater = (scene: Scene): void => startsLater(scene, PISTONS, A_DAY);
+  const cap = await firstReserve({}, setsLater);
   await useTotals(async (scene) => {
-    startsLater(scene, PISTONS, A_DAY);
+    setsLater(scene);
     const first = await run(scene, { cap, costs: cap, gives: faulted(PISTONS) });
     const [record] = scene.records();
     assert.deepEqual([first.sent.length, record?.tries.length, record?.notAgain], [1, 1, 'cap']);
@@ -407,6 +409,32 @@ test('a second call that the cap holds back: the record of the first says so, an
     assert.deepEqual([next.code, next.sent.map(({ body }) => body.messages.length), scene.entry(PISTONS, 'total') !== null], [0, [1], true]);
     assert.equal(scene.records().at(-1)?.after, record?.sha256);
   });
+});
+
+test('a stop at any step around a second call that the cap holds back: two calls at most go out, and the ask that follows names the record that says cap', async () => {
+  const setsLater = (scene: Scene): void => startsLater(scene, PISTONS, A_DAY);
+  const cap = await firstReserve({}, setsLater);
+  let named = 0;
+  for (let step = 1, isStopped = true; isStopped; step += 1) {
+    await useTotals(async (scene) => {
+      setsLater(scene);
+      let calls = 0;
+      const thinks = (): void => {
+        calls += 1;
+      };
+      const asked: Asked = { cap, costs: cap, thinks, gives: faulted(PISTONS) };
+      isStopped = await stoppedAt(step, () => run(scene, asked));
+      await run(scene, asked);
+      scene.passes(TO_LATE_EVENING + OVER_MIDNIGHT);
+      await run(scene, { cap, thinks });
+      const records = scene.records();
+      const held = records.filter(({ notAgain }) => notAgain === 'cap');
+      const isNamed = held.every(({ sha256 }) => records.some(({ after }) => after === sha256));
+      assert.deepEqual([calls <= 2, isNamed], [true, true], `stopped at step ${step}: ${calls} calls`);
+      named += held.length;
+    });
+  }
+  assert.ok(named > 1, 'no stop came around a held call');
 });
 
 /** The two parts of a day's sum, as they are said wherever the sum is. */
@@ -444,9 +472,9 @@ test('the operator is told again when the cap that was raised is reached too', (
   useTotals(async (scene) => {
     await spends(scene, 19_930 * CENT);
     await run(scene);
-    await raise(scene, 200.5);
+    await raise(scene, 200.4);
     const { sent, err } = await run(scene);
-    assert.deepEqual([sent.length, err.some((line) => line.includes('$199.30 of $200.50')), err.some((line) => line.endsWith('--usd 250.50'))], [0, true, true]);
+    assert.deepEqual([sent.length, err.some((line) => line.includes('$199.30 of $200.40')), err.some((line) => line.endsWith('--usd 250.40'))], [0, true, true]);
   }));
 
 test('a raise by hand lets a held ask out on its day alone, and on the next day the standing cap holds again', () =>
@@ -471,6 +499,7 @@ const NO_RAISE: Record<string, { usd?: number; day?: string; typed?: string | nu
   'the day before': { day: '2026-12-26' },
   'a sum below the standing cap': { usd: 199 },
   'no sum of money': { usd: Number.NaN },
+  'a sum of more dollars than a file can hold exactly': { usd: 10_000_000_000 },
 };
 for (const [name, { usd = 260, ...over }] of Object.entries(NO_RAISE)) {
   test(`nothing is raised by ${name}: the command says so, writes nothing, and the ask stays held`, () =>
@@ -520,12 +549,31 @@ for (const [name, { path, text }] of Object.entries(LOST)) {
   });
 }
 
-test('where the sum cannot be bounded at all no call goes out, and the operator is told', () =>
+test('where the sum cannot be bounded at all no call goes out, the ask is held, and the operator is told', async () => {
+  const faults: ((scene: Scene) => void)[] = [
+    (scene) => {
+      mkdirSync(scene.bench.home, { recursive: true });
+      writeFileSync(daysFolder(scene), 'a file in the place of the folder');
+    },
+    (scene) => mkdirSync(dayFile(scene), { recursive: true }),
+  ];
+  for (const breaks of faults) {
+    await useTotals(async (scene) => {
+      breaks(scene);
+      const { code, sent, err } = await run(scene);
+      const isHeld = (marketIn(scene)?.held ?? null) !== null;
+      assert.deepEqual([code, sent.length, isHeld, err.some((line) => line.includes('cannot be held against the cap') && line.includes('days'))], [1, 0, true, true]);
+    });
+  }
+});
+
+test("a day's file that cannot be opened is said in plain words by the reading of the day and by the raise, which raises nothing", () =>
   useTotals(async (scene) => {
-    mkdirSync(scene.bench.home, { recursive: true });
-    writeFileSync(daysFolder(scene), 'a file in the place of the folder');
-    const { code, sent, err } = await run(scene);
-    assert.deepEqual([code, sent.length, err.some((line) => line.includes('days'))], [1, 0, true]);
+    mkdirSync(dayFile(scene), { recursive: true });
+    for (const shows of [() => dayCost(scene), () => raise(scene, 260)]) {
+      const { code, text } = await shows();
+      assert.deepEqual([code, text.includes('days') && text.includes('cannot be used')], [1, true], text);
+    }
   }));
 
 test('a call counts on the Eastern day on which it went out, also when its answer comes after midnight', () =>
@@ -559,6 +607,8 @@ test('never a call that the day does not count, over a stop at any step: with ro
       };
       const asked: Asked = { cap, costs: cap, thinks };
       isStopped = await stoppedAt(step, () => run(scene, asked));
+      const rows = marketIn(scene)?.calls?.length ?? 0;
+      assert.ok(rows <= callsOf(scene), `stopped at step ${step}: the file of the market has a call that the one of the day has not`);
       await run(scene, asked);
       await run(scene, { ...asked, entrant: PLAIN });
       assert.ok(calls <= 1, `stopped at step ${step}: ${calls} calls`);
@@ -569,13 +619,37 @@ test('never a call that the day does not count, over a stop at any step: with ro
 test('a model with no published price gets no call, which is said, and its ask is not held at the cap', () =>
   useTotals(async (scene) => {
     const { code, sent, err } = await run(scene, { over: { prices: {} } });
-    assert.deepEqual([code, sent.length, err.filter((line) => line.includes('claude-opus-5-6') && line.includes('prices/models.json')).length], [1, 0, 1]);
+    assert.deepEqual([code, sent.length, err.filter((line) => line.includes(MODEL) && line.includes('prices/models.json')).length], [1, 0, 1]);
     assert.equal(err.some((line) => line.includes('is reached')), false);
   }));
 
+test('two calls of one market that went out in the same millisecond both count, each at its own cost', () =>
+  useTotals(async (scene) => {
+    const costs = [70 * DOLLAR, 90 * DOLLAR];
+    let made = 0;
+    const gives = (turn: Turn): Partial<Came> => ({ body: streamCosting(faulted(PISTONS)(turn), costs[made++]) });
+    const { sent } = await run(scene, { gives });
+    const times = marketIn(scene)?.calls?.map(({ at }) => at) ?? [];
+    assert.deepEqual([sent.length, times.length, new Set(times).size], [2, 2, 1]);
+    assert.ok((await dayCost(scene)).text.includes('stands at $160.00 of $200.00'));
+  }));
+
+const ofRepo = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+
 test('the standing cap is $200, in one file of the repo', () => {
-  const path = fileURLToPath(new URL('../operations/day-cap.json', import.meta.url));
-  assert.deepEqual(readIfThere(path), { usd: 200 });
+  assert.deepEqual(JSON.parse(ofRepo('operations/day-cap.json')), { usd: 200 });
+});
+
+test('the pages say what the code does: the cap of its file, the room for a search, the two commands of the day, and that no timer may start ask yet', () => {
+  const { usd } = JSON.parse(ofRepo('operations/day-cap.json')) as { usd: number };
+  const { scripts } = JSON.parse(ofRepo('package.json')) as { scripts: Record<string, string> };
+  assert.deepEqual([scripts['raise-day-cap'], scripts['day-cost']], ['tsx src/raiseDayCapMain.ts', 'tsx src/dayCostMain.ts']);
+  const facts = [`$${usd}`, '`yarn -s raise-day-cap', '`yarn -s day-cost`', 'no timer may start it yet'];
+  const pages = { 'docs/ASK.md': [...facts, `one cap: $${usd}`, `${SEARCH_ROOM.toLocaleString('en-US')} tokens`], 'README.md': facts };
+  for (const [page, said] of Object.entries(pages)) {
+    const text = ofRepo(page).replaceAll(/\s+/g, ' ');
+    assert.deepEqual(said.filter((fact) => !text.includes(fact)), [], page);
+  }
 });
 
 for (const text of ['', '{}', '{"usd":"200"}', '{"usd":0}', '{"usd":-200}', '{"usd":null}', '{"usd":200,"lab":50}']) {
@@ -626,10 +700,13 @@ test('an outage can be told from spending: the words of the trip and the reading
   }));
 
 test('midnight between the two calls of one ask: each counts on its own day, and the second has the room of the new one', async () => {
-  const cap = await firstReserve();
-  await useTotals(async (scene) => {
+  const setsLate = (scene: Scene): void => {
     startsLater(scene, PISTONS, A_DAY);
     scene.passes(TO_LATE_EVENING);
+  };
+  const cap = await firstReserve({}, setsLate);
+  await useTotals(async (scene) => {
+    setsLate(scene);
     const { sent } = await run(scene, { cap, costs: cap, gives: faulted(PISTONS), thinks: () => scene.passes(OVER_MIDNIGHT) });
     assert.deepEqual([sent.length, callsOf(scene, DAY), callsOf(scene, NEXT_DAY)], [2, 1, 1]);
   });
@@ -780,7 +857,8 @@ test('each reader of public records takes one with no try: it is no pick and tel
     assert.deepEqual([records.length, notUsed], [2, []]);
     const held = records.find((each) => each.sha256 === sha256) ?? assert.fail('it is not read');
     assert.deepEqual([picksIn(held), hasAnswer(held), hasMoved(held), isEndOf(held, kept)], [[], false, false, false]);
-    assert.equal(callsTold({ home, trial: false, entrant: SEARCH, game: PISTONS }, 'total').length, 1);
+    const told = callsTold({ home, trial: false, entrant: SEARCH, game: PISTONS }, 'total');
+    assert.deepEqual([told?.most, told?.times.size], [1, 1]);
     const file = `${SEARCH}.${PISTONS}.total.entry`;
     const entry = scene.entry(PISTONS, 'total');
     writeFileSync(join(home, 'answers', file), canonicalize({ ...entry, asked: { ...entry?.asked, record: sha256 } }));
@@ -820,10 +898,10 @@ const ROOM_FOR_ONE = 1.5 * DOLLAR;
 
 test('two processes that start at the same moment never both take the last room: one call goes out, and the other ask is held', linuxOnly, () =>
   Bench.use(async (bench) => {
-    capFile({ bench }, ROOM_FOR_ONE);
+    const { dayCap } = capFile({ bench }, ROOM_FOR_ONE);
     bench.environment = KEYS;
     const entrants = [SEARCH, PLAIN];
-    const asks = entrants.map((entrant) => bench.askWithNoEnd(argvOf(PISTONS, entrant), entrant));
+    const asks = entrants.map((entrant) => bench.askWithNoEnd(argvOf(PISTONS, entrant), entrant, dayCap));
     const ends = asks.map((each) => ended(each));
     const calls = (): number => entrants.filter((entrant) => existsSync(join(bench.root, entrant))).length;
     await until('a second call, or one call and the end of the other ask', () => calls() === 2 || (calls() === 1 && asks.some(({ exitCode }) => exitCode !== null)));

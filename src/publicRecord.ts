@@ -105,13 +105,18 @@ const firstForm = z.strictObject({
   cost: z.strictObject({ usd: z.number().min(0).nullable() }),
 });
 
-const currentForm = firstForm.extend({
-  version: z.literal(PUBLIC_RECORD),
-  after: z.string().regex(SHA256_HEX).nullable(),
-  markets: firstForm.shape.markets.length(1),
-  tries: z.array(tryForm).min(1),
-  notAgain: z.enum(['started', 'secret', 'failed']).nullable(),
-});
+/** Why a call was not made where the cap on what a day's asks cost held it back. A record can have no try for this alone. */
+export const HELD_BY_CAP = 'cap';
+
+const currentForm = firstForm
+  .extend({
+    version: z.literal(PUBLIC_RECORD),
+    after: z.string().regex(SHA256_HEX).nullable(),
+    markets: firstForm.shape.markets.length(1),
+    tries: z.array(tryForm),
+    notAgain: z.enum(['started', 'secret', 'failed', HELD_BY_CAP]).nullable(),
+  })
+  .refine(({ tries, notAgain, answer, cost }) => tries.length > 0 || (notAgain === HELD_BY_CAP && answer.said === null && cost.usd === 0), { path: ['tries'] });
 
 const recordForm = z.discriminatedUnion('version', [firstForm, currentForm]).refine(isWhole, { path: ['a text that is not whole Unicode'] });
 
@@ -163,7 +168,7 @@ export interface Told extends Tried {
 }
 
 /**
- * The public record of an ask that reached a call, written as RFC 8785 says.
+ * The public record of an ask that reached a call, or that the cap held back before one, written as RFC 8785 says.
  *
  * @throws {NotWritten} when it would hold a key of this program, or a value of another form. Then no part of it is kept.
  */
@@ -191,7 +196,8 @@ function heldRecord(record: object): KeptPublic {
 }
 
 /**
- * A record with its end: what the read after its last call said, and why there was no other call where one was due.
+ * A record of an ask that reached a call, with its end: what the read after its last call said, and why there was no other
+ * call where one was due.
  *
  * @throws {NotWritten} as `publicRecordOf` does.
  */
@@ -199,8 +205,12 @@ export function withEnd({ record: { tries, ...rest } }: KeptPublic, again: Again
   return heldRecord({ ...rest, notAgain, tries: [...tries.slice(0, -1), { ...tries.at(-1), again }] });
 }
 
-/** Whether a record is what another one became by its end. */
-export const isEndOf = (kept: KeptPublic, open: KeptPublic): boolean => kept.record.version === PUBLIC_RECORD && withEnd(kept, NOT_READ_YET, null).text === open.text;
+/** Whether a record tells of a call: one with no try is of an ask that was held back until its game started. */
+export const hasTry = ({ record }: KeptPublic): boolean => record.tries.length > 0;
+
+/** Whether a record is what another one, whose last call came back, became by its end. */
+export const isEndOf = (kept: KeptPublic, open: KeptPublic): boolean =>
+  kept.record.version === PUBLIC_RECORD && hasTry(kept) && withEnd(kept, NOT_READ_YET, null).text === open.text;
 
 function tryOf({ at, seconds, request, turn, checked, cost, price, again }: Try): CurrentRecord['tries'][number] {
   const isKept = checked?.faults.length === 0;
@@ -250,6 +260,9 @@ const hasStood = (record: PublicRecord): boolean => record.version === FIRST_PUB
 
 /** Whether the read after a record's last call showed that the number had moved. The first records say nothing of one. */
 export const hasMoved = ({ record }: KeptPublic): boolean => record.version === PUBLIC_RECORD && record.tries.at(-1)?.again.end === 'moved';
+
+/** Whether the next ask of the same market names a record as the one that it follows: its number had moved, or the cap held back its next call. */
+export const isFollowed = (kept: KeptPublic): boolean => hasMoved(kept) || kept.record.notAgain === HELD_BY_CAP;
 
 /** What a record's answer says, or null where it is no pick. */
 function saidIn(record: PublicRecord) {

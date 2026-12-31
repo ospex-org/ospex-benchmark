@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BASELINE_RULES_PARTICIPANTS } from '../baselineRules.js';
 import { PROVIDER_KEY_VARS } from '../config.js';
+import { DAY_CAP_FILE } from '../dayCap.js';
 import type { EntrantRow } from '../entrants.js';
 import type { FileLock } from '../kernelGuard.js';
 import { runPicks } from '../picksMain.js';
@@ -423,9 +424,9 @@ export class Bench {
     return this.start(join(REPO, 'src', 'askMain.ts'), argv);
   }
 
-  /** An ask in a process of its own whose model never answers. A file in this bench's folder says that it was called. The cap on a day is the one in that folder. */
-  askWithNoEnd(argv: string[], called = 'called'): ChildProcess {
-    return this.start(ASK_WORKER, [join(this.root, called), ...argv]);
+  /** An ask in a process of its own whose model never answers. A file in this bench's folder says that it was called. */
+  askWithNoEnd(argv: string[], called = 'called', dayCap = DAY_CAP_FILE): ChildProcess {
+    return this.start(ASK_WORKER, [join(this.root, called), dayCap, ...argv]);
   }
 
   /** The command itself, or on a system without its lock a pass in a process of its own. Both hand on the real limit. */

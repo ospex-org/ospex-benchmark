@@ -1,5 +1,6 @@
-import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { sha256Hex } from './canonical.js';
 
 const OWNER_ONLY = 0o600;
 /** The mode of a folder that its owner alone reads. */
@@ -54,6 +55,27 @@ export function createFile(path: string, text: string, beforeItsName: () => void
   }
   syncDir(folder);
   return true;
+}
+
+/** The bytes of a file, or null where there is none. */
+export function bytesAt(path: string): Buffer | null {
+  try {
+    return readFileSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+/** Gives a file with these bytes a second name, under which it stays when another one is written over it, and says that name. */
+export function setAside(path: string, bytes: Uint8Array): string {
+  const aside = `${path}.${sha256Hex(bytes)}.aside`;
+  try {
+    linkSync(path, aside);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  }
+  return aside;
 }
 
 function writeFlushed(path: string, text: string): void {

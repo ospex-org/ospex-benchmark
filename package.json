@@ -23,6 +23,8 @@
     "picks": "tsx src/picksMain.ts",
     "record-entries": "tsx src/recordEntriesMain.ts",
     "ask": "tsx src/askMain.ts",
+    "raise-day-cap": "tsx src/raiseDayCapMain.ts",
+    "day-cost": "tsx src/dayCostMain.ts",
     "write-entry": "tsx src/writeEntryMain.ts",
     "runner:dry": "tsx src/cohortRunnerMain.ts",
     "runner:fire": "tsx src/cohortRunnerMain.ts --store=postgres --fixture",

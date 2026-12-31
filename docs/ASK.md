@@ -4,8 +4,8 @@
 market in a call, and keeps what it answers. With `--show` it prints instead what would be sent, writes nothing and calls
 no model: the prompt's file, version and SHA-256, the settings of a call, then the input of each market.
 
-**It is started by hand alone.** At most two calls ever go out for one entrant and one market, as told below. Nothing
-bounds yet what the calls of a day cost, and no timer may start `ask` before something does.
+**It is started by hand alone,** and no timer may start it yet. At most two calls ever go out for one entrant and one
+market, and one cap bounds what the calls of a day cost. Both are told below, and so is how far that cap holds.
 
 | Entrant | Prompt | Web search |
 | --- | --- | --- |
@@ -41,7 +41,7 @@ this machine's clock or by the time of the read's block, whichever is later: it 
 last changed plays no part, and neither does what our own book holds. A game that has started is not asked. A page of
 the board is not read when a block on it is not in the chain's form: a number and a time of at most 40 digits each, and
 a hash of `0x` and 64 hex digits in lower case. Whatever is left out is said with its reason. The game's other market is
-asked all the same: nothing that goes wrong with one of them holds the other one back.
+asked all the same: nothing that goes wrong with one of them holds the other one back. The cap on a day holds back both.
 
 An ask that is no trial needs a row in [the list of entrants](ENTRIES.md#the-list-of-entrants) that counts at the block of
 the read. Without one no model is called.
@@ -94,22 +94,88 @@ What the second call is goes by what came of the first:
   with records of its own. The first of them names in `after` the record of the voided answer;
 - after a call that did not reach the model, this run makes no other. The next run makes it. Such a call never had a
   secured connection, or got an error of HTTP for an answer. Where that cannot be told, the call counts as one that did
-  reach the model.
+  reach the model;
+- where the cap on the day holds it back, it is left for a later run, with the first request.
 
 So an outage of seconds does not use up both calls. One that lasts over two runs does, and the market then gets no pick.
 Without a good answer there is no pick. No second call goes out once the game has started, and `notAgain` says so.
+
+**One cap on a day.** What the calls of one day in US Eastern time cost is held under one cap: $200, as
+[`operations/day-cap.json`](../operations/day-cap.json) says. Every entrant, every trial and every ask by hand is under
+it together, and nothing has a limit in dollars of its own. A change of that file is a commit.
+
+Right before each call one step is taken, under one lock of the whole folder, `days/asks.lock`. The time is read there. It
+names the call's day, it stands in the call's row, and no later time moves the call to another day. The sum of the day has
+every call that went out on it: at its cost where that is known, and at its reserve where it is not, or not yet. The call
+goes out only where that sum and its own reserve are within the cap, and by then both its row and its reserve are on the
+disk. So two runs never both take the last room, and a stop gives none back: after one the reserve can count for a call
+that never went out, and no call goes uncounted.
+
+A run takes two locks, always in the same order: the one of its entrant and game, then the one of the day. It gives the
+second back before the call goes out. While another run holds that one it waits, however long that is. It says so once
+after ten seconds, and says how long it was when it is over. The kernel takes the lock from a run that ends. Where the
+wait has made a number too old, the board is read again, and the market is asked at the number that then stands.
+
+**The reserve** is worked out from the request that goes out, at the price in
+[`prices/models.json`](../prices/models.json): every token out that it allows, a token for each byte of its text, and every
+search that it allows with 25,000 tokens of what the search finds. The provider has no setting that bounds that last part.
+The number rests on two asks alone, both of Monday, December 28, 2026. It is set again from the measured costs after the
+first week, and so is the cap. A model with no price there gets no call.
+
+**What a failed call counts as.** One that never had a connection counts nothing. One that broke off, got an error of HTTP
+for an answer, or came back with a count that is not priced keeps its reserve for the whole day. It may have been paid
+for. So an outage of one lab puts reserves into the sum that nobody may have spent, and enough of them reach the cap for
+every other lab too. The sum is therefore always given in two parts: what is known as a cost, and what is a reserve, with
+the number of those calls.
+
+**At the cap** no further call goes out on that day, to any model, not even a smaller one that would still fit. That stays
+so until the cap of the day is raised or the next day begins, also where a call that is out comes to less than its
+reserve. Nothing else stops: an answer that came is settled and kept, entries are written, and the baselines and the
+recording go on. The run that reaches the cap says at its end where the day stands, which asks wait, when the first of
+their games starts, and the line that raises the cap. A later run says one line for each ask that it newly holds.
+
+An ask that is held back is none of the market's two calls. `held` in its market's file says that it waits. Once the cap of
+the day is raised or the next day has begun, the next run asks it, while its game has not started and the rest of this page
+lets it. Where the second call of an ask is held back, the record of the first ends with `cap` in `notAgain`, and the
+market is asked from the first request. When the game starts first there is no pick. The run that closes the market says
+that the cap held the ask, and an ask that never reached a call then gets a public record with no try.
+
+**To raise the cap** of this day alone a person types `yarn -s raise-day-cap --day <YYYY-MM-DD> --usd <dollars>`, and then
+the word that it asks for. It shows the sum, the cap that holds now and the new one first. It takes no other day than this
+one, no sum below the standing cap, and no word that does not come from a terminal. The new cap takes the place of the
+one that the day had. From midnight Eastern the standing cap holds again. No run and no timer raises it.
+
+`yarn -s day-cost` shows the day at any time: the sum in its two parts, the cap, how many calls are out, and the asks that
+wait. It calls nothing and writes nothing.
+
+**A fault opens no room.** Where the file of a day is damaged or gone, it is made anew from the files of all markets. A
+raise that was in it is lost, and the standing cap holds. Where the file of a market is damaged or gone, its calls count
+at the most that they stood at in the day's file. When neither can be read, the market counts as two calls, each at the
+most that any entrant's call is taken to cost. A damaged file stays beside the new one, as
+`<its name>.<SHA-256 of its bytes>.aside`. Where the sum cannot be bounded at all, as when `days/` cannot be used or the
+file of the cap has another form, no call goes out, the ask is held, and the run says what cannot be read.
+
+**How hard the cap is.** It is checked before a call, and no setting ends one at a price. A call that is out can cost more
+than its reserve, when its searches find more text than the room for it. A day can pass the cap by that much for each call
+that was out, and never by a further one. The cap does not see:
+- another machine, or another folder in `OSPEX_AGENTS_HOME`;
+- a clock that is set ahead over midnight;
+- calls whose market has lost its file while the day's file is gone too;
+- a day's file that is put back from an older copy;
+- a bill of the provider that differs from its published price.
 
 **A market is closed** for its entrant at its pick, after its second call, once its game has started, and when its count
 cannot be read. No later run asks it. `closed` in its file says how it ended: `how` is `pick` or `no pick`, and `why` is
 `calls used up`, `game started` or `count not read`, or null for a pick. The run that closes a market with no pick says
 so in one line, and a later run says nothing of it. It takes a run to close one: the file of a market that no run came
-back to says `closed` null also after the start. A market that no call was made for has no file, and none is made at the
-start. A market that was closed at the start of its game stays closed when that game is put off to a later time.
+back to says `closed` null also after the start. A market that no call was made for, and none was held
+back, has no file, and none is made at the start. A market that was closed at the start of its game stays closed when that
+game is put off to a later time.
 
 **A count that cannot be read is used up.** Before each ask of a market, and after what an earlier run left of it is
 ended, its file is held against the records of its asks as they then are. The market is closed when the file is damaged,
 when there is none though a record names a call, when a call that an own record names is not in it, when it has fewer
-calls than an own record says there were, and when there is a public record that no own record names. If the records
+calls than an own record says there were, and when there is a public record of a call that no own record names. If the records
 have a pick, it is closed with that pick. The old file stays beside the new one, as
 `<its name>.<SHA-256 of its bytes>.aside`. One thing cannot be seen: a file that is gone when no record names a call, as
 after a first call that was stopped. Such a market counts as one that was never asked. For a market that is no trial
@@ -146,15 +212,22 @@ another character that cannot be seen: the list is the one that the entries' for
 these texts shows them as plain text. An answer of which a pick would make an entry of more than 4,096 bytes has a fault
 too, and so has one that says back a key of the program.
 
-**What is kept**, under `OSPEX_AGENTS_HOME`, in this order. No file is ever written over but the first:
+**What is kept**, under `OSPEX_AGENTS_HOME`, in this order. No file is ever written over but the first two:
+- `days/<YYYY-MM-DD>.json`: a day of the cap (`ask-day-v1`), with sums in millionths of a dollar. `calls` names each call of
+  the day by its market's file and its time, with `most`, the most that it ever stood at. A call that is only taken to have
+  been made has no time. `waits` names the market of each ask that was held back, and `isTold` says whether that was said.
+  `raises` has each cap that took the place of the standing one, and the last one holds. `reached` has the time, the cap,
+  the sum and the reserve that had no room when the day reached its cap, or null;
 - `answers/locks/<entrant>.<game>.<market>.open.json`: the count of the market's calls, what of them has no end yet, and
   how the market ended. Whatever its name says, it stays when the market is closed. `calls` has a row for each call that
   was ever made: `at`, its time, and `end`, what came of it. That is `out` until something came, then `not reached`,
   `no answer`, `faults`, or `answered` for a good answer that no read has settled, which becomes `pick` or `voided`.
+  `reserve` and `cost` are in millionths of a dollar, and `cost` is null while it is not known. Both are null for a call
+  from before the days had a cap. `held` is the ask that the cap holds back, with the start of its game, or null.
   `stopped` has the time of each call that was stopped and that no record tells of. `came` is all that came of an ask with
   no end yet, or null. `after` is the SHA-256 that the next ask's record will name, and `closed` is told above;
-- `answers/public/`: one [public record](PUBLIC-RECORD.md) for each ask that reached a call, whatever was answered. Each
-  is of one market. An ask has none when it would hold a key or a value of another form, when other bytes have its name
+- `answers/public/`: one [public record](PUBLIC-RECORD.md) for each ask that reached a call, whatever was answered, and for
+  each that the cap held back until its game started. Each is of one market. An ask has none when it would hold a key or a value of another form, when other bytes have its name
   already, or when the making of it fails. It then has no entry and no kept answer either, and its own record says why;
 - `answers/records/`: the ask's own record (`ask-record-v2`): the name and SHA-256 of its public record, the entrant's
   row, the prompt's name, version and SHA-256, the input, the last answer, each fault that the check found in it, and
