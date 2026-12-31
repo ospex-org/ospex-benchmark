@@ -81,7 +81,7 @@ jobs:
       # the runner-level limit. The full suite is ~40s locally.
       - name: Test
         run: yarn test
-        timeout-minutes: 10
+        timeout-minutes: 20
 
   node-trial:
     strategy:

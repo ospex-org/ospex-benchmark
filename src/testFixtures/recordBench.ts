@@ -35,6 +35,10 @@ export const ROWS: readonly EntrantRow[] = [
   { entrant: MODEL, address: TEST_AUTHOR, first: 1, last: null },
 ];
 
+/** The files and folders of a bench are written by their owner alone, as the pass asks of a home folder, whoever runs the cases. */
+const OWNER_ALONE_WRITES = 0o022;
+process.umask(OWNER_ALONE_WRITES);
+
 /** The end of a made-up signature, in seconds, and a later one: the starts of a made-up game. */
 export const FIRST_END = '1798412400';
 export const LATER_END = '1798416000';
@@ -69,7 +73,7 @@ export interface SignAnswer extends Answer {
  * that it was not given. With `keeps` it has those from its own folder, where it keeps each entry until its proved end was
  * in the lines of two runs, as `send-entries` does. It holds the signature beside an entry to the entry's bytes, as
  * `send-entries` does: without one that fits, or one from before in its folder, the entry is `NOT_SIGNED`, whatever its line
- * would say, unless a final block settles it already.
+ * would say, unless a final block settles it already. A run that is refused looks at no signature.
  */
 export interface SendAnswer extends Answer {
   keeps?: boolean;
@@ -151,7 +155,7 @@ function send() {
   const settled = answer.settled ?? [];
   const lineOf = (name, entry, signed) => {
     if (typeof own[name] === 'string' || own[name] === null) return own[name];
-    if (!signed && !settled.includes(name)) return { entry: name, state: 'waiting', reason: 'NOT_SIGNED', ...entry, transactions: [], block: null };
+    if (!signed && !settled.includes(name) && answer.over?.state !== 'refused') return { entry: name, state: 'waiting', reason: 'NOT_SIGNED', ...entry, transactions: [], block: null };
     const line = { entry: name, state: 'recorded', reason: null, ...entry, transactions: ['${TRANSACTION}'], block: ${JSON.stringify(PROOF)} };
     const over = { ...answer.each, ...own[name] };
     if (over.state !== undefined && !/recorded/.test(over.state) && over.block === undefined) over.block = null;

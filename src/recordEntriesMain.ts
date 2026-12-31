@@ -346,6 +346,7 @@ const tellHeld = (run: Run, entry: OpenEntry): void =>
 
 /** Says how an entry stands after a run of `send-entries`. Where it waits there, what held it back before says more. */
 function tellSent(run: Run, entry: OpenEntry, standing: Standing, send: SendTimes): void {
+  hear(run, entry.note, standing);
   if (standing.event === 'waiting' && entry.held !== null) tellHeld(run, entry);
   else tell(run, entry.note, standing, timesOf(run, entry, send, standing));
 }
@@ -358,8 +359,9 @@ function tellOthers(run: Run, lines: readonly SendLine[], open: ReadonlySet<stri
   for (const line of lines) {
     const name = nameOfOther(run, line, open);
     if (name === null || endedCommitment(run.home, name) !== undefined) continue;
-    const standing = standingIn(line);
-    tell(run, new EntryNote(run.home, name), standing, timesOf(run, null, send, standing));
+    const [note, standing] = [new EntryNote(run.home, name), standingIn(line)];
+    hear(run, note, standing);
+    tell(run, note, standing, timesOf(run, null, send, standing));
   }
 }
 
@@ -372,6 +374,15 @@ function nameOfOther(run: Run, { entry, commitment }: SendLine, open: ReadonlySe
   if (isPlace(entry)) return commitment ?? entry;
   const ended = endedCommitment(run.home, entry) ?? commitment;
   return ended === commitment ? entry : commitment;
+}
+
+/** Keeps what `send-entries` says of an entry. Where that cannot be kept, the next pass goes by what it said before. */
+function hear(run: Run, note: EntryNote, standing: Standing): void {
+  try {
+    note.hear(standing);
+  } catch (error) {
+    run.world.err(`${note.name}: what send-entries says is not on the disk: ${describeError(error)}`);
+  }
 }
 
 /** Keeps an event and then prints it, when it says more than the last one of its entry. One that cannot be kept is new again in the next pass. */

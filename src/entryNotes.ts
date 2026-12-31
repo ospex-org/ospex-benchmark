@@ -48,6 +48,8 @@ const noteForm = z.object({
   entry: z.string(),
   /** The lines that stood beside the entry before a newer signature took their place, the oldest first. */
   olderSignatures: z.array(signedForm),
+  /** The reason in the last that `send-entries` said of the entry, or null. The event of that pass can have another one. */
+  lastOfSending: z.string().nullable().default(null),
   events: z.array(eventForm),
 });
 type Held = z.infer<typeof noteForm>;
@@ -89,22 +91,17 @@ export class EntryNote {
     this.#home = home;
     const held = readHeld(join(folderOf(home), `${name}${ENDING}`));
     this.#isDamaged = held === 'damaged';
-    this.#held = held === null || held === 'damaged' ? { version: FILE_VERSION, entry: name, olderSignatures: [], events: [] } : held;
-  }
-
-  /** The reason that came of the last run of `send-entries` that says something of the entry, or null. */
-  get #lastOfSending(): string | null {
-    return this.#held.events.filter(({ times }) => times.sendStarted !== null).at(-1)?.reason ?? null;
+    this.#held = held === null || held === 'damaged' ? { version: FILE_VERSION, entry: name, olderSignatures: [], lastOfSending: null, events: [] } : held;
   }
 
   /** Whether `send-entries` last said that the signature is none of the entry's bytes. */
   get isNotSigned(): boolean {
-    return this.#lastOfSending === NOT_SIGNED;
+    return this.#held.lastOfSending === NOT_SIGNED;
   }
 
-  /** Whether the last run of `send-entries` showed that the signature is not the entry's: any other one is to take its place. */
+  /** Whether the last that `send-entries` said shows that the signature is not the entry's: any other one is to take its place. */
   get hasOtherSignature(): boolean {
-    return this.isNotSigned || this.#lastOfSending === OTHER_COMMITMENT;
+    return this.isNotSigned || this.#held.lastOfSending === OTHER_COMMITMENT;
   }
 
   /**
@@ -151,6 +148,18 @@ export class EntryNote {
     const file = `${this.name}${ENDING}`;
     createFile(join(endedFolder(this.#home), file), this.#text());
     if (!this.#isDamaged) rmSync(join(folderOf(this.#home), file), { force: true });
+  }
+
+  /**
+   * Keeps the reason in what `send-entries` says of the entry, whatever the event of the pass is. A fault of the run, which
+   * has a sentence beside it, says nothing of the entry, but for an end with another commitment. Throws when it is not on
+   * the disk.
+   */
+  hear({ reason, says }: Standing): void {
+    const isOfTheEntry = says === null || reason === OTHER_COMMITMENT;
+    if (!isOfTheEntry || this.#isDamaged || reason === this.#held.lastOfSending) return;
+    this.#held.lastOfSending = reason;
+    this.#keep();
   }
 
   /** Keeps a signature's line that a newer one is about to replace. Throws when it is not on the disk. */
