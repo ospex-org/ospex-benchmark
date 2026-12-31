@@ -3313,7 +3313,7 @@ MUTANTS = [
      ['src/dayCap.test.ts']),
     ('M742-the-step-is-taken-under-no-lock', 'src/dayPurse.ts',
      'return await underDayLock(home, world, () => step(wanted, reserveOf(request, body, price)));',
-     'return step(wanted, reserveOf(request, body, price));',
+     'return await underDayLock(home, { ...world, lock: () => ({ release: () => undefined }) }, () => step(wanted, reserveOf(request, body, price)));',
      ['src/dayCap.test.ts']),
     ('M743-a-smaller-call-goes-out-after-the-cap-is-reached', 'src/dayPurse.ts',
      'if (stop === null && wholeOf(sum)',
