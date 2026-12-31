@@ -106,16 +106,22 @@ so in one line, and a later run says nothing of it. It takes a run to close one:
 back to says `closed` null also after the start. A market that no call was made for has no file, and none is made at the
 start. A market that was closed at the start of its game stays closed when that game is put off to a later time.
 
-**A count that cannot be read is used up.** Before a market is asked, its file is held against the records of its asks,
-public ones and own ones. The market is closed when the file is damaged, when there is none though a record names a
-call, and when a call that a record names is not in it. If the records have a pick, it is closed with that pick. The old
-file stays beside the new one, as `<its name>.<SHA-256 of its bytes>.aside`. One thing cannot be seen: a file that is
-gone when no record names a call, as after a first call that was stopped. Such a market counts as one that was never
-asked. For a market that is no trial there is no way to start the count over.
+**A count that cannot be read is used up.** Before each ask of a market, and after what an earlier run left of it is
+ended, its file is held against the records of its asks as they then are. The market is closed when the file is damaged,
+when there is none though a record names a call, when a call that an own record names is not in it, when it has fewer
+calls than an own record says there were, and when there is a public record that no own record names. If the records
+have a pick, it is closed with that pick. The old file stays beside the new one, as
+`<its name>.<SHA-256 of its bytes>.aside`. One thing cannot be seen: a file that is gone when no record names a call, as
+after a first call that was stopped. Such a market counts as one that was never asked. For a market that is no trial
+there is no way to start the count over.
 
-**A trial** has a count of its own, with the same limit and the same ends. It is not held against the records. To ask a
-closed one again, set its file aside by hand: give `trials/locks/<entrant>.<game>.<market>.open.json` another name. The
-line that refuses the trial names that file.
+A market gets no further call either when anything of it is from before its calls were counted: a file of the version
+`open-ask-v1`, a file `<entrant>.<game>.open.json`, or an own record without `callsBefore`. An answer that waits in such
+a file is still settled, and is a pick where its number stands.
+
+**A trial** has a count of its own, with the same limit and the same ends. It is not held against the records, but a file
+of the version `open-ask-v1` closes it too. To ask a closed one again, set its file aside by hand: give
+`trials/locks/<entrant>.<game>.<market>.open.json` another name. The line that refuses the trial names that file.
 
 **A step that fails after a call** does not end the ask, and its try is in the record with the same fields as any other.
 When the reading of what came fails, nothing was read of it. When the check of the answer fails, the turn is kept as it
@@ -146,8 +152,7 @@ too, and so has one that says back a key of the program.
   was ever made: `at`, its time, and `end`, what came of it. That is `out` until something came, then `not reached`,
   `no answer`, `faults`, or `answered` for a good answer that no read has settled, which becomes `pick` or `voided`.
   `stopped` has the time of each call that was stopped and that no record tells of. `came` is all that came of an ask with
-  no end yet, or null. `after` is the SHA-256 that the next ask's record will name, and `closed` is told above. A file with
-  the version `open-ask-v1` has no count: it is read, and each call that it tells of counts;
+  no end yet, or null. `after` is the SHA-256 that the next ask's record will name, and `closed` is told above;
 - `answers/public/`: one [public record](PUBLIC-RECORD.md) for each ask that reached a call, whatever was answered. Each
   is of one market. An ask has none when it would hold a key or a value of another form, when other bytes have its name
   already, or when the making of it fails. It then has no entry and no kept answer either, and its own record says why;

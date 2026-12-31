@@ -5,7 +5,7 @@ import { agentsHome, answersFolder, askFolder, HOME_NOT_THERE } from './agentsHo
 import type { Ask } from './ask.js';
 import { mendStopped } from './askKeep.js';
 import { takeLock } from './askLock.js';
-import { askMarket, endEarlier, tellPicks, type AskedPlace, type MarketEnd, type MarketWorld } from './askMarket.js';
+import { askMarket, endEarlier, endUncounted, tellPicks, type AskedPlace, type MarketEnd, type MarketWorld } from './askMarket.js';
 import { describeErrorWithStack, envValue, redactSecretsInJson } from './config.js';
 import { printError, printLine } from './console.js';
 import { ENTRANTS_FILE, readEntrants, rowsAt } from './entrants.js';
@@ -130,6 +130,8 @@ async function askAndKeep(plan: Plan, outside: AskWorld): Promise<number> {
 /** Asks one market, and once more at the number that then stands where the answer's own did not. Null when it is not asked at all. */
 async function askWhileLeft(plan: Plan, place: AskedPlace, listed: Listed, key: string, world: RunWorld): Promise<MarketEnd | null> {
   const { home, market } = place;
+  const uncounted = endUncounted(place, world);
+  if (callsLeft(place.file.read()) === 0) return uncounted;
   const author = authorOf(plan, plannedNow(listed, world), world);
   const ask = makeAsk(plan, market, listed, { home: plan.trial ? null : home, author }, world);
   if (ask === null) return null;

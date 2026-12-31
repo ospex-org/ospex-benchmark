@@ -1,7 +1,7 @@
 import { linkSync, readFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import { z } from 'zod';
-import { ownForm, textOf, type OpenAsk } from './askKeep.js';
+import { textOf, type OpenAsk } from './askKeep.js';
 import { MOST_TRIES } from './askTries.js';
 import { SHA256_HEX, sha256Hex } from './canonical.js';
 import { replaceFile } from './durableFile.js';
@@ -34,7 +34,7 @@ export interface MarketState {
   calls: readonly CountedCall[];
   /** The time of each call that was stopped before its end and that no record tells of. It may have been paid for. */
   stopped: readonly string[];
-  /** The ask whose last call came back and that has no end yet, or null. */
+  /** The ask whose last call came back and that has no end yet, or null. It is ended also where the market is closed. */
   came: OpenAsk | null;
   /** The SHA-256 of the public record that the next ask names: the last one, where its number had moved. Otherwise null. */
   after: string | null;
@@ -105,7 +105,7 @@ const currentForm = z
   })
   .strict();
 
-/** The form of the file before the calls were counted. It was there only while something was open. */
+/** The form of the file before the calls were counted. It was there only while something was open. No call goes out after it. */
 const uncountedForm = z.object({ version: z.literal('open-ask-v1'), stopped: z.array(timeForm), came: cameForm }).strict();
 
 const fileForm = z.discriminatedUnion('version', [currentForm, uncountedForm]);
@@ -158,7 +158,7 @@ function stateIn(text: string): MarketState | null {
       const { version: _, ...state } = rest;
       return { ...state, came: open };
     }
-    return { ...UNTOUCHED, calls: callsIn(rest.stopped, open), stopped: rest.stopped, came: open };
+    return open === null ? null : { ...UNTOUCHED, stopped: rest.stopped, came: open, closed: { how: 'no pick', why: 'count not read' } };
   } catch {
     return null;
   }
@@ -166,11 +166,4 @@ function stateIn(text: string): MarketState | null {
 
 function openIn({ public: open, ...rest }: NonNullable<z.infer<typeof cameForm>>): OpenAsk {
   return { open: 'why' in open ? open.why : readPublicRecord(Buffer.from(open.text)), ...rest };
-}
-
-/** The calls that a file with no count tells of: those of its open ask, those that this ask says were stopped before it, and those that no record tells of. */
-function callsIn(stopped: readonly string[], came: OpenAsk | null): CountedCall[] {
-  const { stoppedBefore, tries } = came === null ? { stoppedBefore: [], tries: [] } : ownForm.parse(came.own);
-  const out = (at: string): CountedCall => ({ at, end: 'out' });
-  return [...stoppedBefore.map(({ at }) => out(at)), ...tries.map(({ at, faults }) => ({ at, end: endOfAnswer(faults) })), ...stopped.map(out)];
 }

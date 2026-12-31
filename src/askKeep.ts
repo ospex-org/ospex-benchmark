@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
-import { answersFolder, askFolder, namesIn, publicFolder, recordsFolder } from './agentsHome.js';
+import { answersFolder, askFolder, locksFolder, namesIn, publicFolder, recordsFolder } from './agentsHome.js';
 import type { Ask } from './ask.js';
 import type { AfterTry, NotSent, Try } from './askTries.js';
 import { REDACTED, redactSecretsInJson } from './config.js';
@@ -14,7 +14,7 @@ import { PROVIDER } from './modelCall.js';
 import { dollarsOf, sumOf } from './modelCost.js';
 import { PLAIN_WORD, type Turn } from './modelTurn.js';
 import { decisionOf, pickPath } from './pickName.js';
-import { entryOf, keepPublic, keptAnswerOf, picksIn, publicName, publicRecordOf, publicRecords, secondsOf, withEnd, type KeptPublic, type Told } from './publicRecord.js';
+import { entryOf, keepPublic, keptAnswerOf, picksIn, publicName, publicRecordOf, publicRecords, withEnd, type KeptPublic, type Told } from './publicRecord.js';
 import { numberText, type ShownNumber } from './secondRead.js';
 import type { MarketKey } from './types.js';
 
@@ -104,20 +104,23 @@ export function keepStopped(place: Place, ask: OpenAsk, open: KeptPublic): void 
   const folder = askFolder(home, trial);
   const records = recordsFolder(folder);
   const callsBefore = ownForm.safeParse(ask.own).data?.callsBefore;
-  const isThere = ownAsks(records, place).some((own) => own.public?.sha256 === open.sha256 && own.callsBefore === callsBefore);
+  const isThere = callsBefore !== undefined && ownAsks(records, place).some((own) => own.public?.sha256 === open.sha256 && own.callsBefore === callsBefore);
   if (!isThere) keepRecord(records, place, ask, open, open.record.notAgain);
   if (trial) keepTrial(folder, entrant, game, open, stampOf(ask.at));
 }
 
 const timedForm = z.object({ at: z.string().datetime() });
 
-/** What an ask's own record says of its calls and of those before them, whatever else it holds. */
-export const ownForm = z.object({
+/**
+ * What an ask's own record says of its calls and of those before them, whatever else it holds. One that was made before
+ * the calls were counted has no `callsBefore`, and the first ones have no `stoppedBefore` and no `tries` either.
+ */
+const ownForm = z.object({
   public: z.object({ sha256: z.string().optional() }).optional(),
   markets: z.array(z.string()),
   callsBefore: z.number().int().optional(),
-  stoppedBefore: z.array(timedForm),
-  tries: z.array(timedForm.extend({ faults: z.array(z.unknown()).nullable().default(null) })),
+  stoppedBefore: z.array(timedForm).default([]),
+  tries: z.array(timedForm).default([]),
 });
 type OwnAsk = z.infer<typeof ownForm>;
 
@@ -135,34 +138,34 @@ function ownAskIn(text: string): OwnAsk | null {
   }
 }
 
-const timesIn = ({ stoppedBefore, tries }: OwnAsk): string[] => [...stoppedBefore, ...tries].map(({ at }) => at);
-
-/** What the records of a market's asks tell of its calls. One that cannot be read tells nothing. */
+/** What the records of a market's asks tell of its calls: the most that one of them says there were by the end of its ask, and the time of each call. */
 export interface CallsTold {
-  /** The most calls that an own record says there were by the end of its ask. */
   most: number;
-  /** The time of each call in such a record. Two own records of one ask, which a stop can leave, name the same ones. */
-  named: ReadonlySet<string>;
-  /** The time in seconds of each call in any other record: a public one that no own record names, and an own one that does not say how many calls went before. */
-  others: readonly number[];
+  times: ReadonlySet<string>;
 }
 
-export function callsTold(place: Place, market: MarketKey): CallsTold {
+/** The file that had the times of a game's stopped calls before each market had a file of its own. */
+const timesOfGame = (folder: string, { entrant, game }: Place): string => join(locksFolder(folder), `${entrant}.${game}.open.json`);
+
+/**
+ * What the own records of a market's asks tell of its calls. Two of one ask, which a stop can leave, tell the same. Null
+ * where no count can be held against what there is: an own record that does not say how many calls went before its ask, a
+ * public one that no own record names, and a file of a game's stopped calls. An own record that cannot be read tells
+ * nothing.
+ */
+export function callsTold(place: Place, market: MarketKey): CallsTold | null {
   const { home, trial, entrant, game } = place;
   const folder = askFolder(home, trial);
   const all = ownAsks(recordsFolder(folder), place);
-  const withOwn = new Set(all.map((own) => own.public?.sha256));
+  const named = new Set(all.map((own) => own.public?.sha256));
   const asks = all.filter(({ markets }) => markets.includes(market));
-  const counted = asks.filter(({ callsBefore }) => callsBefore !== undefined);
-  const uncounted = asks.filter(({ callsBefore }) => callsBefore === undefined);
-  const open = publicRecords(publicFolder(folder), entrant, game).records.filter(({ sha256, record }) => !withOwn.has(sha256) && record.markets.some((each) => each.market === market));
+  if (existsSync(timesOfGame(folder, place))) return null;
+  const { records } = publicRecords(publicFolder(folder), entrant, game);
+  if (records.some(({ sha256, record }) => !named.has(sha256) && record.markets.some((each) => each.market === market))) return null;
+  if (asks.some(({ callsBefore }) => callsBefore === undefined)) return null;
   return {
-    most: Math.max(0, ...counted.map(({ callsBefore = 0, tries }) => callsBefore + tries.length)),
-    named: new Set(counted.flatMap(timesIn)),
-    others: [
-      ...uncounted.flatMap(timesIn).map((at) => secondsOf(Date.parse(at))),
-      ...open.flatMap(({ record }) => [...record.stoppedBefore, ...record.tries.map(({ at }) => at)]),
-    ],
+    most: Math.max(0, ...asks.map(({ callsBefore = 0, tries }) => callsBefore + tries.length)),
+    times: new Set(asks.flatMap(({ stoppedBefore, tries }) => [...stoppedBefore, ...tries].map(({ at }) => at))),
   };
 }
 

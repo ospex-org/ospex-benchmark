@@ -5,7 +5,7 @@ import { askTwice, hasReached, isAnotherDue, MOST_TRIES, type NotSent, type Try,
 import { orInstead } from './failedStep.js';
 import { callsLeft, callsNotMade, endOfAnswer, UNTOUCHED, withCall, withLastEnd, type CallEnd, type Closed, type ClosedBy, type CountedCall, type MarketFile, type MarketState } from './marketFile.js';
 import { hasStarted, type Listed } from './plannedGame.js';
-import { hasAnswer, hasMoved, NOT_READ_YET, picksIn, publicRecords, secondsOf, STOOD, isEndOf, type Again, type KeptPublic } from './publicRecord.js';
+import { hasAnswer, hasMoved, NOT_READ_YET, picksIn, publicRecords, STOOD, isEndOf, type Again, type KeptPublic } from './publicRecord.js';
 import type { RunClock } from './runClock.js';
 import { againOf, isTooLate, marketRead } from './secondRead.js';
 import { publicFolder, askFolder } from './agentsHome.js';
@@ -93,29 +93,38 @@ const endOf = (last: Try): CallEnd => (last.checked === null && !hasReached(last
  */
 export function endEarlier(place: AskedPlace, listed: Listed, world: MarketWorld): MarketEnd | null {
   const { file, market, home, trial } = place;
-  const state = file.find();
-  if (state !== null && state.closed !== null) {
+  const before = file.find();
+  if (before === null) return closeUncounted(place, UNTOUCHED, world);
+  if (before.came === null && before.closed !== null) {
     if (trial) world.err(`The ${market} is not asked: its trial is closed. To start it over, set the file ${relative(home, file.path)} aside by hand.`);
     return null;
   }
-  if (state === null || !isCounted(place, state)) return closeUncounted(place, state ?? UNTOUCHED, world);
-  if (state.came !== null) return settleEarlier(place, state.came, listed, world);
-  if (state.calls.length === 0) return null;
+  const end = before.came === null ? null : settleEarlier(place, before.came, listed, world);
+  const state = file.read();
+  if (state.came !== null || state.closed !== null || state.calls.length === 0) return end;
   const closed = closedWithout(state.calls, marketRead(listed, market, world.clock()).end === 'started');
-  if (closed === null) return null;
+  if (closed === null) return end;
   file.write({ ...state, closed });
   sayClosed(market, closed, world);
   return { isKept: false };
 }
 
+/**
+ * Closes a market whose count does not have each call that the records tell of, as they stand now. It comes before each
+ * ask, after what an earlier one left is ended: a check that was made before a record was added gives no leave for a
+ * call. Null where nothing ended.
+ */
+export function endUncounted(place: AskedPlace, world: MarketWorld): MarketEnd | null {
+  const state = place.file.read();
+  return state.came !== null || state.closed !== null || isCounted(place, state) ? null : closeUncounted(place, state, world);
+}
+
 /** Whether a market's file has each call that the records of its asks tell of. A trial's is not held to them: it is started over without its file. */
 function isCounted(place: AskedPlace, { calls }: MarketState): boolean {
   if (place.trial) return true;
-  const { most, named, others } = callsTold(place, place.market);
-  const times = calls.map(({ at }) => at);
-  const left = times.filter((at) => !named.has(at)).map((at) => secondsOf(Date.parse(at)));
-  const howOften = (seconds: readonly number[], time: number): number => seconds.filter((each) => each === time).length;
-  return calls.length >= most && [...named].every((at) => times.includes(at)) && others.every((time) => howOften(left, time) >= howOften(others, time));
+  const told = callsTold(place, place.market);
+  const counted = calls.map(({ at }) => at);
+  return told !== null && calls.length >= told.most && [...told.times].every((at) => counted.includes(at));
 }
 
 /** Closes a market whose count cannot be read. What there is of its file stays under another name. One that has a pick in a public record is closed with it. */
@@ -161,7 +170,7 @@ function closedWithout(calls: readonly CountedCall[], isStarted: boolean): Close
 function writeEnd({ file }: AskedPlace, { isPick, after, isStarted }: { isPick: boolean; after: string | null; isStarted: boolean }): Closed | null {
   const state = file.read();
   const calls = state.calls.map((call) => (call.end === 'answered' ? { ...call, end: isPick ? ('pick' as const) : ('voided' as const) } : call));
-  const closed = isPick ? WITH_A_PICK : closedWithout(calls, isStarted);
+  const closed = isPick ? WITH_A_PICK : (state.closed ?? closedWithout(calls, isStarted));
   file.write({ ...state, calls, came: null, after, closed });
   return closed;
 }
