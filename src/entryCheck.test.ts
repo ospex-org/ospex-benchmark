@@ -308,6 +308,22 @@ for (const [fault, folderOf] of [
   }
 }
 
+const GROUP_MAY_WRITE = 0o002;
+
+for (const argv of [['--game', GAME], ['--every-open-game']]) {
+  test(`an entry is signed where the rules' own command made its folder under a umask that lets the group write: ${argv.join(' ')}`, linuxOnly, () =>
+    RecordBench.use([HOME_ENTRY], async (bench) => {
+      rmSync(bench.answersFolder, { recursive: true });
+      const before = process.umask(GROUP_MAY_WRITE);
+      try {
+        assert.equal((await bench.bench.run(argv)).code, 0);
+        assert.deepEqual(gistOf(await bench.pass(), HOME_ENTRY), [['signed', null], ['recorded', null]]);
+      } finally {
+        process.umask(before);
+      }
+    }));
+}
+
 test('never a signature for a name that leads to a file elsewhere', linuxOnly, () =>
   RecordBench.use([HOME_ENTRY, OVER_ENTRY], async (bench) => {
     const elsewhere = join(bench.bench.root, 'elsewhere');
