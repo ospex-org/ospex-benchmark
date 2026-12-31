@@ -154,22 +154,23 @@ too, and so has one that says back a key of the program.
 - `answers/records/`: the ask's own record (`ask-record-v2`): the name and SHA-256 of its public record, the entrant's
   row, the prompt's name, version and SHA-256, the input, the last answer, each fault that the check found in it, and
   `tries`. `numbers` has for the market when its number last changed and when it was last fetched, as the board writes
-  the two. A try holds the request without its key, the provider's id for the call, the seconds, and in `used` the tokens
-  and searches as the provider counts them. Of that count `used` has the whole numbers, the plain words (small letters,
-  digits and underscores, 64 at most), `null`, `true` and `false`, each under a name that is a plain word, and
-  `usedLeftOut` says how many other values there were. `stoppedBefore` names each earlier call for the market that was
-  stopped before its end and may have been paid for. When both calls were stopped, no ask follows that could name them,
-  and only the market's file does. `searches` has each query as it was sent, and each result's address
-  and title. `cost` is in dollars, for a try and for the ask, at the price beside it, from
-  [`prices/models.json`](../prices/models.json). It says "not known", and never 0, for a model with no price there, a
-  try that broke off before its last count or put nothing out, and a count with a cache, another region, tier or speed,
-  or a fetched page, which is not priced and is no extra fee. `came` is what `ask` read of the body, written out again,
-  and never the bytes as they came: each block with its type and its whole text, how the turn ended, an error of the
-  provider, the type of each event that was not read, and the length of a body of which nothing was. A type that the
-  provider's reference does not name is `another type`. The value of each named secret setting, of eight characters and
-  more, is struck out where it stands plainly, also in a number or a field's name. A text with one under JSON escapes,
-  or with over eight layers of those, is `[REDACTED]`. Not found: one in another coding, one split over two texts of the
-  record or two blocks, and a part of one alone;
+  the two. A try holds the request without its key, the provider's id for the call, the seconds, and in `used` the
+  tokens and searches as the provider counts them. Of that count `used` has the whole numbers, the plain words (small
+  letters, digits and underscores, 64 at most), `null`, `true` and `false`, each under a name that is a plain word, and
+  `usedLeftOut` says how many other values there were. `callsBefore` is how many calls for the market went out before
+  this ask. A count that has fewer than a record says is not whole, also where two asks went out in the same second.
+  `stoppedBefore` names each earlier call for the market that was stopped before its end and may have been paid for.
+  When both calls were stopped, no ask follows that could name them, and only the market's file does. `searches` has
+  each query as it was sent, and each result's address and title. `cost` is in dollars, for a try and for the ask, at
+  the price beside it, from [`prices/models.json`](../prices/models.json). It says "not known", and never 0, for a model
+  with no price there, a try that broke off before its last count or put nothing out, and a count with a cache, another
+  region, tier or speed, or a fetched page, which is not priced and is no extra fee. `came` is what `ask` read of the
+  body, written out again, and never the bytes as they came: each block with its type and its whole text, how the turn
+  ended, an error of the provider, the type of each event that was not read, and the length of a body of which nothing
+  was. A type that the provider's reference does not name is `another type`. The value of each named secret setting, of
+  eight characters and more, is struck out where it stands plainly, also in a number or a field's name. A text with one
+  under JSON escapes, or with over eight layers of those, is `[REDACTED]`. Not found: one in another coding, one split
+  over two texts of the record or two blocks, and a part of one alone;
 - `answers/`: for an answer with no fault whose number stood an [entry](ENTRIES.md), unless the game has started by then,
   and a kept answer (`kept-answer-v2`), both made from the public record alone. The kept answer holds what the pick is
   recorded at: `lineTicks`, the market's line in tenths of a point, for a spread the home team's and for a moneyline 0;

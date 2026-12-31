@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { CLOSED_BY, closing, countFile, marketsAsked, PISTONS } from './testFixtures/askBench.js';
-import { atEachStop, faulted, lastRead, Scene, type Board, type Model } from './testFixtures/askScene.js';
-import { CAPTURED_AT_MS, MINUTE, SECOND } from './testFixtures/picksBench.js';
+import { CLOSED_BY, closing, countFile, filesUnder, marketsAsked, PISTONS, publicIn, readJson } from './testFixtures/askBench.js';
+import { atEachStop, CALL_TIME, faulted, lastRead, NO_NUMBER, Scene, type Board, type Model } from './testFixtures/askScene.js';
+import { CAPTURED_AT_MS, MINUTE, numbersOf, SECOND } from './testFixtures/picksBench.js';
 import { stoppedAt } from './testFixtures/stoppedAt.js';
 
 const MOST_CALLS = 2;
@@ -203,6 +203,124 @@ for (const [name, gone] of Object.entries(LEFT)) {
       assert.deepEqual([run.sent, saidBesideTheSpread(run)], [[], [closing('total', CLOSED_BY.notRead)]]);
     }));
 }
+
+/** Makes an ask whose one call never connected and took less than a second, so that the next one can start in the same second. The board stays as it is. */
+const failsAtOnce = (scene: Scene, took: number): ReturnType<Scene['ask']> =>
+  scene.ask(PISTONS, {
+    thinks: () => {
+      const sentAt = scene.now - CALL_TIME;
+      scene.passes(-CALL_TIME - (sentAt % SECOND));
+      scene.now = sentAt + took;
+    },
+    gives: () => NEVER_CONNECTED,
+  });
+
+/** Lets time pass until a whole second that is a minute away. */
+const passesToAWholeSecond = (scene: Scene): void => scene.passes(MINUTE - (scene.now % SECOND));
+
+/** The own records of the asks. What a stop left half made beside them is none. */
+const ownRecordsIn = ({ bench }: Scene): string[] =>
+  filesUnder(bench)
+    .filter((path) => path.startsWith('answers/records/') && path.endsWith('.json'))
+    .map((path) => join(bench.home, path));
+
+/** Two asks of one second: how long the call of each took, in milliseconds, how many public records they have, whether their own records say how many calls went before, and which of the two own records is gone. */
+const ONE_SECOND: Record<string, { took: [number, number]; records: number; isOld?: boolean; gone?: number }> = {
+  'each has a public record of its own': { took: [200, 300], records: 2 },
+  'both went out in the same millisecond': { took: [0, 300], records: 2 },
+  'their public records have the same bytes': { took: [0, 0], records: 1 },
+  'their own records do not say how many calls went before': { took: [0, 300], records: 2, isOld: true },
+  'the own record of the second is gone': { took: [200, 300], records: 2, gone: 1 },
+  'the own record of the first is gone, and their public records have the same bytes': { took: [0, 0], records: 1, gone: 0 },
+};
+for (const [name, { took, records, isOld = false, gone }] of Object.entries(ONE_SECOND)) {
+  test(`never a third call where two asks of one second are in the records and the count has only the first: ${name}`, () =>
+    Scene.use(async (scene) => {
+      scene.only(PISTONS, 'total');
+      passesToAWholeSecond(scene);
+      const path = fileOf(scene, 'total');
+      const first = await failsAtOnce(scene, took[0]);
+      const short = readFileSync(path, 'utf8');
+      const second = await failsAtOnce(scene, took[1]);
+      const times = countedIn(scene, 'total').calls.map(({ at }) => Math.floor(Date.parse(at) / SECOND));
+      assert.deepEqual([first.sent.length, second.sent.length, new Set(times).size, scene.records().length, ownRecordsIn(scene).length], [1, 1, 1, records, 2]);
+      if (isOld) for (const own of ownRecordsIn(scene)) writeFileSync(own, JSON.stringify({ ...readJson(own), callsBefore: undefined }));
+      if (gone !== undefined) rmSync(ownRecordsIn(scene).sort()[gone] ?? assert.fail(name));
+      writeFileSync(path, short);
+      passesToAWholeSecond(scene);
+      const third = await scene.ask(PISTONS);
+      assert.deepEqual([third.sent.length, saidBesideTheSpread(third)[0]], [0, closing('total', CLOSED_BY.notRead)]);
+    }));
+}
+
+test('never a third call where the second of two asks with the same public record was stopped at any step after its call, and the count then has only the first', async () => {
+  let ended = 0;
+  let steps = 0;
+  for (let isStopped = true; isStopped; ) {
+    steps += 1;
+    await Scene.use(async (scene) => {
+      scene.only(PISTONS, 'total');
+      passesToAWholeSecond(scene);
+      const path = fileOf(scene, 'total');
+      await failsAtOnce(scene, 200);
+      const short = readFileSync(path, 'utf8');
+      isStopped = await stoppedAt(steps, () => failsAtOnce(scene, 200));
+      if (countedIn(scene, 'total').calls[1]?.end !== 'not reached') return;
+      ended += 1;
+      const place = `stopped at step ${steps}`;
+      passesToAWholeSecond(scene);
+      assert.equal((await scene.ask(PISTONS)).sent.length, 0, place);
+      assert.deepEqual([scene.records().length, ownRecordsIn(scene).length], [1, 2], place);
+      writeFileSync(path, short);
+      assert.equal((await scene.ask(PISTONS)).sent.length, 0, place);
+    });
+  }
+  assert.ok(ended > 1, String(ended));
+});
+
+test('never a call beside a record whose call is not in the count: the records of an earlier ask come back to a count that began without them', () =>
+  Scene.use(async (scene) => {
+    scene.only(PISTONS, 'total');
+    const model = { gives: () => NEVER_CONNECTED };
+    const answers = join(scene.bench.home, 'answers');
+    await scene.ask(PISTONS, model);
+    renameSync(answers, `${answers}.kept`);
+    scene.passes(MINUTE);
+    const second = await scene.ask(PISTONS, model);
+    for (const folder of ['records', 'public']) cpSync(join(`${answers}.kept`, folder), join(answers, folder), { recursive: true });
+    scene.passes(MINUTE);
+    const third = await scene.ask(PISTONS);
+    assert.deepEqual([second.sent.length, third.sent.length, saidBesideTheSpread(third)[0]], [1, 0, closing('total', CLOSED_BY.notRead)]);
+  }));
+
+test('two own records of one ask, which a stop can leave, count as one: the call that is left goes out', async () => {
+  let name = '';
+  const model = { gives: () => PROVIDER_ERROR };
+  await Scene.use(async (scene) => {
+    scene.only(PISTONS, 'total');
+    await scene.ask(PISTONS, model);
+    name = publicIn(scene.bench)[0] ?? assert.fail('no public record');
+  });
+  let twice = 0;
+  const nameIsTaken = ({ bench }: Scene): Model => {
+    const taken = join(bench.home, name);
+    mkdirSync(dirname(taken), { recursive: true });
+    writeFileSync(taken, 'other bytes');
+    return model;
+  };
+  await atEachStop(nameIsTaken, async (scene, { place }) => {
+    if (!existsSync(fileOf(scene, 'total')) || countedIn(scene, 'total').calls[0]?.end !== 'not reached') return;
+    const { line, overOddsAmerican, underOddsAmerican } = numbersOf(scene.listed(PISTONS))['total'] ?? assert.fail('no total');
+    scene.change(PISTONS, 'total', NO_NUMBER);
+    assert.equal((await scene.ask(PISTONS)).sent.length, 0, place);
+    twice += Number(ownRecordsIn(scene).length === 2);
+    scene.change(PISTONS, 'total', { line, overOddsAmerican, underOddsAmerican });
+    scene.passes(MINUTE);
+    const { sent, code } = await scene.ask(PISTONS);
+    assert.deepEqual([sent.length, code, countedIn(scene, 'total').closed?.how], [1, 0, 'pick'], place);
+  });
+  assert.ok(twice > 0, 'no stop left two own records of one ask');
+});
 
 test('a market whose count is gone and that has its pick is closed with that pick: nothing is asked, nothing is said of its count, and its entry stays', () =>
   Scene.use(async (scene) => {

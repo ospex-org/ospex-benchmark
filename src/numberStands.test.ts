@@ -9,7 +9,6 @@ import { MODELS } from './modelEntrants.js';
 import { readPrompt } from './promptFile.js';
 import { entryOf, keptAnswerOf, picksIn, publicName, readPublicRecord } from './publicRecord.js';
 import {
-  ask,
   CANADIENS,
   COST,
   KEYS,
@@ -19,7 +18,6 @@ import {
   PART_OF_A_KEY,
   PISTONS,
   PROMPTS,
-  provider,
   publicIn,
   readJson,
   SEARCH,
@@ -43,7 +41,6 @@ import {
   faulted,
   NO_NUMBER,
   Scene,
-  more,
   MOVES,
   lastRead,
   numberIn,

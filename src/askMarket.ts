@@ -61,13 +61,13 @@ interface Settled {
 export async function askMarket(ask: Ask, place: AskedPlace, key: string, world: MarketWorld): Promise<{ end: MarketEnd; isAnew: boolean; listed: Listed }> {
   const { file, market } = place;
   const before = file.read();
-  const { stopped: stoppedBefore, after } = before;
+  const { calls, stopped: stoppedBefore, after } = before;
   const most = callsLeft(before);
   const { tries, notAgain, settled } = await askTwice(ask, key, world, {
     most,
     begins: (at) => file.write(withCall(file.read(), at)),
     settles: async (made, last) => {
-      const open = openAskOf(ask, { tries: made, notAgain: null, stoppedBefore, after });
+      const open = openAskOf(ask, { tries: made, notAgain: null, callsBefore: calls.length, stoppedBefore, after });
       const state = file.read();
       file.write({ ...state, calls: withLastEnd(state.calls, endOf(last)), stopped: [], came: open });
       const listed = await world.read(ask.game);
@@ -111,10 +111,11 @@ export function endEarlier(place: AskedPlace, listed: Listed, world: MarketWorld
 /** Whether a market's file has each call that the records of its asks tell of. A trial's is not held to them: it is started over without its file. */
 function isCounted(place: AskedPlace, { calls }: MarketState): boolean {
   if (place.trial) return true;
-  const told = callsTold(place, place.market);
-  const counted = calls.map(({ at }) => secondsOf(Date.parse(at)));
-  const timesIn = (times: readonly number[], time: number): number => times.filter((each) => each === time).length;
-  return told.every((time) => timesIn(counted, time) >= timesIn(told, time));
+  const { most, named, others } = callsTold(place, place.market);
+  const times = calls.map(({ at }) => at);
+  const left = times.filter((at) => !named.has(at)).map((at) => secondsOf(Date.parse(at)));
+  const howOften = (seconds: readonly number[], time: number): number => seconds.filter((each) => each === time).length;
+  return calls.length >= most && [...named].every((at) => times.includes(at)) && others.every((time) => howOften(left, time) >= howOften(others, time));
 }
 
 /** Closes a market whose count cannot be read. What there is of its file stays under another name. One that has a pick in a public record is closed with it. */
