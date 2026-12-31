@@ -82,10 +82,10 @@ is the one of the bytes that were signed. Two entries with one name and no file 
 them has its end.
 
 An entry can stay open for good. It is never signed again once `sign-entry` refused its bytes, or once it held a secret. Where
-the signature beside it is then not its own, no end that `send-entries` names fits, and the entry waits with
-`OTHER_COMMITMENT` or keeps the line of its refusal. To let it go on, a person moves its file out of `recording/`. The next
-pass takes it as a new entry, and the one after that has it signed again. Where `sign-entry` refuses its bytes again, it stays
-open.
+the signature beside it is then not its own, an end has another commitment than that signature, and it is taken only when the
+last that `send-entries` said was `NOT_SIGNED`. Without that the entry waits with `OTHER_COMMITMENT`, or keeps the line of its
+refusal. To let it go on, a person moves its file out of `recording/`. The next pass takes it as a new entry, and the one after
+that has it signed again. Where `sign-entry` refuses its bytes again, it stays open.
 
 A line that does not fit ends nothing, and the next pass asks again. After a line that fits, the file in `recording/` moves
 to `recording/ended/`, and no later pass works on the entry. `commitment` is the one that `send-entries` named: the last

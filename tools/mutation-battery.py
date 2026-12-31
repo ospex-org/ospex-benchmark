@@ -3477,6 +3477,10 @@ MUTANTS = [
      '    if (older === null) entry.held = neverSigned;\n  } else if (older === null || needsNewSignature) await signOnce(',
      '    if (older === null) entry.held = neverSigned;\n  }\n  if ((older === null && neverSigned === null) || needsNewSignature) await signOnce(',
      ['src/recordSignatures.test.ts']),
+    ('M855-a-file-with-no-last-word-of-send-entries-cannot-be-read', 'src/entryNotes.ts',
+     'lastOfSending: z.string().nullable().default(null),',
+     'lastOfSending: z.string().nullable(),',
+     ['src/recordProofs.test.ts']),
 ]
 
 
