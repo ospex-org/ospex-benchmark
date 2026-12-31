@@ -5,14 +5,14 @@ import { agentsHome, answersFolder, askFolder, HOME_NOT_THERE } from './agentsHo
 import type { Ask } from './ask.js';
 import { mendStopped } from './askKeep.js';
 import { takeLock } from './askLock.js';
-import { askMarket, endEarlier, tellPicks, type AskedPlace, type Left, type MarketEnd, type MarketWorld } from './askMarket.js';
-import { MOST_TRIES } from './askTries.js';
+import { askMarket, endEarlier, endUncounted, tellPicks, type AskedPlace, type MarketEnd, type MarketWorld } from './askMarket.js';
 import { describeErrorWithStack, envValue, redactSecretsInJson } from './config.js';
 import { printError, printLine } from './console.js';
 import { ENTRANTS_FILE, readEntrants, rowsAt } from './entrants.js';
 import { boardMisfit, hasEntry, NO_AUTHOR } from './entry.js';
 import { checkTeams, gameInput, NotAsked } from './gameInput.js';
 import { kernelLock, type FileLock } from './kernelGuard.js';
+import { callsLeft } from './marketFile.js';
 import { marketNumber, type MarketNumber } from './marketNumber.js';
 import { callProvider, PROVIDER } from './modelCall.js';
 import { readPrices } from './modelCost.js';
@@ -53,10 +53,8 @@ interface Plan extends Arguments {
   prompt: PromptFile;
 }
 
-/** What is left to do for a market that nothing was done for in a run. */
-const UNTOUCHED: Left = { calls: MOST_TRIES, after: null };
-/** How a market ended for which a step threw. */
-const FAILED: MarketEnd = { isKept: false, calls: 0, after: null };
+/** How a market ended for which a step threw. This run then does no more for it. */
+const FAILED: MarketEnd = { isKept: false };
 
 /**
  * One run for one entrant and one game, each of whose markets is asked by itself. With `--show` it prints what would be
@@ -92,7 +90,8 @@ const noneLeft = (game: string): string => `No market of game ${game} is left to
 
 /**
  * Asks the model under the lock of its entrant and game, one market after the other. First it ends what an earlier run
- * left open. What goes wrong with one market is said, and the other one is asked all the same.
+ * left open, and a market that is closed is not asked. What goes wrong with one market is said, and the other one is asked
+ * all the same.
  */
 async function askAndKeep(plan: Plan, outside: AskWorld): Promise<number> {
   const world: RunWorld = { ...outside, ...runClock(outside) };
@@ -115,24 +114,29 @@ async function askAndKeep(plan: Plan, outside: AskWorld): Promise<number> {
   if (!trial) mend(home, entrant, planned, world);
   let next: Listed | null = listed;
   for (const market of marketsOf(planned.league)) {
-    const left = ends.get(market) ?? UNTOUCHED;
-    if (left.calls === 0) continue;
-    const read: Listed = next ?? (await world.read(game));
-    next = null;
-    await endBy(market, () => askWhileLeft(plan, placeOf(market), read, left, key, world));
+    if (ends.get(market) === FAILED) continue;
+    const place = placeOf(market);
+    await endBy(market, async () => {
+      if (callsLeft(place.file.read()) === 0) return null;
+      const read: Listed = next ?? (await world.read(game));
+      next = null;
+      return askWhileLeft(plan, place, read, key, world);
+    });
   }
   if (ends.size === 0) throw new NotAsked(noneLeft(game));
   return [...ends.values()].every(({ isKept }) => isKept) ? DONE : NOT_DONE;
 }
 
 /** Asks one market, and once more at the number that then stands where the answer's own did not. Null when it is not asked at all. */
-async function askWhileLeft(plan: Plan, place: AskedPlace, listed: Listed, left: Left, key: string, world: RunWorld): Promise<MarketEnd | null> {
+async function askWhileLeft(plan: Plan, place: AskedPlace, listed: Listed, key: string, world: RunWorld): Promise<MarketEnd | null> {
   const { home, market } = place;
+  const uncounted = endUncounted(place, world);
+  if (callsLeft(place.file.read()) === 0) return uncounted;
   const author = authorOf(plan, plannedNow(listed, world), world);
   const ask = makeAsk(plan, market, listed, { home: plan.trial ? null : home, author }, world);
   if (ask === null) return null;
-  const { end, listed: last } = await askMarket(ask, place, left, key, world);
-  return end.calls === 0 ? end : ((await askWhileLeft(plan, place, last, end, key, world)) ?? end);
+  const { end, isAnew, listed: last } = await askMarket(ask, place, key, world);
+  return isAnew ? ((await askWhileLeft(plan, place, last, key, world)) ?? end) : end;
 }
 
 /** How a market ended by a step of a run, and what went wrong in it as a line. */

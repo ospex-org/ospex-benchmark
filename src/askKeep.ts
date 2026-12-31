@@ -1,6 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { answersFolder, askFolder, namesIn, publicFolder, recordsFolder } from './agentsHome.js';
+import { z } from 'zod';
+import { answersFolder, askFolder, locksFolder, namesIn, publicFolder, recordsFolder } from './agentsHome.js';
 import type { Ask } from './ask.js';
 import type { AfterTry, NotSent, Try } from './askTries.js';
 import { REDACTED, redactSecretsInJson } from './config.js';
@@ -66,8 +67,13 @@ export interface AskEnd extends AfterTry {
   notAgain: NotSent | null;
 }
 
+/** What the two records of an ask tell of it: `callsBefore` is how many calls had gone out for its market by then, over every run. */
+export interface ToldOfMarket extends Told {
+  callsBefore: number;
+}
+
 /** What is on the disk of an ask before the board is read again. */
-export function openAskOf(ask: Ask, told: Told): OpenAsk {
+export function openAskOf(ask: Ask, told: ToldOfMarket): OpenAsk {
   const { at, start, asked: [{ number }] } = ask;
   const cameAt = told.tries.at(-1)?.cameAt ?? at;
   return { open: orWhyNot(() => publicRecordOf(ask, told)), own: ownRecord(ask, told), at, cameAt, start, shown: { text: numberText(ask, number), changedAt: number.changedAt } };
@@ -97,9 +103,70 @@ export function keepStopped(place: Place, ask: OpenAsk, open: KeptPublic): void 
   const { home, trial, entrant, game } = place;
   const folder = askFolder(home, trial);
   const records = recordsFolder(folder);
-  const isNamed = namesIn(records).some((name) => name.startsWith(`${entrant}.${game}.`) && readFileSync(join(records, name), 'utf8').includes(open.sha256));
-  if (!isNamed) keepRecord(records, place, ask, open, open.record.notAgain);
+  const callsBefore = ownForm.safeParse(ask.own).data?.callsBefore;
+  const isThere = callsBefore !== undefined && ownAsks(records, place).some((own) => own.public?.sha256 === open.sha256 && own.callsBefore === callsBefore);
+  if (!isThere) keepRecord(records, place, ask, open, open.record.notAgain);
   if (trial) keepTrial(folder, entrant, game, open, stampOf(ask.at));
+}
+
+const timedForm = z.object({ at: z.string().datetime() });
+
+/**
+ * What an ask's own record says of its calls and of those before them, whatever else it holds. One that was made before
+ * the calls were counted has no `callsBefore`, and the first ones have no `stoppedBefore` and no `tries` either.
+ */
+const ownForm = z.object({
+  public: z.object({ sha256: z.string().optional() }).optional(),
+  markets: z.array(z.string()),
+  callsBefore: z.number().int().optional(),
+  stoppedBefore: z.array(timedForm).default([]),
+  tries: z.array(timedForm).default([]),
+});
+type OwnAsk = z.infer<typeof ownForm>;
+
+/** What each own record in a folder of an entrant's asks about a game says. One that cannot be read says nothing. */
+const ownAsks = (folder: string, { entrant, game }: Place): OwnAsk[] =>
+  namesIn(folder)
+    .filter((name) => name.startsWith(`${entrant}.${game}.`) && name.endsWith('.json'))
+    .flatMap((name) => ownAskIn(readFileSync(join(folder, name), 'utf8')) ?? []);
+
+function ownAskIn(text: string): OwnAsk | null {
+  try {
+    return ownForm.parse(JSON.parse(text));
+  } catch {
+    return null;
+  }
+}
+
+/** What the records of a market's asks tell of its calls: the most that one of them says there were by the end of its ask, and the time of each call. */
+export interface CallsTold {
+  most: number;
+  times: ReadonlySet<string>;
+}
+
+/** The file that had the times of a game's stopped calls before each market had a file of its own. */
+const timesOfGame = (folder: string, { entrant, game }: Place): string => join(locksFolder(folder), `${entrant}.${game}.open.json`);
+
+/**
+ * What the own records of a market's asks tell of its calls. Two of one ask, which a stop can leave, tell the same. Null
+ * where no count can be held against what there is: an own record that does not say how many calls went before its ask, a
+ * public one that no own record names, and a file of a game's stopped calls. An own record that cannot be read tells
+ * nothing.
+ */
+export function callsTold(place: Place, market: MarketKey): CallsTold | null {
+  const { home, trial, entrant, game } = place;
+  const folder = askFolder(home, trial);
+  const all = ownAsks(recordsFolder(folder), place);
+  const named = new Set(all.map((own) => own.public?.sha256));
+  const asks = all.filter(({ markets }) => markets.includes(market));
+  if (existsSync(timesOfGame(folder, place))) return null;
+  const { records } = publicRecords(publicFolder(folder), entrant, game);
+  if (records.some(({ sha256, record }) => !named.has(sha256) && record.markets.some((each) => each.market === market))) return null;
+  if (asks.some(({ callsBefore }) => callsBefore === undefined)) return null;
+  return {
+    most: Math.max(0, ...asks.map(({ callsBefore = 0, tries }) => callsBefore + tries.length)),
+    times: new Set(asks.flatMap(({ stoppedBefore, tries }) => [...stoppedBefore, ...tries].map(({ at }) => at))),
+  };
 }
 
 const NOTHING_KEPT: KeptPicks = { entries: [], answers: [], answeredBefore: [], noEntry: null };
@@ -189,7 +256,7 @@ function keepRecord(folder: string, { entrant, game }: Place, ask: OpenAsk, open
 }
 
 /** What an ask's own record says of it, but for its time, its public record and why there was no other call. */
-function ownRecord({ entrant, game, block, asked, prompt, input }: Ask, { tries, stoppedBefore }: Told): object {
+function ownRecord({ entrant, game, block, asked, prompt, input }: Ask, { tries, callsBefore, stoppedBefore }: ToldOfMarket): object {
   const last = tries.filter(({ checked }) => checked !== null).at(-1);
   const faults = last?.checked?.faults ?? [];
   return {
@@ -201,6 +268,7 @@ function ownRecord({ entrant, game, block, asked, prompt, input }: Ask, { tries,
     prompt: { file: prompt.file, version: prompt.version, sha256: prompt.sha256 },
     given: { search: entrant.search, sheet: NOT_GIVEN, notebook: NOT_GIVEN },
     input: { version: GAME_INPUT_VERSION, sent: input },
+    callsBefore,
     stoppedBefore: stoppedBefore.map((stopped) => ({ at: stopped, cost: NOT_KNOWN })),
     tries: tries.map(tryRecord),
     notAgain: null,
