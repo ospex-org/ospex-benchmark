@@ -280,7 +280,8 @@ export class Bench {
   readonly root = mkdtempSync(join(tmpdir(), 'picks-'));
   readonly home = join(this.root, 'home');
   readonly picks = join(this.home, 'picks');
-  readonly main = join(this.root, 'main.js');
+  /** The stand-in's program. Its ending has it run as it is written wherever the folder for temporary files is, also under a package of modules. */
+  readonly main = join(this.root, 'main.cjs');
   /** The file of this bench's list of entrants. */
   readonly entrants = join(this.root, 'addresses.json');
   /** What the board answers, by league and in the order of its pages. */
