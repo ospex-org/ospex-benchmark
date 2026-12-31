@@ -167,7 +167,8 @@ wait. It calls nothing and writes nothing.
 damaged, one write that fails, or the program stopped at any step. After such a fault it still has the right sum, or it
 holds the day's asks until the operator raises the cap. It is not built for two or more such faults on the same day. The
 day's sum can then come out too low, by at most what the lost records held, and calls can go out that the cap would have
-held.
+held. The cap does not see a file that was changed and still reads as its form: a number changed by hand, or a file put
+back from an older copy.
 
 Where the file of a day is damaged or gone, it is made anew from the files of all markets. A raise that was in it is
 lost, and the standing cap holds. The file can have said that the day had reached its cap. The day is taken to have
@@ -191,8 +192,6 @@ that was out. The cap does not see:
 - another machine, or another folder in `OSPEX_AGENTS_HOME`;
 - a clock that is set ahead over midnight;
 - calls whose market has lost its file while the day's file is gone too;
-- a day's file that is put back from an older copy, or a file in which a number was changed and that still reads as one of
-  its form;
 - a bill of the provider that differs from its published price.
 
 **A market is closed** for its entrant at its pick, after its second call, once its game has started, and when its count
