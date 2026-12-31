@@ -39,3 +39,6 @@ export const publicFolder = (folder: string): string => join(folder, 'public');
 
 /** The folder of the records of the asks whose answers are in a folder. */
 export const recordsFolder = (folder: string): string => join(folder, 'records');
+
+/** The folder of the locks of those asks, and of the files that say what of them is open. */
+export const locksFolder = (folder: string): string => join(folder, 'locks');

@@ -127,7 +127,7 @@ export interface KeptPublic {
 }
 
 /** A time in milliseconds as a record holds it. */
-export const secondsOf = (ms: number): number => Math.floor(ms / MS_PER_SECOND);
+const secondsOf = (ms: number): number => Math.floor(ms / MS_PER_SECOND);
 
 /** The block of a read as a record holds it. */
 export const blockIn = ({ number, hash, time }: BoardBlock): PublicRecord['read'] => ({ block: Number(number), hash, time: Number(time) });

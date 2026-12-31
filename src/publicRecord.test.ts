@@ -313,7 +313,7 @@ async function keptOfAsk(bench: Bench, change: Partial<Ask>): Promise<KeptFiles>
   const stands = { again: STANDS, start: made.start };
   const tried = await askTwice(made, 'a-made-up-key', { call: provider(GOOD).call, prices: {}, clock, count: clock }, { most: 1, begins: () => undefined, settles: () => Promise.resolve(stands) });
   const place = { home: bench.home, trial: made.trial, entrant: made.entrant.entrant, game: made.game };
-  return keepAsk(place, openAskOf(made, { ...tried, stoppedBefore: [], after: null }), { ...stands, notAgain: tried.notAgain }, clock);
+  return keepAsk(place, openAskOf(made, { ...tried, callsBefore: 0, stoppedBefore: [], after: null }), { ...stands, notAgain: tried.notAgain }, clock);
 }
 
 /** Things that are thrown and are no refusal of this program, though one passes for it and one cannot be asked. */

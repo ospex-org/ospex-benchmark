@@ -142,6 +142,7 @@ test('what is kept of an ask of one market: its own record, whole, and beside it
       prompt: { file: 'full-v1.txt', version: 'v1', sha256: sha256Of(join(over.prompts, 'full-v1.txt')) },
       given: { search: { on: true, most: 5 }, sheet: 'none', notebook: 'none' },
       input: { version: 'game-input-v3', sent: shown.out.at(-1) },
+      callsBefore: 0,
       stoppedBefore: [],
       tries: [{
         at: '2026-12-27T18:32:47.000Z',
@@ -856,7 +857,7 @@ function triesKept(bench: Bench, bodies: readonly string[]): string[] {
     return { at: made.at, seconds: 1, cameAt: made.at, request, came, turn: readTurn(came), checked: null, cost: null, price: null, noCost: null, again: NOT_READ_YET };
   });
   mkdirSync(join(bench.home, 'answers', 'records'), { recursive: true });
-  const open = openAskOf(made, { tries, notAgain: null, stoppedBefore: [], after: null });
+  const open = openAskOf(made, { tries, notAgain: null, callsBefore: 0, stoppedBefore: [], after: null });
   const place = { home: bench.home, trial: false, entrant: entrant.entrant, game: PISTONS };
   const { record } = keepAsk(place, open, { again: NOT_READ_YET, start: made.start, notAgain: null }, () => made.at);
   return (readJson(record) as { tries: object[] }).tries.map((each) => JSON.stringify(each));
