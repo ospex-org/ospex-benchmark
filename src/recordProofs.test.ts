@@ -153,17 +153,17 @@ test('two entries with one name and no file here each have their end: the first 
     assert.deepEqual([bench.endedOnes(), await bench.pass()], [[OLDER, HOME_ENTRY].sort(), NOTHING]);
   }));
 
-test('a file of an entry whose events hold no commitment is read as any other one: an open one goes on, and an ended one stays ended', () =>
+test('a file of an entry that holds no commitment and no last word of send-entries is read as any other one: an open one goes on, and an ended one stays ended', () =>
   RecordBench.use(THREE, async (bench) => {
-    const withoutCommitments = (path: string): void => {
+    const withoutBoth = (path: string): void => {
       const file = join(bench.bench.home, 'recording', path);
-      const note = JSON.parse(readFileSync(file, 'utf8')) as { events: Fields[] };
-      writeFileSync(file, JSON.stringify({ ...note, events: note.events.map(({ commitment: _, ...event }) => event) }));
+      const { lastOfSending: _, ...note } = JSON.parse(readFileSync(file, 'utf8')) as { lastOfSending: unknown; events: Fields[] };
+      writeFileSync(file, JSON.stringify({ ...note, events: note.events.map(({ commitment: __, ...event }) => event) }));
     };
     bench.answers({ send: { entries: { [HOME_ENTRY]: WAITS } } });
     await bench.pass();
-    withoutCommitments(`${HOME_ENTRY}.json`);
-    withoutCommitments(join('ended', `${MODEL_TOTAL}.json`));
+    withoutBoth(`${HOME_ENTRY}.json`);
+    withoutBoth(join('ended', `${MODEL_TOTAL}.json`));
     const ended = bench.proofOf(MODEL_TOTAL);
     bench.answers({ send: { left: [ended] } });
     assert.deepEqual(await bench.pass().then(({ err, ...end }) => [err, gist({ err, ...end })]), [[], [[HOME_ENTRY, 'recorded', null]]]);
