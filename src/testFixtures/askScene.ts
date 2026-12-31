@@ -6,7 +6,7 @@ import { basename, join } from 'node:path';
 import { type Came } from '../modelCall.js';
 import { timeUp } from '../runClock.js';
 import { type MarketKey } from '../types.js';
-import { argvOf, ask, CANADIENS, CANADIENS_ANSWER, marketsAsked, PISTONS, PISTONS_ANSWER, provider, publicIn, readJson, scored, SEARCH, type AskEnd, type Sent } from './askBench.js';
+import { argvOf, ask, CANADIENS, CANADIENS_ANSWER, countFile, marketsAsked, PISTONS, PISTONS_ANSWER, provider, publicIn, readJson, scored, SEARCH, type AskEnd, type Sent } from './askBench.js';
 import { Bench, CAPTURED_AT_MS, capturedBoard, changeNumbers, fetchGameAt, listedGame, MINUTE, numbersOf, SECOND, type Listing } from './picksBench.js';
 import { stoppedAt } from './stoppedAt.js';
 
@@ -187,10 +187,10 @@ export class Scene {
     return text === undefined ? null : JSON.parse(text);
   }
 
-  /** What is kept of a market's ask that has no end yet, or null. */
+  /** The file of a market's calls while an answer in it has no end yet, or null. */
   waiting(game: string, market: string): string | null {
-    const path = join(this.bench.home, 'answers', 'locks', `${SEARCH}.${game}.${market}.open.json`);
-    return existsSync(path) ? readFileSync(path, 'utf8') : null;
+    const path = countFile(this.bench, market, { game });
+    return existsSync(path) && readJson(path)['came'] !== null ? readFileSync(path, 'utf8') : null;
   }
 }
 

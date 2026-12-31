@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { z } from 'zod';
 import { answersFolder, askFolder, namesIn, publicFolder, recordsFolder } from './agentsHome.js';
 import type { Ask } from './ask.js';
 import type { AfterTry, NotSent, Try } from './askTries.js';
@@ -13,7 +14,7 @@ import { PROVIDER } from './modelCall.js';
 import { dollarsOf, sumOf } from './modelCost.js';
 import { PLAIN_WORD, type Turn } from './modelTurn.js';
 import { decisionOf, pickPath } from './pickName.js';
-import { entryOf, keepPublic, keptAnswerOf, picksIn, publicName, publicRecordOf, publicRecords, withEnd, type KeptPublic, type Told } from './publicRecord.js';
+import { entryOf, keepPublic, keptAnswerOf, picksIn, publicName, publicRecordOf, publicRecords, secondsOf, withEnd, type KeptPublic, type Told } from './publicRecord.js';
 import { numberText, type ShownNumber } from './secondRead.js';
 import type { MarketKey } from './types.js';
 
@@ -97,9 +98,48 @@ export function keepStopped(place: Place, ask: OpenAsk, open: KeptPublic): void 
   const { home, trial, entrant, game } = place;
   const folder = askFolder(home, trial);
   const records = recordsFolder(folder);
-  const isNamed = namesIn(records).some((name) => name.startsWith(`${entrant}.${game}.`) && readFileSync(join(records, name), 'utf8').includes(open.sha256));
+  const isNamed = ownTexts(records, place).some((text) => text.includes(open.sha256));
   if (!isNamed) keepRecord(records, place, ask, open, open.record.notAgain);
   if (trial) keepTrial(folder, entrant, game, open, stampOf(ask.at));
+}
+
+/** The text of each own record in a folder of an entrant's asks about a game. */
+const ownTexts = (folder: string, { entrant, game }: Place): string[] =>
+  namesIn(folder)
+    .filter((name) => name.startsWith(`${entrant}.${game}.`) && name.endsWith('.json'))
+    .map((name) => readFileSync(join(folder, name), 'utf8'));
+
+const timedForm = z.object({ at: z.string().datetime() });
+
+/** What an ask's own record says of its calls and of those that were stopped before them, whatever else it holds. */
+export const ownForm = z.object({
+  markets: z.array(z.string()),
+  stoppedBefore: z.array(timedForm),
+  tries: z.array(timedForm.extend({ faults: z.array(z.unknown()).nullable().default(null) })),
+});
+const ownFileForm = ownForm.extend({ public: z.object({ sha256: z.string().optional() }) });
+
+/**
+ * The time in seconds of each call for a market that the records of its asks tell of: by the asks' own records, and by each
+ * public record that none of those names. A record that cannot be read tells of none. Two own records of one ask, which a
+ * stop can leave, tell of it once.
+ */
+export function callsTold(place: Place, market: MarketKey): number[] {
+  const { home, trial, entrant, game } = place;
+  const folder = askFolder(home, trial);
+  const own = ownTexts(recordsFolder(folder), place).flatMap((text) => ownFileIn(text) ?? []);
+  const named = new Set(own.map(({ public: { sha256 } }) => sha256));
+  const ofAsks = own.filter(({ markets }) => markets.includes(market)).map(({ stoppedBefore, tries }) => [...stoppedBefore, ...tries].map(({ at }) => secondsOf(Date.parse(at))));
+  const open = publicRecords(publicFolder(folder), entrant, game).records.filter(({ sha256, record }) => !named.has(sha256) && record.markets.some((each) => each.market === market));
+  return [...new Map(ofAsks.map((times) => [times.join(), times])).values(), ...open.map(({ record }) => [...record.stoppedBefore, ...record.tries.map(({ at }) => at)])].flat();
+}
+
+function ownFileIn(text: string): z.infer<typeof ownFileForm> | null {
+  try {
+    return ownFileForm.parse(JSON.parse(text));
+  } catch {
+    return null;
+  }
 }
 
 const NOTHING_KEPT: KeptPicks = { entries: [], answers: [], answeredBefore: [], noEntry: null };

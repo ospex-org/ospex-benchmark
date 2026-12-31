@@ -1,11 +1,11 @@
 import { relative } from 'node:path';
 import type { Ask } from './ask.js';
-import { keepAsk, keepStopped, openAskOf, type KeptFiles, type KeptPicks, type OpenAsk, type Place } from './askKeep.js';
-import type { OpenFile } from './askLock.js';
-import { askTwice, isAnotherDue, type NotSent, type Try, type TryWorld } from './askTries.js';
+import { callsTold, keepAsk, keepStopped, openAskOf, type KeptFiles, type KeptPicks, type OpenAsk, type Place } from './askKeep.js';
+import { askTwice, hasReached, isAnotherDue, MOST_TRIES, type NotSent, type Try, type TryWorld } from './askTries.js';
 import { orInstead } from './failedStep.js';
-import type { Listed } from './plannedGame.js';
-import { hasAnswer, NOT_READ_YET, picksIn, publicRecords, STOOD, isEndOf, type Again } from './publicRecord.js';
+import { callsLeft, callsNotMade, endOfAnswer, UNTOUCHED, withCall, withLastEnd, type CallEnd, type Closed, type ClosedBy, type CountedCall, type MarketFile, type MarketState } from './marketFile.js';
+import { hasStarted, type Listed } from './plannedGame.js';
+import { hasAnswer, hasMoved, NOT_READ_YET, picksIn, publicRecords, secondsOf, STOOD, isEndOf, type Again, type KeptPublic } from './publicRecord.js';
 import type { RunClock } from './runClock.js';
 import { againOf, isTooLate, marketRead } from './secondRead.js';
 import { publicFolder, askFolder } from './agentsHome.js';
@@ -17,22 +17,26 @@ export interface MarketWorld extends TryWorld, RunClock {
   err: (line: string) => void;
 }
 
-/** One market of an ask: where its files go, and the file that says what of it has no end yet. */
+/** One market of an ask: where its files go, and the file that has the count of its calls and what of it has no end yet. */
 export interface AskedPlace extends Place {
   market: MarketKey;
-  file: OpenFile;
+  file: MarketFile;
 }
 
-/** What is left to do for a market in a run: the most calls, and the SHA-256 of the record of an answer that did not stand, which the next record names. */
-export interface Left {
-  calls: number;
-  after: string | null;
-}
-
-/** How a market ended in a run, or an ask of it: whether its pick is kept, and what is left to do. */
-export interface MarketEnd extends Left {
+/** How a market ended in a run, or an ask of it. */
+export interface MarketEnd {
   isKept: boolean;
 }
+
+/** What is said of a market that is closed with no pick, by why. */
+const WHY_CLOSED: Record<ClosedBy, string> = {
+  'calls used up': `its ${MOST_TRIES} calls are used up`,
+  'game started': 'its game has started',
+  'count not read': 'the count of its calls cannot be read, so they are taken as used up',
+};
+
+/** What is said where a try did not reach the model and the market has a call left. */
+const LEFT_FOR_LATER = 'the one that was made did not reach the model, and the other one is left for a later run.';
 
 /** What is said of an answer that is no pick, by how the read after it ended. */
 const NO_PICK: Record<Exclude<Again['end'], typeof STOOD>, string> = {
@@ -49,45 +53,121 @@ interface Settled {
 }
 
 /**
- * Makes one ask of one market, and hands on the last read of the board. What came of each call is on the disk before the
- * board is read again. An answer that this read cannot settle stays there for a later run.
+ * Makes one ask of one market with the calls that are left for it, and hands on the last read of the board. Each call is
+ * counted on the disk before it goes out, and what came of it is there before the board is read again. An answer that this
+ * read cannot settle stays there for a later run. `isAnew` says that this run asks the market once more, at the number of
+ * that read.
  */
-export async function askMarket(ask: Ask, place: AskedPlace, { calls, after }: Left, key: string, world: MarketWorld): Promise<{ end: MarketEnd; listed: Listed }> {
+export async function askMarket(ask: Ask, place: AskedPlace, key: string, world: MarketWorld): Promise<{ end: MarketEnd; isAnew: boolean; listed: Listed }> {
   const { file, market } = place;
-  const { stopped: stoppedBefore } = file.read();
+  const before = file.read();
+  const { stopped: stoppedBefore, after } = before;
+  const most = callsLeft(before);
   const { tries, notAgain, settled } = await askTwice(ask, key, world, {
-    most: calls,
-    begins: () => file.begins(world.clock()),
-    settles: async (made) => {
+    most,
+    begins: (at) => file.write(withCall(file.read(), at)),
+    settles: async (made, last) => {
       const open = openAskOf(ask, { tries: made, notAgain: null, stoppedBefore, after });
-      file.write({ stopped: [], came: open });
+      const state = file.read();
+      file.write({ ...state, calls: withLastEnd(state.calls, endOf(last)), stopped: [], came: open });
       const listed = await world.read(ask.game);
       return { open, listed, ...settledBy(open, market, listed, false, world) };
     },
   });
-  const { isKept, isMoved, after: next } = endAsk(place, [], settled.open, settled, { tries, notAgain }, world);
+  const { isKept, isMoved, closed } = endAsk(place, settled.open, settled, { tries, notAgain }, world);
+  const isLeft = callsLeft(file.read()) > 0;
   const last = tries.at(-1);
-  if (settled.words !== null && last !== undefined && isAnotherDue(last) && tries.length < calls) world.err(`There was no other try: ${settled.words}`);
-  return { end: { isKept, calls: isMoved ? calls - tries.length : 0, after: next }, listed: settled.listed };
+  const isThere = last !== undefined && hasReached(last);
+  const why = isLeft && !isThere ? LEFT_FOR_LATER : settled.words;
+  if (why !== null && last !== undefined && isAnotherDue(last) && tries.length < most) world.err(`There was no other try: ${why}`);
+  sayClosed(market, closed, world);
+  return { end: { isKept }, isAnew: isMoved && isThere && isLeft, listed: settled.listed };
 }
 
+const endOf = (last: Try): CallEnd => (last.checked === null && !hasReached(last) ? 'not reached' : endOfAnswer(last.checked?.faults ?? null));
+
 /**
- * Ends the ask of a market whose answer an earlier run left on the disk, with no call: by the public record that is made
- * of it already, or by a read of the board. Null where there is none.
+ * Ends what earlier runs left of a market, with no call, and closes it where no other call can go out for it. An answer
+ * that is on the disk ends by the public record that is made of it already, or by this read of the board. Null where this
+ * run ended nothing.
  */
 export function endEarlier(place: AskedPlace, listed: Listed, world: MarketWorld): MarketEnd | null {
-  const { file, market, home, trial, entrant, game } = place;
-  const { stopped, came } = file.read();
-  if (came === null) return null;
-  const { open } = came;
-  const made = typeof open === 'string' ? undefined : publicRecords(publicFolder(askFolder(home, trial)), entrant, game).records.find((record) => isEndOf(record, open));
-  if (made !== undefined) {
-    keepStopped(place, came, made);
-    file.write({ stopped, came: null });
-    return picksIn(made).length > 0 ? { isKept: true, calls: 0, after: null } : { isKept: false, calls: 1, after: made.sha256 };
+  const { file, market, home, trial } = place;
+  const state = file.find();
+  if (state !== null && state.closed !== null) {
+    if (trial) world.err(`The ${market} is not asked: its trial is closed. To start it over, set the file ${relative(home, file.path)} aside by hand.`);
+    return null;
   }
-  const { isKept, isWaiting, after } = endAsk(place, stopped, came, settledBy(came, market, listed, true, world), { tries: [], notAgain: null }, world);
-  return { isKept, calls: isKept || isWaiting ? 0 : 1, after };
+  if (state === null || !isCounted(place, state)) return closeUncounted(place, state ?? UNTOUCHED, world);
+  if (state.came !== null) return settleEarlier(place, state.came, listed, world);
+  if (state.calls.length === 0) return null;
+  const closed = closedWithout(state.calls, marketRead(listed, market, world.clock()).end === 'started');
+  if (closed === null) return null;
+  file.write({ ...state, closed });
+  sayClosed(market, closed, world);
+  return { isKept: false };
+}
+
+/** Whether a market's file has each call that the records of its asks tell of. A trial's is not held to them: it is started over without its file. */
+function isCounted(place: AskedPlace, { calls }: MarketState): boolean {
+  if (place.trial) return true;
+  const told = callsTold(place, place.market);
+  const counted = calls.map(({ at }) => secondsOf(Date.parse(at)));
+  const timesIn = (times: readonly number[], time: number): number => times.filter((each) => each === time).length;
+  return told.every((time) => timesIn(counted, time) >= timesIn(told, time));
+}
+
+/** Closes a market whose count cannot be read. What there is of its file stays under another name. One that has a pick in a public record is closed with it. */
+function closeUncounted(place: AskedPlace, state: MarketState, world: MarketWorld): MarketEnd | null {
+  const { file, market, home } = place;
+  const isPick = recordsOf(place).some((record) => picksIn(record).includes(market));
+  const closed = isPick ? WITH_A_PICK : withNone('count not read');
+  const aside = file.setAside();
+  file.write({ ...state, came: null, closed });
+  sayClosed(market, closed, world);
+  if (aside !== null) world.err(`The file of the ${market} that cannot be used is kept as ${relative(home, aside)}.`);
+  return isPick ? null : { isKept: false };
+}
+
+const recordsOf = ({ home, trial, entrant, game }: Place): KeptPublic[] => publicRecords(publicFolder(askFolder(home, trial)), entrant, game).records;
+
+function settleEarlier(place: AskedPlace, came: OpenAsk, listed: Listed, world: MarketWorld): MarketEnd {
+  const { market } = place;
+  const { open } = came;
+  const settled = settledBy(came, market, listed, true, world);
+  const made = typeof open === 'string' ? undefined : recordsOf(place).find((record) => isEndOf(record, open));
+  if (made === undefined) {
+    const { isKept, closed } = endAsk(place, came, settled, { tries: [], notAgain: null }, world);
+    sayClosed(market, closed, world);
+    return { isKept };
+  }
+  keepStopped(place, came, made);
+  const isPick = picksIn(made).length > 0;
+  sayClosed(market, writeEnd(place, { isPick, after: hasMoved(made) ? made.sha256 : null, isStarted: hasStarted(settled.start, nowAfter(came, world)) }), world);
+  return { isKept: isPick };
+}
+
+const WITH_A_PICK: Closed = { how: 'pick', why: null };
+const withNone = (why: ClosedBy): Closed => ({ how: 'no pick', why });
+
+/** What closes a market that has no pick after these calls, or null while another one can go out. */
+function closedWithout(calls: readonly CountedCall[], isStarted: boolean): Closed | null {
+  if (callsNotMade(calls) === 0) return withNone('calls used up');
+  return isStarted ? withNone('game started') : null;
+}
+
+/** Writes at once that the ask of a market has its records, what came of its answer, and whether the market is closed by it. */
+function writeEnd({ file }: AskedPlace, { isPick, after, isStarted }: { isPick: boolean; after: string | null; isStarted: boolean }): Closed | null {
+  const state = file.read();
+  const calls = state.calls.map((call) => (call.end === 'answered' ? { ...call, end: isPick ? ('pick' as const) : ('voided' as const) } : call));
+  const closed = isPick ? WITH_A_PICK : closedWithout(calls, isStarted);
+  file.write({ ...state, calls, came: null, after, closed });
+  return closed;
+}
+
+/** Says that a market is closed with no pick. The lines on a pick say that one of its own. */
+function sayClosed(market: MarketKey, closed: Closed | null, { err }: MarketWorld): void {
+  if (closed?.how === 'no pick') err(`The ${market} is closed with no pick: ${WHY_CLOSED[closed.why]}.`);
 }
 
 /** The time now after the answer of an open ask, in milliseconds. It is never before the answer came, also in a later run whose clock is behind. */
@@ -108,25 +188,25 @@ const settledBy = (open: OpenAsk, market: MarketKey, listed: Listed, late: boole
 /** Ends an ask by the read after its last call, or leaves its answer open where a later read can still settle it. */
 function endAsk(
   place: AskedPlace,
-  stopped: readonly string[],
   open: OpenAsk,
   { again, start, words }: Settled,
   { tries, notAgain }: { tries: readonly Try[]; notAgain: NotSent | null },
   world: MarketWorld,
-): { isKept: boolean; isMoved: boolean; isWaiting: boolean; after: string | null } {
+): { isKept: boolean; isMoved: boolean; closed: Closed | null } {
   const { file, market } = place;
   const isAnswered = typeof open.open !== 'string' && hasAnswer(open.open);
   if (isAnswered && again.end === 'not settled' && !isTooLate(again, start, nowAfter(open, world))) {
-    if (start !== open.start) file.write({ stopped, came: { ...open, start } });
+    if (start !== open.start) file.write({ ...file.read(), came: { ...open, start } });
     world.err(`The answer on the ${market} waits for a read of the board that settles whether its number stood. ${words}`);
-    return { isKept: false, isMoved: false, isWaiting: true, after: null };
+    return { isKept: false, isMoved: false, closed: null };
   }
   const kept = keepAsk(place, open, { again, start, notAgain }, world.clock);
-  file.write({ stopped, came: null });
+  const isMoved = again.end === 'moved';
+  const isPick = kept.answers.length + kept.answeredBefore.length > 0;
+  const closed = writeEnd(place, { isPick, after: isMoved ? kept.sha256 : null, isStarted: hasStarted(start, nowAfter(open, world)) });
   tell(place, kept, tries, notAgain, world);
   if (isAnswered && again.end !== STOOD) world.err(`The answer on the ${market} is no pick: ${NO_PICK[again.end]}.`);
-  const isMoved = again.end === 'moved';
-  return { isKept: kept.answers.length > 0 && kept.noEntry === null, isMoved, isWaiting: false, after: isMoved ? kept.sha256 : null };
+  return { isKept: kept.answers.length > 0 && kept.noEntry === null, isMoved, closed };
 }
 
 function tell({ home, market }: AskedPlace, kept: KeptFiles, tries: readonly Try[], notAgain: NotSent | null, world: MarketWorld): void {

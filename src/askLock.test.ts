@@ -1,16 +1,34 @@
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { test } from 'node:test';
+import { sha256Hex } from './canonical.js';
 import { kernelLock } from './kernelGuard.js';
-import { argvOf, ask, CANADIENS, CANADIENS_ANSWER, filesUnder, KEYS, PISTONS, PISTONS_ANSWER, PLAIN, provider, readJson, scored, SEARCH } from './testFixtures/askBench.js';
+import {
+  argvOf,
+  ask,
+  CANADIENS,
+  CANADIENS_ANSWER,
+  CLOSED_BY,
+  closing,
+  countFile,
+  filesUnder,
+  forget,
+  KEYS,
+  PISTONS,
+  PISTONS_ANSWER,
+  PLAIN,
+  provider,
+  readJson,
+  scored,
+} from './testFixtures/askBench.js';
 import { Bench, CAPTURED_AT_MS, ended, until } from './testFixtures/picksBench.js';
 
 const linuxOnly = { skip: process.platform === 'linux' ? false : 'this system has no flock' };
 const notOnLinux = { skip: process.platform === 'linux' ? 'this system has flock' : false };
 
 const RUNNING = 'Another ask of this entrant for this game is running.';
-const START_MS = Date.parse('2026-12-28T00:00:00Z');
+const MARKETS = ['spread', 'total'];
 
 /** For each market the time of each stopped call that its newest record in a folder tells of, and what is said of its cost. */
 function toldIn(bench: Bench, folder: string): Record<string, unknown> {
@@ -44,28 +62,39 @@ test('never two asks of one entrant and one game at once: the second makes no ca
     assert.deepEqual([(await first).code, sent.length], [0, 2]);
   }));
 
-test('an ask that was stopped does not stop the next one, whose record tells of it with its time and a cost that is not known; the one after tells of none', () =>
+test('an ask that was stopped does not stop the next one, whose record tells of it with its time and a cost that is not known; both calls are then made, and there is no other', () =>
   Bench.use(async (bench) => {
-    const over = { ...scored(bench), call: provider('{}').call };
+    const { call, sent } = provider('{}');
     await stop(bench, CAPTURED_AT_MS);
     assert.deepEqual(filesUnder(bench), []);
-    await stop(bench, CAPTURED_AT_MS + 1000);
-    for (const [at, told] of [[2000, stoppedAt(CAPTURED_AT_MS, CAPTURED_AT_MS + 1000)], [3000, []]] as const) {
-      assert.equal((await ask(bench, argvOf(PISTONS), { ...over, clock: () => CAPTURED_AT_MS + at })).code, 1);
-      assert.deepEqual(toldIn(bench, 'answers'), { spread: told, total: told });
+    const told = stoppedAt(CAPTURED_AT_MS);
+    for (const at of [2000, 3000]) {
+      assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), call, clock: () => CAPTURED_AT_MS + at })).code, 1);
+      assert.deepEqual([sent.length, toldIn(bench, 'answers')], [MARKETS.length, { spread: told, total: told }]);
     }
+  }));
+
+test('never a call after two that were stopped: each market is closed, a line says it, and no record tells of them', () =>
+  Bench.use(async (bench) => {
+    await stop(bench, CAPTURED_AT_MS);
+    await stop(bench, CAPTURED_AT_MS + 1000);
+    const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), clock: () => CAPTURED_AT_MS + 2000 });
+    assert.deepEqual(end, { code: 1, out: [], err: MARKETS.map((market) => closing(market)) });
+    assert.deepEqual(filesUnder(bench), []);
+    const times = [CAPTURED_AT_MS, CAPTURED_AT_MS + 1000].map((at) => new Date(at).toISOString());
+    for (const market of MARKETS) assert.deepEqual(readJson(countFile(bench, market))['stopped'], times);
   }));
 
 test('an ask that is not made is told of by no record, and what was stopped before it still is', () =>
   Bench.use(async (bench) => {
-    const over = scored(bench);
     const isNotMade = async (): Promise<void> => {
-      assert.deepEqual(await ask(bench, argvOf(PISTONS), { ...over, clock: () => START_MS }), { code: 1, out: [], err: ['Game 769 has started.'] });
+      const { code, out, err } = await ask(bench, argvOf(PISTONS), scored(bench, []));
+      assert.deepEqual([code, out, err.map((line) => line.includes('is not in the list of entrants'))], [1, [], [true]]);
     };
     await isNotMade();
     await stop(bench, CAPTURED_AT_MS);
     await isNotMade();
-    assert.equal((await ask(bench, argvOf(PISTONS), { ...over, call: provider(PISTONS_ANSWER).call })).code, 0);
+    assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider(PISTONS_ANSWER).call })).code, 0);
     assert.deepEqual(toldIn(bench, 'answers'), { spread: stoppedAt(CAPTURED_AT_MS), total: stoppedAt(CAPTURED_AT_MS) });
   }));
 
@@ -79,15 +108,40 @@ test('two asks at once after one that was stopped: one goes on and tells of it, 
     assert.deepEqual(toldIn(bench, 'answers'), { spread: stoppedAt(CAPTURED_AT_MS), total: stoppedAt(CAPTURED_AT_MS) });
   }));
 
-test('never a call when the times of the stopped asks cannot be read', () =>
+/** Texts that are no file of a market's calls, or say of one what cannot be. */
+const NOT_READ = [
+  '',
+  '{}',
+  '["yesterday"]',
+  '{"version":"open-ask-v1","stopped":["yesterday"],"came":null}',
+  '{"version":"open-ask-v1","stopped":[],"came":{"own":{}}}',
+  '{"version":"market-calls-v1","calls":[{"at":"yesterday","end":"out"}],"stopped":[],"after":null,"closed":null,"came":null}',
+  '{"version":"market-calls-v1","calls":[{"at":"2026-12-27T18:32:47.000Z","end":"lost"}],"stopped":[],"after":null,"closed":null,"came":null}',
+  '{"version":"market-calls-v1","stopped":[],"after":null,"closed":null,"came":null}',
+];
+
+test('never a call when the file of the calls cannot be read: it stays as it was under another name, and the market is closed', () =>
   Bench.use(async (bench) => {
-    await stop(bench, CAPTURED_AT_MS);
-    const files = ['spread', 'total'].map((market) => join('answers', 'locks', `${SEARCH}.769.${market}.open.json`));
-    for (const text of ['', '{}', '["yesterday"]', '{"version":"open-ask-v1","stopped":["yesterday"],"came":null}']) {
-      for (const file of files) writeFileSync(join(bench.home, file), text);
-      assert.deepEqual(await ask(bench, argvOf(PISTONS), scored(bench)), { code: 1, out: [], err: files.map((file) => `The file ${file} cannot be read.`) });
-      for (const file of files) assert.equal(readFileSync(join(bench.home, file), 'utf8'), text);
+    for (const text of NOT_READ) {
+      forget(bench);
+      await stop(bench, CAPTURED_AT_MS);
+      const files = MARKETS.map((market) => countFile(bench, market));
+      for (const file of files) writeFileSync(file, text);
+      const aside = files.map((file) => `${file}.${sha256Hex(text)}.aside`);
+      const err = MARKETS.flatMap((market, index) => [closing(market, CLOSED_BY.notRead), `The file of the ${market} that cannot be used is kept as ${relative(bench.home, aside[index] ?? '')}.`]);
+      assert.deepEqual(await ask(bench, argvOf(PISTONS), scored(bench)), { code: 1, out: [], err }, text);
+      for (const file of aside) assert.equal(readFileSync(file, 'utf8'), text);
+      for (const file of files) assert.deepEqual(readJson(file)['closed'], { how: 'no pick', why: 'count not read' }, text);
     }
+  }));
+
+test('never a call where what has the name of that file cannot be opened: a line says so, and it stays as it is', () =>
+  Bench.use(async (bench) => {
+    const files = MARKETS.map((market) => countFile(bench, market));
+    for (const file of files) mkdirSync(file, { recursive: true });
+    const err = files.map((file) => `The file ${relative(bench.home, file)} cannot be read.`);
+    assert.deepEqual(await ask(bench, argvOf(PISTONS), scored(bench)), { code: 1, out: [], err });
+    for (const file of files) assert.deepEqual(readdirSync(file), []);
   }));
 
 test('never a call without a lock: where the system has none, the ask says so', notOnLinux, () =>
@@ -118,6 +172,6 @@ test("the system's own lock, in processes of their own: one that is killed leave
     for (const each of both) each.kill('SIGKILL');
     await Promise.all(ends);
 
-    assert.equal((await ask(bench, argvOf(PISTONS), { lock: kernelLock, call: provider(PISTONS_ANSWER).call })).code, 0);
-    assert.deepEqual(toldIn(bench, 'trials'), { spread: stoppedAt(CAPTURED_AT_MS, CAPTURED_AT_MS), total: [] });
+    const { code, err } = await ask(bench, argvOf(PISTONS), { lock: kernelLock, call: provider(PISTONS_ANSWER).call });
+    assert.deepEqual([code, err, toldIn(bench, 'trials')], [1, [closing('spread')], { total: [] }]);
   }));

@@ -4,8 +4,8 @@
 market in a call, and keeps what it answers. With `--show` it prints instead what would be sent, writes nothing and calls
 no model: the prompt's file, version and SHA-256, the settings of a call, then the input of each market.
 
-**It is started by hand alone.** At most two calls go out for a market in one run, and nothing counts them over runs yet.
-Nor does anything bound what the calls of a day cost. No timer may start `ask` before both are there.
+**It is started by hand alone.** At most two calls ever go out for one entrant and one market, as told below. Nothing
+bounds yet what the calls of a day cost, and no timer may start `ask` before something does.
 
 | Entrant | Prompt | Web search |
 | --- | --- | --- |
@@ -31,17 +31,17 @@ same read of the public board. No number of our own book is in it, and no time i
   - `lastMoved`: how long before `now` the board says that the number last changed, in whole minutes rounded down;
 - `notebook` and `sheet`: two places for later, with the version `none`.
 
-A market is asked when its number is whole and it has no kept answer, no entry, and no answer that waits; in a trial,
-whenever its number is whole and no answer waits. A number that no entry can hold, such as a price beyond 100,000, is
-left out too. A number is whole when the board shows both prices, each a whole number at or beyond 100 either way, when
-it last changed and when it was last fetched, each a time of at most 40 characters, and the line in whole tenths of a
-point: for a spread two lines that mirror each other, and for a total one above 0. No market is asked, in a trial either,
-at a number that the board last fetched more than 186 seconds ago, by this machine's clock or by the time of the read's
-block, whichever is later: it waits for a fresh one. When the number last changed plays no part, and neither does what our
-own book holds. A game that has started is not asked. A page of the board is not read when a block on it is not in the
-chain's form: a number and a time of at most 40 digits each, and a hash of `0x` and 64 hex digits in lower case. Whatever
-is left out is said with its reason. The game's other market is asked all the same: nothing that goes wrong with one of
-them holds the other one back.
+A market is asked when its number is whole, a call is left for it, and it has no kept answer, no entry, and no answer
+that waits; in a trial, whenever its number is whole, a call is left and no answer waits. A number that no entry can
+hold, such as a price beyond 100,000, is left out too. A number is whole when the board shows both prices, each a whole
+number at or beyond 100 either way, when it last changed and when it was last fetched, each a time of at most 40
+characters, and the line in whole tenths of a point: for a spread two lines that mirror each other, and for a total one
+above 0. No market is asked, in a trial either, at a number that the board last fetched more than 186 seconds ago, by
+this machine's clock or by the time of the read's block, whichever is later: it waits for a fresh one. When the number
+last changed plays no part, and neither does what our own book holds. A game that has started is not asked. A page of
+the board is not read when a block on it is not in the chain's form: a number and a time of at most 40 digits each, and
+a hash of `0x` and 64 hex digits in lower case. Whatever is left out is said with its reason. The game's other market is
+asked all the same: nothing that goes wrong with one of them holds the other one back.
 
 An ask that is no trial needs a row in [the list of entrants](ENTRIES.md#the-list-of-entrants) that counts at the block of
 the read. Without one no model is called.
@@ -56,8 +56,8 @@ much of it is read.
 **The read after a call.** What came is put on the disk, and then the board is read again. An answer is a pick only where
 that read shows the number that the model was shown. The read ends in one of four ways, and the record says which:
 - `stood`: the league, the two teams, the line and both prices are the same;
-- `moved`: one of them is another. The answer is no pick. It is kept in public with what it cost, and the market is asked
-  once more, at the number that now stands;
+- `moved`: one of them is another. The answer is voided: it is no pick, and it is kept in public with what it cost. While
+  a call is left the market is asked once more, at the number that now stands;
 - `started`: the game has started, by the board's start and this machine's clock or the time of the read's block. The
   answer is no pick;
 - `not settled`: the board could not be read, or the market has no whole number on it, or one that was last fetched more
@@ -80,11 +80,42 @@ board can still pass for a fresh one there.
 The number on the board can itself be up to 186 seconds old. A move of that last while before the answer came can pass
 unseen.
 
-**One more call**, and never a third in one run. After an answer with a fault, while the number stands, the same request
-goes out again with that answer and each fault, and without search. After no finished answer (a refusal, a turn that was
-cut off, a call that failed), while the number stands, the first request goes out again unchanged. After a number that
-moved, the market is asked anew at the number of the read that showed it: with a first request, and with records of its
-own. Without a good answer there is no pick. No second call goes out once the game has started, and `notAgain` says so.
+**At most two calls, ever.** For one entrant and one market the model is called at most twice, over every run and every
+stop, until the game starts. Every call counts, whatever came of it: a pick, an answer with a fault, one that was
+voided, an error, a call that never reached the model, and one that a stop cut off. A read of the board is no call. The
+count is on the disk before the call goes out. So a stop between the two costs that call, and never gives a third.
+
+What the second call is goes by what came of the first:
+- after an answer with a fault, while the number stands, the same request goes out again with that answer and each fault,
+  and without search;
+- after no finished answer (a refusal, a turn that was cut off, a call that broke off), while the number stands, the first
+  request goes out again unchanged;
+- after a number that moved, the market is asked anew at the number of the read that showed it: with a first request, and
+  with records of its own. The first of them names in `after` the record of the voided answer;
+- after a call that did not reach the model, this run makes no other. The next run makes it. Such a call never had a
+  secured connection, or got an error of HTTP for an answer. Where that cannot be told, the call counts as one that did
+  reach the model.
+
+So an outage of seconds does not use up both calls. One that lasts over two runs does, and the market then gets no pick.
+Without a good answer there is no pick. No second call goes out once the game has started, and `notAgain` says so.
+
+**A market is closed** for its entrant at its pick, after its second call, once its game has started, and when its count
+cannot be read. No later run asks it. `closed` in its file says how it ended: `how` is `pick` or `no pick`, and `why` is
+`calls used up`, `game started` or `count not read`, or null for a pick. The run that closes a market with no pick says
+so in one line, and a later run says nothing of it. It takes a run to close one: the file of a market that no run came
+back to says `closed` null also after the start. A market that no call was made for has no file, and none is made at the
+start. A market that was closed at the start of its game stays closed when that game is put off to a later time.
+
+**A count that cannot be read is used up.** Before a market is asked, its file is held against the records of its asks,
+public ones and own ones. The market is closed when the file is damaged, when there is none though a record names a
+call, and when a call that a record names is not in it. If the records have a pick, it is closed with that pick. The old
+file stays beside the new one, as `<its name>.<SHA-256 of its bytes>.aside`. One thing cannot be seen: a file that is
+gone when no record names a call, as after a first call that was stopped. Such a market counts as one that was never
+asked. For a market that is no trial there is no way to start the count over.
+
+**A trial** has a count of its own, with the same limit and the same ends. It is not held against the records. To ask a
+closed one again, set its file aside by hand: give `trials/locks/<entrant>.<game>.<market>.open.json` another name. The
+line that refuses the trial names that file.
 
 **A step that fails after a call** does not end the ask, and its try is in the record with the same fields as any other.
 When the reading of what came fails, nothing was read of it. When the check of the answer fails, the turn is kept as it
@@ -110,8 +141,13 @@ these texts shows them as plain text. An answer of which a pick would make an en
 too, and so has one that says back a key of the program.
 
 **What is kept**, under `OSPEX_AGENTS_HOME`, in this order. No file is ever written over but the first:
-- `answers/locks/<entrant>.<game>.<market>.open.json`: what has no end yet. Before a call it gets the call's time, and
-  after it all that came. It goes when the records are there, and stays while an answer waits;
+- `answers/locks/<entrant>.<game>.<market>.open.json`: the count of the market's calls, what of them has no end yet, and
+  how the market ended. Whatever its name says, it stays when the market is closed. `calls` has a row for each call that
+  was ever made: `at`, its time, and `end`, what came of it. That is `out` until something came, then `not reached`,
+  `no answer`, `faults`, or `answered` for a good answer that no read has settled, which becomes `pick` or `voided`.
+  `stopped` has the time of each call that was stopped and that no record tells of. `came` is all that came of an ask with
+  no end yet, or null. `after` is the SHA-256 that the next ask's record will name, and `closed` is told above. A file with
+  the version `open-ask-v1` has no count: it is read, and each call that it tells of counts;
 - `answers/public/`: one [public record](PUBLIC-RECORD.md) for each ask that reached a call, whatever was answered. Each
   is of one market. An ask has none when it would hold a key or a value of another form, when other bytes have its name
   already, or when the making of it fails. It then has no entry and no kept answer either, and its own record says why;
@@ -122,7 +158,8 @@ too, and so has one that says back a key of the program.
   and searches as the provider counts them. Of that count `used` has the whole numbers, the plain words (small letters,
   digits and underscores, 64 at most), `null`, `true` and `false`, each under a name that is a plain word, and
   `usedLeftOut` says how many other values there were. `stoppedBefore` names each earlier call for the market that was
-  stopped before its end and may have been paid for. `searches` has each query as it was sent, and each result's address
+  stopped before its end and may have been paid for. When both calls were stopped, no ask follows that could name them,
+  and only the market's file does. `searches` has each query as it was sent, and each result's address
   and title. `cost` is in dollars, for a try and for the ask, at the price beside it, from
   [`prices/models.json`](../prices/models.json). It says "not known", and never 0, for a model with no price there, a
   try that broke off before its last count or put nothing out, and a count with a cache, another region, tier or speed,
@@ -143,15 +180,15 @@ too, and so has one that says back a key of the program.
 **After a stop** the next `ask` of the same entrant and game goes on from what is on the disk, and makes no call for an
 answer that is there. An answer is there once its `.open.json` stands under that name. A stop before that, also while the
 file is being written, is a stop before the call's end:
-- a call that was stopped before its end leaves its time and no answer that is used. The market is asked again, and
-  `stoppedBefore` in both of its next records has that time;
+- a call that was stopped before its end leaves its time and no answer that is used. It was one of the two. The market is
+  asked again while the other one is left, and `stoppedBefore` in both of its next records has that time;
 - what came of a call that ended is there whole. An answer with no fault is settled by the read of this run, as a late
-  one. One with a fault gets its records and no correction, and the market is asked once in this run, from the first
-  request;
+  one. One with a fault gets its records and no correction, and while a call is left the market is asked in this run, from
+  the first request;
 - when the public record is there already, it is not made again, and its end stays as it is.
 
-Then the next `ask` that is no trial makes each entry and each kept answer that is missing from the public records there,
-byte for byte and with no call. Those markets are not asked again. It makes none from an answer whose number did not
-stand. A pick at a number that was last fetched more than 186 seconds before its market was asked, by the record's own
-times, gets neither, and its market is asked anew. A public record whose bytes do not have the hash in its name, or are
-not written as that page says, is left there, named in a line, and not used.
+Then the next `ask` that is no trial makes each entry and each kept answer that is missing from the public records
+there, byte for byte and with no call. Those markets are not asked again. It makes none from an answer whose number did
+not stand. A pick at a number that was last fetched more than 186 seconds before its market was asked, by the record's
+own times, gets neither, and its market is asked anew only while a call is left. A public record whose bytes do not have
+the hash in its name, or are not written as that page says, is left there, named in a line, and not used.

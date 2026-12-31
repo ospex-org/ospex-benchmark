@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runAsk, type AskWorld } from '../askMain.js';
@@ -205,7 +205,7 @@ export function provider(...answers: (string | Partial<Came> | WholeAnswer)[]): 
       sent.push({ text, body: JSON.parse(text) as ModelRequest, key });
       const given = typeof answer !== 'string' && isWhole(answer) ? givenTo(sent.at(-1), answer) : answer;
       const came = typeof given === 'string' ? { body: streamOf(given) } : given;
-      return { status: 200, id: 'req_made_up', body: '', broken: null, ...came };
+      return { status: 200, id: 'req_made_up', body: '', broken: null, isConnected: true, ...came };
     },
   };
 }
@@ -224,6 +224,26 @@ export const MODEL_ADDRESSES: Readonly<Record<string, string>> = Object.fromEntr
 
 /** A list of entrants with the models' own, whose addresses count from the first block on. */
 export const MODEL_ROWS: readonly EntrantRow[] = Object.entries(MODEL_ADDRESSES).map(([entrant, address]) => ({ entrant, address, first: 1, last: null }));
+
+/** Why a market is closed with no pick, as a line says it. */
+export const CLOSED_BY = {
+  used: 'its 2 calls are used up',
+  started: 'its game has started',
+  notRead: 'the count of its calls cannot be read, so they are taken as used up',
+};
+
+/** What is said where a market is closed with no pick. */
+export const closing = (market: string, why = CLOSED_BY.used): string => `The ${market} is closed with no pick: ${why}.`;
+
+/** The file that has the count of a market's calls. */
+export const countFile = (bench: Bench, market: string, { game = PISTONS, entrant = SEARCH, folder = 'answers' } = {}): string =>
+  join(bench.home, folder, 'locks', `${entrant}.${game}.${market}.open.json`);
+
+/** Takes away the files that have the counts of the trials, as one does by hand to start them over. */
+export const startOver = (bench: Bench): void => rmSync(join(bench.home, 'trials', 'locks'), { recursive: true, force: true });
+
+/** Takes away all that the scored asks left, for a case that asks anew. */
+export const forget = (bench: Bench): void => rmSync(join(bench.home, 'answers'), { recursive: true, force: true });
 
 /** The files that an ask in this process holds now. */
 const HELD = new Set<string>();

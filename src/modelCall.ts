@@ -1,5 +1,6 @@
 import type { ClientRequest, IncomingMessage } from 'node:http';
 import { request as openHttps, type RequestOptions } from 'node:https';
+import { TLSSocket } from 'node:tls';
 
 /** Where a model is asked: its provider's own host, the version of its API, and the variable that holds the key. */
 export const PROVIDER = { host: 'api.anthropic.com', path: '/v1/messages', version: '2026-10-21', keyName: 'ANTHROPIC_API_KEY' } as const;
@@ -25,6 +26,8 @@ export interface Came {
   body: string;
   /** Why the call broke off, or null when it came to its end. */
   broken: string | null;
+  /** Whether its connection ever stood, by https the secured one. Where that cannot be told it is true. */
+  isConnected: boolean;
 }
 
 /** Sends the body of a request to a model's provider with its key, and gives what came back, also of a call that failed. */
@@ -40,7 +43,7 @@ export const callThrough =
   (open: Open, to: { host: string; port?: number }, silenceMs: number, mostBytes: number): Call =>
   (body, key) =>
     new Promise<Came>((resolve) => {
-      const came: Omit<Came, 'body' | 'broken'> = { status: null, id: null };
+      const came: Omit<Came, 'body' | 'broken'> = { status: null, id: null, isConnected: false };
       const parts: Buffer[] = [];
       let bytes = 0;
       const end = (broken: string | null): void => {
@@ -53,6 +56,7 @@ export const callThrough =
       };
       const call = open({ ...to, path: PROVIDER.path, method: 'POST', agent: false, headers: headersOf(body, key) }, (response) => {
         silence.refresh();
+        came.isConnected = true;
         came.status = response.statusCode ?? null;
         came.id = [response.headers['request-id'] ?? []].flat()[0] ?? null;
         response.on('data', (part: Buffer) => {
@@ -65,9 +69,10 @@ export const callThrough =
         response.on('error', (error) => end(whyOf(error)));
       });
       const silence = setTimeout(() => breakOff(`nothing came for ${silenceMs / MS_PER_MINUTE} minutes`), silenceMs);
+      call.on('socket', (socket) => socket.once(socket instanceof TLSSocket ? 'secureConnect' : 'connect', () => (came.isConnected = true)));
       call.on('error', (error) => end(whyOf(error)));
       call.end(body);
-    }).catch((error: Error) => ({ status: null, id: null, body: '', broken: whyOf(error) }));
+    }).catch((error: Error) => ({ status: null, id: null, body: '', broken: whyOf(error), isConnected: false }));
 
 const headersOf = (body: string, key: string) => ({
   'content-type': 'application/json',

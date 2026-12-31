@@ -126,7 +126,8 @@ export interface KeptPublic {
   record: PublicRecord;
 }
 
-const secondsOf = (ms: number): number => Math.floor(ms / MS_PER_SECOND);
+/** A time in milliseconds as a record holds it. */
+export const secondsOf = (ms: number): number => Math.floor(ms / MS_PER_SECOND);
 
 /** The block of a read as a record holds it. */
 export const blockIn = ({ number, hash, time }: BoardBlock): PublicRecord['read'] => ({ block: Number(number), hash, time: Number(time) });
@@ -246,6 +247,9 @@ export const hasAnswer = ({ record }: KeptPublic): boolean => record.answer.said
 
 /** Whether the number of a record's answer stood at the read after it. The first records say nothing of one, and their answers all count. */
 const hasStood = (record: PublicRecord): boolean => record.version === FIRST_PUBLIC_RECORD || record.tries.at(-1)?.again.end === STOOD;
+
+/** Whether the read after a record's last call showed that the number had moved. The first records say nothing of one. */
+export const hasMoved = ({ record }: KeptPublic): boolean => record.version === PUBLIC_RECORD && record.tries.at(-1)?.again.end === 'moved';
 
 /** What a record's answer says, or null where it is no pick. */
 function saidIn(record: PublicRecord) {
