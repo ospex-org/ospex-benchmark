@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { canonicalize } from './canonical.js';
-import { EACH, FIRST_END, gist, gistOf, HOME_ENTRY, LATER_END, OVER_ENTRY, PROOF, RecordBench, TRANSACTION, type RecordEnd, type SignAnswer } from './testFixtures/recordBench.js';
+import { EACH, FIRST_END, gist, gistOf, HOME_ENTRY, LATER_END, OVER_ENTRY, PROOF, RecordBench, TRANSACTION, type RecordEnd, type SendAnswer, type SignAnswer } from './testFixtures/recordBench.js';
 
 const TWO = [HOME_ENTRY, OVER_ENTRY];
 const NOTHING: RecordEnd = { code: 0, out: [], err: [] };
 const WAITS = { state: 'waiting', reason: 'SHORT_OF_POL', transactions: [], block: null };
+const IS_OVER = { state: 'waiting', reason: 'ATTEMPT_OVER', transactions: [TRANSACTION], block: PROOF };
 const RECORDED = [[HOME_ENTRY, 'recorded', null]];
+/** How `sign-entry` refuses the entry while the node says nothing, and how a run of `send-entries` ends then: every entry has that refusal. */
+const SILENT = 'NODE_SILENT';
+const NOT_SIGNED_AGAIN = { [HOME_ENTRY]: { refusal: SILENT } };
+const REFUSED_RUN = { over: { state: 'refused', refusal: SILENT, complete: true }, each: { ...WAITS, commitment: null, reason: SILENT } };
 
 /** Other bytes that the entry of the home team can have: another price, at which its rule takes the same side. */
 function otherBytes(bench: RecordBench): string {
@@ -18,6 +23,15 @@ function otherBytes(bench: RecordBench): string {
 
 /** The signature that `sign-entry` makes for the bytes that the entry has now. */
 const fitting = (bench: RecordBench): unknown => bench.signedUntil(HOME_ENTRY, FIRST_END).signature;
+
+/** How often `sign-entry` ran for the entry of the home team. */
+const signings = (bench: RecordBench): number => bench.signedFor().filter((name) => name === HOME_ENTRY).length;
+
+/** Has `send-entries` run also in a pass that gives it nothing. */
+function leavesWork(bench: RecordBench): void {
+  mkdirSync(bench.senderFolder('open'), { recursive: true });
+  writeFileSync(join(bench.senderFolder('open'), 'work.json'), '{}');
+}
 
 /** Has a pass keep a signature that `sign-entry` made for other bytes than the entry has, and gives its line. */
 async function keepsOneThatDoesNotFit(bench: RecordBench): Promise<Record<string, unknown> | null> {
@@ -80,6 +94,63 @@ test('while an entry whose signature does not fit is not signed again, that file
     assert.deepEqual([gist(await bench.pass()), bench.note(HOME_ENTRY).olderSignatures], [RECORDED, [older]]);
   }));
 
+test('once send-entries says anything else of an entry whose signature does not fit, the next pass does not have it signed, also where it was refused a signature in between', () =>
+  RecordBench.use(TWO, async (bench) => {
+    const older = await keepsOneThatDoesNotFit(bench);
+    bench.answers({ sign: NOT_SIGNED_AGAIN, send: REFUSED_RUN });
+    assert.deepEqual([gist(await bench.pass()), signings(bench)], [[[HOME_ENTRY, 'refused', SILENT]], 2]);
+    assert.deepEqual([gist(await bench.pass()), signings(bench)], [[[HOME_ENTRY, 'waiting', SILENT]], 2]);
+    bench.answers({});
+    assert.deepEqual([gist(await bench.pass()), signings(bench)], [[[HOME_ENTRY, 'waiting', 'NOT_SIGNED']], 2]);
+    assert.deepEqual([gist(await bench.pass()), bench.note(HOME_ENTRY).olderSignatures], [RECORDED, [older]]);
+  }));
+
+test('what send-entries says of an entry while its file is away counts once the file is back', () =>
+  RecordBench.use(TWO, async (bench) => {
+    await keepsOneThatDoesNotFit(bench);
+    const [text, waits] = [bench.entries()[HOME_ENTRY] ?? '', bench.proofOf(HOME_ENTRY, WAITS)];
+    bench.remove(`${HOME_ENTRY}.entry`);
+    leavesWork(bench);
+    bench.answers({ send: { left: [waits] } });
+    assert.deepEqual(gist(await bench.pass()), [[HOME_ENTRY, 'waiting', 'SHORT_OF_POL']]);
+    writeFileSync(bench.entryPath(HOME_ENTRY), text);
+    bench.answers({});
+    assert.deepEqual([gist(await bench.pass()), signings(bench)], [[[HOME_ENTRY, 'waiting', 'NOT_SIGNED']], 1]);
+    assert.deepEqual(gist(await bench.pass()), RECORDED);
+  }));
+
+/** What `send-entries` can say of an entry whose signature is not its own. */
+const NOT_ITS_OWN: Record<string, SendAnswer> = {
+  'that its signature does not fit': {},
+  'an end with another commitment than its signature has': { settled: [HOME_ENTRY] },
+};
+
+for (const [what, send] of Object.entries(NOT_ITS_OWN)) {
+  test(`send-entries says of an entry ${what} while it is refused a signature: the next pass keeps the one that fits, also with the same end`, () =>
+    RecordBench.use(TWO, async (bench) => {
+      bench.answers({ send: { entries: { [HOME_ENTRY]: IS_OVER } } });
+      await bench.pass();
+      const older = bench.signed(HOME_ENTRY);
+      writeFileSync(bench.entryPath(HOME_ENTRY), otherBytes(bench));
+      bench.answers({ sign: NOT_SIGNED_AGAIN, send });
+      assert.deepEqual(gist(await bench.pass()), [[HOME_ENTRY, 'refused', SILENT]]);
+      bench.answers({ send });
+      assert.deepEqual(gist(await bench.pass()), RECORDED);
+      assert.deepEqual([bench.note(HOME_ENTRY).olderSignatures, bench.signed(HOME_ENTRY)?.signature], [[older], fitting(bench)]);
+    }));
+}
+
+for (const isRefused of [true, false]) {
+  test(`a run of send-entries that gives no line says nothing of the signature: the next pass has the entry signed again, ${isRefused ? 'after a refusal to sign it' : 'after another signature that does not fit'}`, () =>
+    RecordBench.use(TWO, async (bench) => {
+      await keepsOneThatDoesNotFit(bench);
+      bench.answers({ sign: isRefused ? NOT_SIGNED_AGAIN : { [HOME_ENTRY]: { finds: otherBytes(bench) } }, send: { text: 'no line' } });
+      assert.deepEqual(gist(await bench.pass()), [isRefused ? [HOME_ENTRY, 'refused', SILENT] : [HOME_ENTRY, 'waiting', 'SEND_LINE']]);
+      bench.answers({});
+      assert.deepEqual([gist(await bench.pass()), signings(bench)], [RECORDED, 3]);
+    }));
+}
+
 test('an entry whose signature never fits is asked for once in a pass, with no new line and no new file, and goes on once one fits', () =>
   RecordBench.use(TWO, async (bench) => {
     const older = await keepsOneThatDoesNotFit(bench);
@@ -120,11 +191,26 @@ test('the end of an entry whose signature send-entries said does not fit is take
     bench.answers({ sign: { [HOME_ENTRY]: { refusal: 'KEYSTORE' } }, send: { settled: [HOME_ENTRY], entries: { [HOME_ENTRY]: proof } } });
     assert.deepEqual([gist(await bench.pass()), bench.endedOnes()], [[[HOME_ENTRY, 'not recorded', null]], [...TWO].sort()]);
     assert.equal(bench.note(HOME_ENTRY).events.at(-1)?.commitment, proof['commitment']);
-    mkdirSync(bench.senderFolder('open'), { recursive: true });
-    writeFileSync(join(bench.senderFolder('open'), 'work.json'), '{}');
+    leavesWork(bench);
     const runs = bench.sentOnes().length;
     bench.answers({ send: { left: [proof] } });
     assert.deepEqual([await bench.pass(), bench.endedOnes(), bench.sentOnes().length], [NOTHING, [...TWO].sort(), runs + 1]);
+  }));
+
+test('an entry that is never signed again, beside a signature that is not its own, stays open whatever end is said of it, and goes on to its end once a person takes its file out of recording/', () =>
+  RecordBench.use([HOME_ENTRY], async (bench) => {
+    bench.answers({ send: { each: IS_OVER } });
+    await bench.pass();
+    writeFileSync(bench.entryPath(HOME_ENTRY), otherBytes(bench));
+    const send = { settled: [HOME_ENTRY] };
+    bench.answers({ sign: { [HOME_ENTRY]: { refusal: 'ENTRY_TEXT' } }, send });
+    assert.deepEqual(gist(await bench.pass()), [[HOME_ENTRY, 'refused', 'ENTRY_TEXT']]);
+    bench.answers({ send });
+    assert.deepEqual(gist(await bench.pass()), [[HOME_ENTRY, 'waiting', 'OTHER_COMMITMENT']]);
+    assert.deepEqual([await bench.pass(), bench.endedOnes(), signings(bench)], [NOTHING, [], 2]);
+    renameSync(join(bench.bench.home, 'recording', `${HOME_ENTRY}.json`), join(bench.bench.root, 'set-aside.json'));
+    await bench.pass();
+    assert.deepEqual([gist(await bench.pass()), bench.endedOnes(), signings(bench)], [RECORDED, [HOME_ENTRY], 3]);
   }));
 
 /** How a second signing ends, by whether someone writes in the entry's file while it runs. */
@@ -136,9 +222,8 @@ const SECOND_SIGNINGS: Record<string, { writes: boolean; gives: unknown[]; sent:
 for (const [what, { writes, gives, sent }] of Object.entries(SECOND_SIGNINGS)) {
   test(`an entry that is signed a second time, ${what}`, () =>
     RecordBench.use(TWO, async (bench) => {
-      const isOver = { state: 'waiting', reason: 'ATTEMPT_OVER', transactions: [TRANSACTION], block: PROOF };
       const send = { entries: { [OVER_ENTRY]: WAITS } };
-      bench.answers({ send: { entries: { ...send.entries, [HOME_ENTRY]: isOver } } });
+      bench.answers({ send: { entries: { ...send.entries, [HOME_ENTRY]: IS_OVER } } });
       await bench.pass();
       const [text, older] = [bench.entries()[HOME_ENTRY] ?? '', readFileSync(bench.signedPath(HOME_ENTRY), 'utf8')];
       const again: SignAnswer = { expiry: LATER_END, ...(writes ? { writes: otherBytes(bench) } : {}) };

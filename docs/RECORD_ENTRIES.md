@@ -41,13 +41,17 @@ a newer one with a later end is there.
 
 A signature is not the entry's when the last that `send-entries` said of the entry is `NOT_SIGNED`, or when an end names
 another commitment than the signature does, which is the reason `OTHER_COMMITMENT`. Each pass then has the entry signed
-again, until `send-entries` says anything else. A signature that differs from the one in the file takes its place, also with
-the same end, and there is then no new line for `signed`. The entry is given to `send-entries` all the while.
+again, as far as [it is asked again](#what-is-asked-again), until `send-entries` says anything else. What it said last is kept
+as `lastOfSending` in the entry's file in `recording/`, also in a pass whose line says why the entry could not be signed. A run
+of `send-entries` that gave no line for the entry that can be used says nothing of it. A signature that differs from the one in
+the file takes its place, also with the same end, and there is then no new line for `signed`. The entry is given to
+`send-entries` all the while.
 
 Before a newer signature takes its place, the older one is kept in `recording/<entrant>.<game>.<market>.json`. None that is
 kept there is used again.
 
-A `.signed` file that holds no signature of its entry is never replaced. A line says so, and a person takes it away.
+A `.signed` file that cannot be read as a signature, or that names another author, game or format than its entry, is never
+replaced. A line says so, and a person takes it away.
 
 ## What it says
 
@@ -76,6 +80,12 @@ The commitment is not compared for an entry that was given after `send-entries` 
 not sign it again. An entry that was not given is known by its signature: where its bytes changed after the signing, its end
 is the one of the bytes that were signed. Two entries with one name and no file here are told under that name until one of
 them has its end.
+
+An entry can stay open for good. It is never signed again once `sign-entry` refused its bytes, or once it held a secret. Where
+the signature beside it is then not its own, no end that `send-entries` names fits, and the entry waits with
+`OTHER_COMMITMENT` or keeps the line of its refusal. To let it go on, a person moves its file out of `recording/`. The next
+pass takes it as a new entry, and the one after that has it signed again. Where `sign-entry` refuses its bytes again, it stays
+open.
 
 A line that does not fit ends nothing, and the next pass asks again. After a line that fits, the file in `recording/` moves
 to `recording/ended/`, and no later pass works on the entry. `commitment` is the one that `send-entries` named: the last
