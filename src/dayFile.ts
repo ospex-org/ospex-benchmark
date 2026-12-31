@@ -78,8 +78,17 @@ const dayPath = (home: string, day: string): string => join(daysFolder(home), `$
 export const untoldBefore = (home: string, before: string): string[] =>
   namesIn(daysFolder(home))
     .flatMap((name) => DAY_FILE.exec(name)?.[1] ?? [])
-    .filter((day) => day < before && hasUntold(stateIn(bytesAt(dayPath(home, day)), day)))
+    .filter((day) => day < before && hasUntold(earlierDay(home, day)))
     .sort();
+
+/** What the file of a day says that is over, or null where it cannot be read. */
+function earlierDay(home: string, day: string): DayState | null {
+  try {
+    return stateIn(bytesAt(dayPath(home, day)), day);
+  } catch {
+    return null;
+  }
+}
 
 const hasUntold = (state: DayState | null): boolean => state !== null && state.stop !== null && [state.stop, ...state.waits].some(({ isTold }) => !isTold);
 
@@ -121,10 +130,13 @@ function marketAt(home: string, path: string): MarketState | null {
   }
 }
 
-/** The name of a market's file, or of one that was set aside, which begins with the name that it had. */
-const MARKET_FILE = /^(.+?\.open\.json)(\..*aside)?$/;
+/** The names in a folder of locks that are of no market's file: a lock, a file that is being written, and one that only tries the folder. */
+const OF_NO_MARKET = /\.(lock|new|probe)$/;
 
-/** What there is of one market: the file that has its count, by its path under the home folder, and the path and the words of that file and of each one that was set aside. */
+/** What a file has of the name of its market's: all up to `.open.json`, or the whole of a name that a person gave it. */
+const MARKET_NAME = /^(?:.+?\.open\.json|.+)/;
+
+/** What there is of one market: the file that has its count, by its path under the home folder, and the path and the words of that file and of each one that was set aside. One that got a name of its own by hand counts as a market's too. */
 interface MarketFiles {
   file: string;
   paths: readonly string[];
@@ -136,8 +148,8 @@ const everyMarket = (home: string): MarketFiles[] =>
   [false, true].flatMap((trial) => {
     const folder = locksFolder(askFolder(home, trial));
     const byFile = new Map<string, string[]>();
-    for (const name of namesIn(folder)) {
-      const file = MARKET_FILE.exec(name)?.[1];
+    for (const name of namesIn(folder).filter((each) => !OF_NO_MARKET.test(each))) {
+      const file = MARKET_NAME.exec(name)?.[0];
       if (file !== undefined) byFile.set(file, [...(byFile.get(file) ?? []), join(folder, name)]);
     }
     return [...byFile].map(([file, paths]) => ({ file: pathIn(home, join(folder, file)), paths, states: paths.map((path) => marketAt(home, path)) }));

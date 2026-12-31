@@ -82,14 +82,15 @@ export async function askMarket(ask: Ask, place: AskedPlace, key: string, world:
       }),
     settles: async (made, last) => {
       const open = openAskOf(ask, { tries: made, notAgain: null, ...earlier });
-      const state = file.read();
       const came = endOf(last);
       await world.purse.pays({
         path: file.path,
         at: last.at,
-        reserve: state.calls.at(-1)?.reserve ?? 0,
         cost: came.cost,
-        ends: () => file.write({ ...state, calls: withLastEnd(state.calls, came), stopped: [], came: open }),
+        ends: () => {
+          const state = file.read();
+          file.write({ ...state, calls: withLastEnd(state.calls, came), stopped: [], came: open });
+        },
       });
       const listed = await world.read(ask.game);
       return { open, listed, ...settledBy(open, market, listed, false, world) };

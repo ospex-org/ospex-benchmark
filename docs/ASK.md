@@ -104,7 +104,7 @@ Without a good answer there is no pick. No second call goes out once the game ha
 [`operations/day-cap.json`](../operations/day-cap.json) says. Every entrant, every trial and every ask by hand is under
 it together, and nothing has a limit in dollars of its own. A change of that file is a commit.
 
-Right before each call one step is taken, under one lock of the whole folder, `days/asks.lock`. The time is read there. It
+Right before each call one step is taken, under one lock, which is on the folder `days` itself. The time is read there. It
 names the call's day, it stands in the call's row, and no later time moves the call to another day. The sum of the day has
 every call that went out on it: at its cost where that is known, and at its reserve where it is not, or not yet. The call
 goes out only where that sum and its own reserve are within the cap, and by then both its row and its reserve are on the
@@ -139,7 +139,8 @@ so until the cap of the day is raised or the next day begins, also where a call 
 reserve. Nothing else stops: an answer that came is settled and kept, entries are written, and the baselines and the
 recording go on. The run that reaches the cap says at its end what the day stood at then and where it stands now, which
 asks wait, when the first of their games starts, and the line that raises the cap. Where another cap has taken its place by
-then, or the day is over, it says that instead, and no such line. A later run says one line for each ask that it newly holds.
+then, or the day is over, it says that instead, and no such line. A later run says one line for each ask that it newly
+holds.
 
 All of this is said once. It counts as said only when the whole of it is written, so after a stop it can be said twice. What
 a run could not write, or was stopped before, is left to a later run. On the same day that is the next one that the cap
@@ -162,11 +163,17 @@ again. No run and no timer raises it.
 `yarn -s day-cost` shows the day at any time: the sum in its two parts, the cap, how many calls are out, and the asks that
 wait. It calls nothing and writes nothing.
 
-**After a fault** a day is made anew from what is left. Where its file is damaged or gone, that is the files of all markets. A
-raise that was in it is lost, and the standing cap holds. The file can have said that the day had reached its cap. The day
-is taken to have reached it where the file is damaged, and where it is gone while the file of a market that can be read has
-a call of that day with a reserve. Then no call goes out on that day until a person raises its cap or the next day begins,
-and the operator is told so once.
+**What the cap is held to.** The cap is built to stay right through any one fault on a day: one of its files lost or
+damaged, one write that fails, or the program stopped at any step. After such a fault it still has the right sum, or it
+holds the day's asks until the operator raises the cap. It is not built for two or more such faults on the same day. The
+day's sum can then come out too low, by at most what the lost records held, and calls can go out that the cap would have
+held.
+
+Where the file of a day is damaged or gone, it is made anew from the files of all markets. A raise that was in it is
+lost, and the standing cap holds. The file can have said that the day had reached its cap. The day is taken to have
+reached it where the file is damaged, and where it is gone while the file of a market that can be read has a call of
+that day with a reserve. Then no call goes out on that day until a person raises its cap or the next day begins, and the
+operator is told so once.
 
 Where the file of a market is damaged or gone, its calls count at the most that they stood at in the day's file. When
 neither can be read, the market counts as two calls, each at the most that any entrant's call is taken to cost. So does a
@@ -175,7 +182,8 @@ at, as long as `days/most.json` is there. That file keeps a reserve from before 
 came. A damaged file stays beside the new one, as `<its name>.<SHA-256 of its bytes>.aside`.
 
 Where the sum cannot be bounded at all, no call goes out, the ask is held, and the run says what cannot be read. That is so
-when `days/` cannot be used, when the file of the cap has another form, and when `days/most.json` is needed and damaged.
+when `days/` cannot be used, when the file of the cap has another form, and when `days/most.json` is needed and damaged. A
+raise does not help there: the file has to be put right.
 
 **How hard the cap is.** It is checked before a call, and no setting ends one at a price. A call that is out can cost more
 than its reserve, when its searches find more text than the room for it. A day can pass the cap by that much for each call
@@ -183,7 +191,8 @@ that was out. The cap does not see:
 - another machine, or another folder in `OSPEX_AGENTS_HOME`;
 - a clock that is set ahead over midnight;
 - calls whose market has lost its file while the day's file is gone too;
-- a day's file that is put back from an older copy;
+- a day's file that is put back from an older copy, or a file in which a number was changed and that still reads as one of
+  its form;
 - a bill of the provider that differs from its published price.
 
 **A market is closed** for its entrant at its pick, after its second call, once its game has started, and when its count
@@ -209,7 +218,8 @@ a file is still settled, and is a pick where its number stands.
 
 **A trial** has a count of its own, with the same limit and the same ends. It is not held against the records, but a file
 of the version `open-ask-v1` closes it too. To ask a closed one again, set its file aside by hand: give
-`trials/locks/<entrant>.<game>.<market>.open.json` another name. The line that refuses the trial names that file.
+`trials/locks/<entrant>.<game>.<market>.open.json` another name in that folder. The line that refuses the trial names that
+file. Leave it there: its calls are looked for in that folder when the file of their day is lost.
 
 **A step that fails after a call** does not end the ask, and its try is in the record with the same fields as any other.
 When the reading of what came fails, nothing was read of it. When the check of the answer fails, the turn is kept as it

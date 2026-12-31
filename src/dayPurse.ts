@@ -31,11 +31,10 @@ export interface Wanted {
   holds: () => void;
 }
 
-/** A call that came back: the file of its market, when it went out, its reserve, its cost or null where that is not known, and what puts its end on the market's own file. */
+/** A call that came back: the file of its market, when it went out, its cost or null where that is not known, and what puts its end on the market's own file. */
 export interface Paid {
   path: string;
   at: number;
-  reserve: number;
   cost: number | null;
   ends: () => void;
 }
@@ -47,7 +46,7 @@ export interface Purse {
    * Otherwise its ask waits. Once a day has reached its cap no further call gets leave under that cap.
    */
   leave: (wanted: Wanted) => Promise<Leave>;
-  /** Puts the end of a call on the disk. A cost above its reserve is in the file of its day first, so that no loss of the market's own file takes it back. */
+  /** Puts the end of a call on the disk. A cost above the reserve that got leave is in the file of its day first, before the market's own file is even read, so that no loss of that one takes it back. */
   pays: (paid: Paid) => Promise<void>;
   /** Tells the operator what the cap held in this run, and what no run could say of an earlier day. Each run ends with it, also one that stops early. */
   end: () => Promise<void>;
@@ -69,6 +68,7 @@ export function dayPurse(home: string, world: PurseWorld): Purse {
   const most = mostOfCalls(home, models, prices);
   const fileOf = (day: string): ReturnType<typeof dayFile> => dayFile(home, day, most.read);
   const heldOn = new Map<string, string[]>();
+  const reserves = new Map<string, number>();
   let saidWhy: string | null = null;
 
   const step = ({ path, ready, counts, holds }: Wanted, reserve: number): Leave => {
@@ -86,6 +86,7 @@ export function dayPurse(home: string, world: PurseWorld): Purse {
     const time = new Date(at).toISOString();
     if (stop === null && wholeOf(sum) + reserve <= cap) {
       most.keep(reserve);
+      reserves.set(path, reserve);
       onDisk.write({ ...state, calls: [...state.calls, { file, at: time, most: reserve }], waits: others });
       counts(at, reserve);
       return { at, countAt };
@@ -137,7 +138,7 @@ export function dayPurse(home: string, world: PurseWorld): Purse {
         return HELD;
       }
     },
-    pays: async ({ path, at, reserve, cost, ends }) => {
+    pays: async ({ path, at, cost, ends }) => {
       const costsMore = (known: number): void => {
         try {
           most.keep(known);
@@ -147,7 +148,7 @@ export function dayPurse(home: string, world: PurseWorld): Purse {
         }
       };
       try {
-        if (cost !== null && cost > reserve) await underDayLock(home, world, () => costsMore(cost));
+        if (cost !== null && cost > (reserves.get(path) ?? 0)) await underDayLock(home, world, () => costsMore(cost));
       } catch (error) {
         if (whyNoSum(home, error) === null) throw error;
       } finally {

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { callsTold } from './askKeep.js';
 import type { AskWorld } from './askMain.js';
 import { canonicalize, sha256Hex } from './canonical.js';
+import { underDayLock } from './dayLock.js';
 import { checkEntry } from './entryCheck.js';
+import { kernelLock } from './kernelGuard.js';
 import type { Call, Came } from './modelCall.js';
 import { readPrices } from './modelCost.js';
 import { hasAnswer, hasMoved, isEndOf, picksIn, publicName, publicRecords, readPublicRecord, type PublicRecord } from './publicRecord.js';
@@ -31,7 +33,7 @@ import {
 } from './testFixtures/askBench.js';
 import { answerTo, faulted, NO_NUMBER, numberIn, Scene, type Board, type Turn } from './testFixtures/askScene.js';
 import { Bench, CAPTURED_AT_MS, changeNumbers, ended, HOUR, MINUTE, SECOND, until } from './testFixtures/picksBench.js';
-import { stoppedAt } from './testFixtures/stoppedAt.js';
+import { failsAt, stoppedAt } from './testFixtures/stoppedAt.js';
 
 /** Sums are in millionths of a dollar, as the program reckons them. */
 const DOLLAR = 1_000_000;
@@ -193,7 +195,8 @@ const filesIn = ({ bench }: Scene): Record<string, string> =>
   );
 
 const FREE = { release: (): void => undefined };
-const isOfDay = (path: string): boolean => basename(dirname(path)) === 'days';
+/** Whether a lock is one of the days: the one of the sum, on their folder, or the one of what is told, on a file in it. */
+const isOfDay = (path: string): boolean => [path, dirname(path)].some((each) => basename(each) === 'days');
 
 /** The lock of the day as another run holds it for a time from now on. `atFirst` is done when it is first found held. */
 function heldFor(scene: Scene, ms: number, atFirst = (): void => undefined): Pick<AskWorld, 'lock'> {
@@ -788,7 +791,7 @@ test("the locks are taken in one order, the market's and then the day's, and the
   useTotals(async (scene) => {
     const steps: string[] = [];
     const lock: AskWorld['lock'] = (path) => {
-      const name = isOfDay(path) ? 'the day' : 'the market';
+      const name = path === daysFolder(scene) ? 'the day' : 'the market';
       steps.push(`takes ${name}`);
       return { release: () => steps.push(`gives back ${name}`) };
     };
@@ -894,6 +897,67 @@ for (const [name, path] of Object.entries({ "its market's file": (scene: Scene) 
     }
     assert.ok(known > 1, 'no stop came after the cost was known');
   });
+}
+
+for (const [name, costs] of Object.entries({ 'far below its reserve': LITTLE, 'far above its reserve': FAR_ABOVE })) {
+  test(`one write that fails, at any step, never makes the day count less than its call cost: a cost ${name}`, async () => {
+    const next = await firstReserve();
+    let called = 0;
+    for (let step = 1, isReached = true; isReached; step += 1) {
+      await useTotals(async (scene) => {
+        let calls = 0;
+        const thinks = (): void => {
+          calls += 1;
+        };
+        isReached = await failsAt(step, () => run(scene, { ...OTHER, costs, thinks }));
+        called += calls;
+        const cap = calls * costs + next - LEAST;
+        assert.equal((await run(scene, { cap })).sent.length, 0, `the write of step ${step} failed`);
+      });
+    }
+    assert.ok(called > 1, 'no write failed around a call');
+  });
+}
+
+/** Each file that a day's sum is read from or made anew from. */
+const OF_THE_SUM: Record<string, (scene: Scene) => string> = {
+  "the day's file": (scene) => dayFile(scene),
+  "the market's file": (scene) => marketFile(scene, OTHER),
+  'the most that a call ever stood at': (scene) => join(daysFolder(scene), 'most.json'),
+};
+for (const [name, path] of Object.entries(OF_THE_SUM)) {
+  test(`one file that is lost or damaged, while a call is out or after it, never makes the day count less than the call cost: ${name}`, async () => {
+    const next = await firstReserve();
+    for (const text of [null, '', '{"version":']) {
+      for (const isOut of [true, false]) {
+        await useTotals(async (scene) => {
+          const breaks = (): void => {
+            if (text === null) rmSync(path(scene), { force: true });
+            else writeFileSync(path(scene), text);
+          };
+          await spends(scene, FAR_ABOVE, { ...OTHER, thinks: () => (isOut ? breaks() : undefined) });
+          if (!isOut) breaks();
+          const { sent } = await run(scene, { cap: FAR_ABOVE + next - LEAST });
+          assert.equal(sent.length, 0, `${text === null ? 'lost' : `with the text ${JSON.stringify(text)}`} ${isOut ? 'while the call was out' : 'after it'}`);
+        });
+      }
+    }
+  });
+}
+
+/** Names that a person can give the file of a closed trial to start it over. */
+const BY_HAND = ['old.open.json', 'first try.json', '.open.json.old', '.open.json.1.aside'];
+for (const name of BY_HAND) {
+  test(`the call of a trial whose file got another name by hand is found when its day is made anew: ${name}`, () =>
+    useTotals(async (scene) => {
+      const trial = { ...OTHER, extra: ['--trial'] };
+      await spends(scene, STANDING_CAP, trial);
+      const path = marketFile(scene, trial);
+      renameSync(path, name.startsWith('.') ? path.replace('.open.json', name) : join(dirname(path), name));
+      rmSync(dayFile(scene));
+      assert.equal((await run(scene)).sent.length, 0);
+      assert.ok(sumOf(readIfThere<DayFile>(dayFile(scene))?.calls.map(({ most }) => most) ?? []) >= STANDING_CAP);
+    }));
 }
 
 /** Ways in which a day reaches its cap while there is room under it for a further call, or comes to have some. */
@@ -1124,6 +1188,17 @@ async function bothTell(scene: Scene, between: () => Promise<unknown> = async ()
   return [first, onTotal(second)];
 }
 
+test("an earlier day's file that cannot be opened is passed over, and what could not be said of another day is said", () =>
+  useTotals(async (scene) => {
+    for (const game of [PISTONS, CANADIENS]) startsLater(scene, game, A_DAY);
+    await spends(scene, 19_930 * CENT);
+    await run(scene, { over: NO_SCREEN });
+    mkdirSync(dayFile(scene, '2026-12-26'));
+    scene.passes(TO_LATE_EVENING + OVER_MIDNIGHT);
+    const said = onTotal(await run(scene));
+    assert.deepEqual([said.filter((line) => line.includes('was reached')).length, said.filter((line) => line.includes('12-26') || line.includes('EISDIR'))], [1, []]);
+  }));
+
 test('two runs that end at the same moment tell a trip once', () =>
   useTotals(async (scene) => {
     await spends(scene, 19_990 * CENT);
@@ -1241,6 +1316,23 @@ test('the record of a held ask stops no other market: an answer that waits besid
   }));
 
 const linuxOnly = { skip: process.platform === 'linux' ? false : 'this system has no flock' };
+
+test("never two runs in the step on the day's sum, also when every file under days is lost while one is in it", linuxOnly, () =>
+  useTotals(async (scene) => {
+    const { home } = scene.bench;
+    const world = { lock: kernelLock, pause: pausesOn(scene), clock: () => scene.bench.clock(), err: () => undefined };
+    const steps: string[] = [];
+    let second = Promise.resolve();
+    await underDayLock(home, world, () => {
+      steps.push('the first begins');
+      for (const name of readdirSync(daysFolder(scene))) rmSync(join(daysFolder(scene), name));
+      second = underDayLock(home, world, () => void steps.push('the second'));
+      steps.push('the first ends');
+    });
+    await second;
+    assert.deepEqual(steps, ['the first begins', 'the first ends', 'the second']);
+  }));
+
 /** Room for the first call of each entrant, and not for both. */
 const ROOM_FOR_ONE = 1.5 * DOLLAR;
 
