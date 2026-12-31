@@ -89,6 +89,10 @@ jobs:
       matrix:
         node: ['20', '26.7.0']
         umask: ['0022', '0002']
+        temp: ['outside']
+        include:
+          - { node: '26.7.0', umask: '0002', temp: 'inside' }
+          - { node: '26.7.0', umask: '0022', temp: 'inside' }
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -110,6 +114,7 @@ jobs:
       - name: The cases of the order on the disk
         run: |
           umask ${{ matrix.umask }}
+          if [ '${{ matrix.temp }}' = inside ]; then export TMPDIR="$GITHUB_WORKSPACE/.git/trial/tmp"; mkdir -p "$TMPDIR"; fi
           yarn tsx --test --test-reporter=spec src/recordSeams.test.ts
         timeout-minutes: 5
 
@@ -117,5 +122,6 @@ jobs:
         if: ${{ !cancelled() && matrix.node == '26.7.0' }}
         run: |
           umask ${{ matrix.umask }}
+          if [ '${{ matrix.temp }}' = inside ]; then export TMPDIR="$GITHUB_WORKSPACE/.git/trial/tmp"; mkdir -p "$TMPDIR"; fi
           yarn test
         timeout-minutes: 15
