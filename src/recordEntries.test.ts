@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PROVIDER_KEY_VARS } from './config.js';
 import { SEND_LIMIT_MS, SIGN_LIMIT_MS } from './entryRuns.js';
 import { kernelLock } from './kernelGuard.js';
-import { CAPTURED_AT_MS, ended, ENDPOINTS, until, type Call } from './testFixtures/picksBench.js';
+import { CAPTURED_AT_MS, ended, ENDPOINTS, RULE_ADDRESSES, until, type Call } from './testFixtures/picksBench.js';
 import {
   EACH,
   FIRST_END,
@@ -29,7 +30,7 @@ import {
   type SendAnswer,
   type SignAnswer,
 } from './testFixtures/recordBench.js';
-import { isFileModule, namesIt, reachedFrom } from './testFixtures/sourceReader.js';
+import { isFileModule, namesIt, outsideModulesOf, reachedFrom, unnamedIn, unreadIn, type SourceRead } from './testFixtures/sourceReader.js';
 
 const SOURCE = dirname(fileURLToPath(import.meta.url));
 const [MODEL_MONEYLINE, MODEL_TOTAL] = MODEL_ENTRIES as [string, string];
@@ -458,7 +459,7 @@ test('a newer signature that a killed pass kept and did not say is said by the n
   RecordBench.use([HOME_ENTRY], async (bench) => {
     bench.answers({ send: { entries: { [HOME_ENTRY]: { ...WAITS, reason: 'SignatureExpired' } } } });
     await bench.pass();
-    writeFileSync(bench.signedPath(HOME_ENTRY), JSON.stringify({ ...bench.signed(HOME_ENTRY), expiry: LATER_END }));
+    writeFileSync(bench.signedPath(HOME_ENTRY), JSON.stringify(bench.signedUntil(HOME_ENTRY, LATER_END)));
     bench.answers({});
     assert.deepEqual(gist(await bench.pass()), [[HOME_ENTRY, 'signed', null], [HOME_ENTRY, 'recorded', null]]);
     assert.deepEqual([bench.signedFor(), bench.signed(HOME_ENTRY)?.expiry], [[HOME_ENTRY], LATER_END]);
@@ -476,7 +477,7 @@ test('a refusal of the recorder that by-hand cannot read has a name of its own, 
 test('never signed again for another reason: an entry that waits, is sent or is not known keeps its one signature', () =>
   RecordBench.use([HOME_ENTRY], async (bench) => {
     const standings: Record<string, unknown>[] = [
-      WAITS, { ...WAITS, reason: 'OVER_CAP' }, { ...WAITS, reason: 'NOT_SIGNED' }, { state: 'sent' }, { state: 'not known', reason: 'KEPT_FILE' }, WAITS,
+      WAITS, { ...WAITS, reason: 'OVER_CAP' }, { state: 'sent' }, { state: 'not known', reason: 'KEPT_FILE' }, WAITS,
     ];
     for (const own of standings) {
       bench.answers({ send: { entries: { [HOME_ENTRY]: own } }, sign: { [EACH]: { expiry: LATER_END } } });
@@ -560,6 +561,32 @@ test('an entry whose file is taken away while it is signed gets no signature, an
     const end = await bench.pass();
     assert.deepEqual([gistOf(end, HOME_ENTRY), recordedIn(end)], [[['waiting', 'UNEXPECTED']], without(HOME_ENTRY)]);
     assert.deepEqual([bench.signed(HOME_ENTRY), await bench.pass()], [null, NOTHING]);
+  }));
+
+/** Runs something while the bytes that the pass reads of one file cannot be looked at. The cases themselves read a file as a text. */
+async function whileNotReadable<T>(path: string, run: () => Promise<T>): Promise<T> {
+  const { readFileSync: read } = fs;
+  const fault = (): never => {
+    throw new Error('a made-up fault');
+  };
+  const bytes = new Proxy(Buffer.alloc(0), { get: fault });
+  Object.assign(fs, { readFileSync: (...args: Parameters<typeof read>) => (args[0] === path && args.length === 1 ? bytes : read(...args)) });
+  syncBuiltinESMExports();
+  try {
+    return await run();
+  } finally {
+    Object.assign(fs, { readFileSync: read });
+    syncBuiltinESMExports();
+  }
+}
+
+test('an entry whose check itself fails is not signed, says so and holds back no other one, and is signed by the pass after the fault is gone', () =>
+  RecordBench.use(THREE, async (bench) => {
+    const end = await whileNotReadable(bench.entryPath(HOME_ENTRY), () => bench.pass());
+    assert.deepEqual([end.code, end.err], [0, [`${HOME_ENTRY}: Error: a made-up fault`]]);
+    assert.deepEqual([gistOf(end, HOME_ENTRY), recordedIn(end)], [[['waiting', 'UNEXPECTED']], without(HOME_ENTRY)]);
+    assert.deepEqual([bench.signedFor().sort(), bench.signed(HOME_ENTRY)], [without(HOME_ENTRY), null]);
+    assert.deepEqual(gist(await bench.pass()), [[HOME_ENTRY, 'signed', null], [HOME_ENTRY, 'recorded', null]]);
   }));
 
 test('a signature is kept whole or not at all: one that cannot be written leaves no file, holds back no other entry, and is made again', () =>
@@ -722,6 +749,10 @@ test('a folder of send-entries that cannot be read may hold work, so send-entrie
     assert.deepEqual(bench.sentOnes(), [[]]);
   }));
 
+/** The whole line of a made-up entry of the away team that has no file here and is recorded. */
+const awayProof = (bench: RecordBench): Record<string, unknown> =>
+  bench.proofOf(HOME_ENTRY, { entry: AWAY_ENTRY, author: RULE_ADDRESSES['baseline-away'], commitment: `0x${'a'.repeat(64)}` });
+
 const LINKS: Record<string, (bench: RecordBench) => string> = {
   'to itself': (bench) => bench.entryPath(HOME_ENTRY),
   'to a folder': (bench) => join(bench.bench.root, 'calls'),
@@ -730,9 +761,10 @@ const LINKS: Record<string, (bench: RecordBench) => string> = {
 for (const [where, targetOf] of Object.entries(LINKS)) {
   test(`never an entry held back by one whose times cannot be read: a link ${where} has its own refusal, and every other one has its end`, () =>
     RecordBench.use(THREE, async (bench) => {
+      const left = [awayProof(bench)];
       bench.remove(`${HOME_ENTRY}.entry`);
       symlinkSync(targetOf(bench), bench.entryPath(HOME_ENTRY), 'junction');
-      bench.answers({ send: { left: [{ ...LEFT, entry: AWAY_ENTRY, state: 'recorded', reason: null, block: PROOF }] } });
+      bench.answers({ send: { left } });
       const end = await bench.pass();
       assert.deepEqual([end.code, end.err, gistOf(end, HOME_ENTRY)], [0, [], [['refused', 'ENTRY_FILE']]]);
       assert.deepEqual(recordedIn(end), [AWAY_ENTRY, ...without(HOME_ENTRY)].sort());
@@ -764,7 +796,7 @@ test('what send-entries says of an entry with no file here, or of a file of its 
       { ...line, entry: AWAY_ENTRY, state: 'sent', transactions: [TRANSACTION] },
       { ...line, entry: damaged, state: 'not known', reason: 'KEPT_FILE' },
       { ...line, entry: 'file 2', state: 'not known', reason: 'KEPT_FILE' },
-      { ...line, entry: HOME_ENTRY, commitment, state: 'recorded', block: PROOF },
+      bench.proofOf(HOME_ENTRY, { commitment }),
     ];
     bench.answers({ send: { each: WAITS, left } });
     const end = await bench.pass();
@@ -772,7 +804,7 @@ test('what send-entries says of an entry with no file here, or of a file of its 
     assert.deepEqual(others(end), [[AWAY_ENTRY, 'sent', null], [damaged, 'not known', 'KEPT_FILE'], ['file 2', 'not known', 'KEPT_FILE'], [commitment, 'recorded', null]]);
     assert.deepEqual(gistOf(end, HOME_ENTRY), [['signed', null], ['waiting', 'SHORT_OF_POL']]);
     assert.deepEqual(await bench.pass(), NOTHING);
-    bench.answers({ send: { each: WAITS, left: [{ ...line, entry: AWAY_ENTRY, state: 'recorded', block: PROOF }] } });
+    bench.answers({ send: { each: WAITS, left: [awayProof(bench)] } });
     assert.deepEqual(gist(await bench.pass()), [[AWAY_ENTRY, 'recorded', null]]);
     assert.deepEqual(await bench.pass(), NOTHING);
   }));
@@ -781,7 +813,7 @@ test('an entry that was recorded has no second line while send-entries still set
   RecordBench.use(THREE, async (bench) => {
     bench.answers({ send: { entries: { [MODEL_TOTAL]: WAITS } } });
     await bench.pass();
-    const left = [{ entry: HOME_ENTRY, state: 'recorded', reason: null, author: null, game: null, format: null, commitment: null, transactions: [TRANSACTION], block: PROOF }];
+    const left = [bench.proofOf(HOME_ENTRY, { transactions: [TRANSACTION] })];
     bench.answers({ send: { entries: { [MODEL_TOTAL]: WAITS }, left } });
     assert.deepEqual(await bench.pass(), NOTHING);
   }));
@@ -827,6 +859,34 @@ for (const [where, answers] of Object.entries(TELLING)) {
     }));
 }
 
+/** A made-up value with the shape of a name that `send-entries` may give, and another one that is in no setting. */
+const [SECRET_HASH, OPEN_HASH] = [`0x${'5e'.repeat(32)}`, `0x${'0f'.repeat(32)}`];
+const [SECRET_NAME, OPEN_NAME] = ['aMadeUpSecretOfASetting', 'aMadeUpReason'];
+
+/** Where such a value stands in a line of an entry with no file here, beside the setting that holds it. */
+const LAWFUL: Record<string, { setting: string; secret: string; open: string; line: (value: string) => Record<string, unknown> }> = {
+  "the node's address as the name": { setting: 'POLYGON_RPC_URL', secret: SECRET_HASH, open: OPEN_HASH, line: (entry) => ({ ...LEFT, entry }) },
+  'another secret as the name': { setting: 'OSPEX_COURIER_URL', secret: SECRET_HASH, open: OPEN_HASH, line: (entry) => ({ ...LEFT, entry }) },
+  'another secret as the reason': { setting: 'OSPEX_COURIER_URL', secret: SECRET_NAME, open: OPEN_NAME, line: (reason) => ({ ...LEFT, reason }) },
+};
+
+for (const [what, { setting, secret, open, line }] of Object.entries(LAWFUL)) {
+  test(`never a secret in a line or a file of the pass, also where it has the shape of what may stand there, and the same line without it is taken and kept: ${what}`, () =>
+    RecordBench.use([HOME_ENTRY], async (bench) => {
+      bench.bench.environment = { [setting]: secret };
+      const written = async (value: string): Promise<string> => {
+        bench.answers({ send: { each: WAITS, left: [line(value)] } });
+        const end = await bench.pass();
+        const own = Object.entries(bench.files()).filter(([path]) => path.startsWith('recording/'));
+        return JSON.stringify([end, own]);
+      };
+      const hidden = await written(secret);
+      assert.deepEqual([hidden.includes(secret), hidden.includes('SHORT_OF_POL')], [false, true]);
+      const kept = await written(open);
+      assert.equal(kept.split(open).length > 2, true, 'the line and the file have it');
+    }));
+}
+
 test('never a text of a name that is no entry\'s: a file that is named by a key has its line under the SHA-256 of the name', () =>
   RecordBench.use(THREE, async (bench) => {
     writeFileSync(join(bench.answersFolder, `${A_KEY}.entry`), '{}');
@@ -851,17 +911,68 @@ test('never take, and never another step that bets: over every kind of end, only
     assert.deepEqual([...new Set(bench.calls().map(({ argv }) => argv[0]))].sort(), ['send-entries', 'sign-entry']);
   }));
 
-test('never take: by the source, the pass brings in nothing that runs it, decides a pick, asks the board or a model, and starts by-hand in one place', () => {
-  const reached = reachedFrom('recordEntriesMain.ts', (file) => readFileSync(join(SOURCE, file), 'utf8'));
-  const barred = ['takeRun.ts', 'pickPlacement.ts', 'picksMain.ts', 'keptAnswer.ts', 'askMain.ts', 'modelCall.ts'];
-  assert.deepEqual([...reached.keys()].filter((file) => barred.includes(file) || file.startsWith('providers/')), []);
-  const starting = [...reached].filter(([, { starts, unreadStarts }]) => starts.length + unreadStarts.length > 0).map(([file, { starts }]) => [file, starts]);
-  assert.deepEqual(Object.fromEntries(starting), { 'byHandRun.ts': ['spawn'], 'kernelGuard.ts': ['spawnSync'] });
-  assert.deepEqual([...reached].filter(([, { words }]) => words.includes('take')).map(([file]) => file), []);
-  assert.deepEqual([...reached].filter(([, { words }]) => ['sign-entry', 'send-entries'].some((name) => words.includes(name))).map(([file]) => file), ['entryRuns.ts']);
-  for (const name of ['secrets', 'agents-keystores']) assert.deepEqual([...reached].filter(([, read]) => namesIt(read, name)).map(([file]) => file), ['byHandRun.ts'], name);
+const BARRED = ['takeRun.ts', 'pickPlacement.ts', 'picksMain.ts', 'keptAnswer.ts', 'askMain.ts', 'modelCall.ts'];
+type Reached = ReadonlyMap<string, SourceRead>;
+const filesOf = (reached: Reached, isIt: (read: SourceRead) => boolean): string[] => [...reached].filter(([, read]) => isIt(read)).map(([file]) => file);
+
+/** The files that the pass reaches, with a text at the end of one of them that starts nothing itself. */
+const reachedWith = (more = ''): Reached =>
+  reachedFrom('recordEntriesMain.ts', (file) => `${readFileSync(join(SOURCE, file), 'utf8')}${file === 'entryNotes.ts' ? `\n${more}` : ''}`);
+
+/** All that a program brings in and starts, as its source says it, and what it asks of by-hand. */
+const programOf = (reached: Reached): Record<string, unknown> => ({
+  barred: [...reached.keys()].filter((file) => BARRED.includes(file) || file.startsWith('providers/')),
+  unnamed: unnamedIn(reached),
+  unread: unreadIn(reached),
+  outside: outsideModulesOf(reached),
+  starts: Object.fromEntries([...reached].flatMap(([file, { starts }]) => (starts.length === 0 ? [] : [[file, starts]]))),
+  runsByHand: filesOf(reached, ({ words }) => words.includes('runByHand')),
+  commands: Object.fromEntries([...reached].flatMap(([file, { commands }]) => (commands.length === 0 ? [] : [[file, commands]]))),
+  take: filesOf(reached, ({ words }) => words.includes('take')),
+});
+const PROGRAM = {
+  barred: [],
+  unnamed: [],
+  unread: [],
+  outside: ['child_process', 'crypto', 'fs', 'path', 'readline', 'url', 'zod', 'zod/v4'],
+  starts: { 'byHandRun.ts': ['spawn'], 'kernelGuard.ts': ['spawnSync'] },
+  runsByHand: ['byHandRun.ts', 'entryRuns.ts'],
+  commands: { 'entryRuns.ts': ["'sign-entry'", "'send-entries'"] },
+  take: [],
+};
+const sorted = (program: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(program).map(([what, value]) => [what, Array.isArray(value) ? [...value].sort() : value]));
+
+test('never take: by the source, the pass brings in nothing that runs it, decides a pick, asks the board or a model, and starts by-hand in one place, for two commands', () => {
+  const reached = reachedWith();
+  assert.deepEqual(sorted(programOf(reached)), PROGRAM);
+  assert.deepEqual(filesOf(reached, ({ words }) => ['sign-entry', 'send-entries'].some((name) => words.includes(name))), ['entryRuns.ts']);
+  for (const name of ['secrets', 'agents-keystores']) assert.deepEqual(filesOf(reached, (read) => namesIt(read, name)), ['byHandRun.ts'], name);
   assert.deepEqual(reached.get('byHandRun.ts')?.modules.filter(isFileModule), []);
 });
+
+/** Ways to bring in or start something that the pass does not have, by what each one changes in what its source says. */
+const NOT_ITS_OWN: [string, string][] = [
+  ['unnamed', 'await import(name);'],
+  ['unnamed', "process.getBuiltinModule('path');"],
+  ['unnamed', "eval('1');"],
+  ['unread', "import * as programs from 'node:child_process';"],
+  ['unread', "const programs = process[how]('node:child_process');"],
+  ['starts', "import { execFile } from 'node:child_process';\nexecFile('a');"],
+  ['starts', "import { spawn } from 'node:child_process';\nconst go = spawn;"],
+  ['outside', "import 'node:worker_threads';"],
+  ['outside', "import 'node:vm';"],
+  ['runsByHand', "import { runByHand } from './byHandRun.js';\nrunByHand(setup, run, say);"],
+  ['commands', "const run = { command: 'read-entries' };"],
+  ['commands', 'const run = { command };'],
+  ['take', "const words = ['take'];"],
+  ['barred', "import './takeRun.js';"],
+];
+
+for (const [what, more] of NOT_ITS_OWN) {
+  test(`by the source, the control: one more way to bring in or start something is seen as ${what}: ${more.replaceAll('\n', ' ')}`, () =>
+    assert.notDeepEqual(sorted(programOf(reachedWith(more)))[what], (PROGRAM as Record<string, unknown>)[what]));
+}
 
 test("never with a provider's key: each one ends the pass with the key's name before anything runs, and the control: without one it goes on", () =>
   RecordBench.use(THREE, async (bench) => {

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { isFileModule, namesIt, reachedFrom, readSource, WAYS_TO_START, type SourceRead } from './testFixtures/sourceReader.js';
+import { isFileModule, namesIt, outsideModulesOf, reachedFrom, readSource, unnamedIn, unreadIn, WAYS_TO_START, type SourceRead } from './testFixtures/sourceReader.js';
 
 const SOURCE = dirname(fileURLToPath(import.meta.url));
 const ENTRY = 'picksMain.ts';
@@ -25,14 +25,6 @@ function readOf(reached: Map<string, SourceRead>, file: string): SourceRead {
   return read;
 }
 
-/** Every start that cannot be read, by its file, in every file of a reached graph, whatever modules that file names. */
-const unreadIn = (reached: Map<string, SourceRead>): string[] =>
-  [...reached].flatMap(([file, { unreadStarts }]) => unreadStarts.map((form) => `${file}: ${form}`));
-
-/** Every module from outside this repo that a reached graph brings in, once, by its name's order. */
-const outsideModulesOf = (reached: Map<string, SourceRead>): string[] =>
-  [...new Set([...reached.values()].flatMap(({ modules }) => modules))].filter((name) => !name.startsWith('.')).sort();
-
 test("by the source, read as TypeScript reads it: neither the file that starts by-hand nor the one that asks for take brings in a module of files", () => {
   const reached = program();
   const outsideOf = (file: string): string[] => readOf(reached, file).modules.filter((name) => !name.startsWith('.')).sort();
@@ -49,8 +41,7 @@ test('by the source, read as TypeScript reads it: one start in the file that run
 });
 
 test('by the source, read as TypeScript reads it: every module is brought in by a plain name', () => {
-  const unnamed = [...program()].flatMap(([file, { unnamedLoads }]) => unnamedLoads.map((load) => `${file}: ${load}`));
-  assert.deepEqual(unnamed, []);
+  assert.deepEqual(unnamedIn(program()), []);
   assert.deepEqual(outsideModulesOf(program()), OUTSIDE_MODULES);
 });
 

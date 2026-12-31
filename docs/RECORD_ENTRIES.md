@@ -35,9 +35,17 @@ The file is read again after the signing. When its bytes are not the ones that w
 The line of `sign-entry` is kept beside the entry, as `answers/<entrant>.<game>.<market>.signed`. It is there whole or not
 at all.
 
-It is made again in two cases: when `send-entries` says `ATTEMPT_OVER`, and when it says `SignatureExpired` and nothing was
-sent with that signature. The older one stays in its place until a newer one with a later end is there, and is then kept in
-`recording/<entrant>.<game>.<market>.json`.
+It is made again in three cases: when `send-entries` says `ATTEMPT_OVER`, when it says `SignatureExpired` and nothing was
+sent with that signature, and when the signature is not the entry's. In the first two the older one stays in its place until
+a newer one with a later end is there.
+
+A signature is not the entry's when the last that `send-entries` said of the entry is `NOT_SIGNED`, or when an end names
+another commitment than the signature does, which is the reason `OTHER_COMMITMENT`. Each pass then has the entry signed
+again, until `send-entries` says anything else. A signature that differs from the one in the file takes its place, also with
+the same end, and there is then no new line for `signed`. The entry is given to `send-entries` all the while.
+
+Before a newer signature takes its place, the older one is kept in `recording/<entrant>.<game>.<market>.json`. None that is
+kept there is used again.
 
 A `.signed` file that holds no signature of its entry is never replaced. A line says so, and a person takes it away.
 
@@ -54,9 +62,24 @@ line of its own, and an entry has no new line while it stands as it did.
 | `not recorded` | `send-entries` proved at a final block that it is not recorded and cannot be any more. |
 | `waiting`, `refused`, `not known` | It is not further, and `reason` says why. A later pass tries it again, but for [a reason that is about its own bytes](#what-is-asked-again). |
 
-`recorded` and `not recorded` are the two ends. They come from `send-entries` alone: from a run whose exit code fits what
-its result says, and from a line that is about that entry and names the block that proves it. The file in `recording/` then
-moves to `recording/ended/`, and no later pass works on the entry.
+`recorded` and `not recorded` are the two ends. They come from `send-entries` alone: from a run that read its own folder and
+whose exit code fits what its result says, and from a line that names the entry's author, game, format and commitment, and
+the block that proves the end. What else such a line must fit goes by how the entry stands here:
+
+| The entry | What a line of its end must fit |
+| --- | --- |
+| It was given to `send-entries` in this pass. | Its name, or its place among those that were given. The author, the game and the format that were checked, and the commitment of its signature. |
+| It is here and was not given. | Its name, or a place. The commitment, the author, the game and the format of the signature beside it. |
+| It has no file here. | Nothing else. Its end is kept under its name. It is kept under its commitment where the name is one of an entry that is here, where it ended with another commitment, and where only a place stands for it. |
+
+The commitment is not compared for an entry that was given after `send-entries` said `NOT_SIGNED`, while `sign-entry` does
+not sign it again. An entry that was not given is known by its signature: where its bytes changed after the signing, its end
+is the one of the bytes that were signed. Two entries with one name and no file here are told under that name until one of
+them has its end.
+
+A line that does not fit ends nothing, and the next pass asks again. After a line that fits, the file in `recording/` moves
+to `recording/ended/`, and no later pass works on the entry. `commitment` is the one that `send-entries` named: the last
+event of an ended file has the one of the proof.
 
 `reason` is a name. The names that this command gives have a sentence beside them, in `says`. The others are by-hand's, and
 its README explains them. An entry that is recorded in the pass that sent it has no line for `sent`.
@@ -129,7 +152,8 @@ nothing. Only the first two lists grow with what was written before.
 A new entry costs one run of `sign-entry`, one after the other. What a pass costs does not grow with the entries that an
 earlier pass did not get signed, as the next part says. While an entry that has its signature and passes its check has no
 end, or `send-entries` has a file in `open/`, each pass runs `send-entries` once for all of them, and that asks the node.
-Each entry has its file there for one run more after its end was said.
+Each entry has its file there for one run more after its end was said. An entry whose signature is not its own costs one run
+of `sign-entry` in each pass until it has another one.
 
 A run of `sign-entry` is stopped after 5 minutes and one of `send-entries` after 20. That is a stop of a run that hangs, and
 marks no entry as failed: the next pass goes on with the same entries. One that hangs while it signs holds up the rest of

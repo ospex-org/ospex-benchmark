@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { namesIn, RECORDING_FOLDER } from './agentsHome.js';
 import { createFile, replaceFile } from './durableFile.js';
-import { blockForm, PROVED, SEND_STATES, signedForm, type SignedLine } from './entryRuns.js';
+import { blockForm, PROVED, SEND_STATES, signedForm, type RunFault, type SignedLine } from './entryRuns.js';
 import { parsedJson } from './parsedJson.js';
 import { HOLDS_SECRET, isOfItsBytes } from './signReasons.js';
 
@@ -19,6 +19,8 @@ const eventForm = z.object({
   event: z.enum(['signed', 'refused', ...SEND_STATES]),
   reason: z.string().nullable(),
   says: z.string().nullable(),
+  /** The commitment that `send-entries` names for the entry. */
+  commitment: z.string().nullable().default(null),
   transactions: z.array(z.string()),
   block: blockForm.nullable(),
   /** Each time that is known, by its own name. No rule here goes by how early or late one is. */
@@ -38,6 +40,8 @@ const eventForm = z.object({
 export type EntryEvent = z.infer<typeof eventForm>;
 /** How an entry stands: what is said of it, and why. */
 export type Standing = Omit<EntryEvent, 'times'>;
+/** What stands in the place of what `send-entries` says of an entry, where that says nothing of it. */
+export const UNSENT: Pick<Standing, 'commitment' | 'transactions' | 'block'> = { commitment: null, transactions: [], block: null };
 
 const noteForm = z.object({
   version: z.literal(FILE_VERSION),
@@ -55,6 +59,17 @@ const endedFolder = (home: string): string => join(folderOf(home), ENDED_FOLDER)
 export const endedNames = (home: string): ReadonlySet<string> =>
   new Set(namesIn(endedFolder(home)).filter((file) => file.endsWith(ENDING)).map((file) => file.slice(0, -ENDING.length)));
 
+/** The commitment of the proved end that a name has: null where its file says none, and undefined where the name has no end. */
+export function endedCommitment(home: string, name: string): string | null | undefined {
+  const held = readHeld(join(endedFolder(home), `${name}${ENDING}`));
+  if (held === null) return undefined;
+  return held === 'damaged' ? null : (held.events.at(-1)?.commitment ?? null);
+}
+
+/** The reason of `send-entries` for an entry whose signature is none of its bytes. */
+const NOT_SIGNED = 'NOT_SIGNED';
+/** The reason of this program for an end that names another commitment than the signature does. */
+const OTHER_COMMITMENT: RunFault = 'OTHER_COMMITMENT';
 /** The reason of `send-entries` for an entry that was sent, once each signature that it had is past its end at a final block. */
 const ATTEMPT_OVER = 'ATTEMPT_OVER';
 /** The recorder's own refusal of a signature that is past its end. */
@@ -77,11 +92,27 @@ export class EntryNote {
     this.#held = held === null || held === 'damaged' ? { version: FILE_VERSION, entry: name, olderSignatures: [], events: [] } : held;
   }
 
+  /** The reason that came of the last run of `send-entries` that says something of the entry, or null. */
+  get #lastOfSending(): string | null {
+    return this.#held.events.filter(({ times }) => times.sendStarted !== null).at(-1)?.reason ?? null;
+  }
+
+  /** Whether `send-entries` last said that the signature is none of the entry's bytes. */
+  get isNotSigned(): boolean {
+    return this.#lastOfSending === NOT_SIGNED;
+  }
+
+  /** Whether the last run of `send-entries` showed that the signature is not the entry's: any other one is to take its place. */
+  get hasOtherSignature(): boolean {
+    return this.isNotSigned || this.#lastOfSending === OTHER_COMMITMENT;
+  }
+
   /**
-   * Whether the last signature is over: it is past its end and no transaction was signed with it, or `send-entries` said
-   * that the attempt is over.
+   * Whether the last signature is not the entry's, or is over: it is past its end and no transaction was signed with it, or
+   * `send-entries` said that the attempt is over.
    */
   get needsNewSignature(): boolean {
+    if (this.hasOtherSignature) return true;
     const { events } = this.#held;
     const lastSigned = events.map(({ event }) => event).lastIndexOf('signed');
     const since = events.slice(lastSigned + 1);
@@ -96,7 +127,7 @@ export class EntryNote {
    */
   get neverSigned(): Standing | null {
     const refused = this.#held.events.find(({ reason, says }) => reason !== null && isOfItsBytes(reason) && (says === null || reason === HOLDS_SECRET));
-    return refused === undefined ? null : { event: 'refused', reason: refused.reason, says: refused.says, transactions: [], block: null };
+    return refused === undefined ? null : { event: 'refused', reason: refused.reason, says: refused.says, ...UNSENT };
   }
 
   /** The last event of the entry where it says why the entry was not signed, or null. One of `send-entries` has the time at which that started. */
