@@ -42,6 +42,8 @@ const PRICE = readPrices()[MODEL] ?? assert.fail('the model has no price');
 const PER_SEARCH = (PRICE.perThousandSearches * DOLLAR) / 1000;
 /** The tokens that one search is taken to put into a call. */
 const SEARCH_ROOM = 25_000;
+/** A cost far below what any call is taken to cost. */
+const LITTLE = 10 * CENT;
 const STANDING_CAP = 200 * DOLLAR;
 /** A cap that no case comes near. */
 const NO_LIMIT = 1_000_000 * DOLLAR;
@@ -244,7 +246,7 @@ async function byHand(scene: Scene, file: string, name: string, argv: string[], 
 }
 
 const WORD = 'raise';
-const raise = (scene: Scene, usd: number, over: { day?: string; typed?: string | null; isTerminal?: boolean } = {}): Promise<Shown> =>
+const raise = (scene: Scene, usd: number, over: { day?: string; typed?: string | null; isTerminal?: boolean; cap?: number } = {}): Promise<Shown> =>
   byHand(scene, 'raiseDayCapMain', 'runRaiseDayCap', ['--day', over.day ?? DAY, '--usd', String(usd)], { typed: WORD, ...over });
 const dayCost = (scene: Scene, cap = STANDING_CAP): Promise<Shown> => byHand(scene, 'dayCostMain', 'runDayCost', [], { cap });
 
@@ -441,17 +443,25 @@ test('a stop at any step around a second call that the cap holds back: two calls
 const partsWords = (known: string, reserve: string, calls: string): string =>
   `Of that, ${known} is known as a cost, and ${reserve} is the reserve of ${calls} whose cost is not known.`;
 
-/** What is said once, when the cap is first reached and every cost is known. */
-const tripWords = (stands: string, cap: string, next: string, waits: readonly string[], raisesTo: number): string[] => [
-  `The cap on what a day's asks cost is reached. Sun 12/27 stands at ${stands} of ${cap}, and the next call could cost ${next}.`,
-  partsWords(stands, '$0.00', '0 calls'),
-  `No further call goes out to a model today. ${waits.length} asks wait, and the first of their games starts Sun 12/27, 7:00 PM ET:`,
+/** What is said of a day under a cap that it has reached: the asks that wait, and how a person raises it. */
+const stopWords = (waits: readonly string[], raisesTo: number): string[] => [
+  `No further call goes out to a model on this day under this cap. ${waits.length} ${waits.length === 1 ? 'ask waits' : 'asks wait'}, and the first of their games starts Sun 12/27, 7:00 PM ET:`,
   ...waits.map((each) => `- ${each}`),
   'An ask whose game starts while it waits gets no pick. Answers that came are kept. Entries, the baselines and the recording go on.',
   'To raise the cap for Sun 12/27 alone, type this line here, and then the word that it asks for:',
   `yarn -s raise-day-cap --day ${DAY} --usd ${raisesTo}`,
   'Any sum above $200.00 can stand there. From midnight Eastern the cap is $200.00 again, for the new day.',
 ];
+
+/** What is said once, when the cap is first reached and every cost is known. */
+const tripWords = (stands: string, cap: string, next: string, waits: readonly string[], raisesTo: number): string[] => [
+  `The cap on what a day's asks cost is reached. On Sun 12/27, 1:33 PM ET the day stood at ${stands} of ${cap}, and the next call could cost ${next}. Sun 12/27 stands at ${stands} of ${cap} now.`,
+  partsWords(stands, '$0.00', '0 calls'),
+  ...stopWords(waits, raisesTo),
+];
+
+/** What the next run does with an ask that waits, as it is said wherever a cap that was reached holds no more. */
+const RESUMES = 'The next run asks what waits, where the cap of its day has room, the game has not started and nothing else holds the ask back.';
 const waitingFor = (entrant: string): string[] => ['spread', 'total'].map((market) => `the ${market} of game ${PISTONS} for ${entrant}`);
 
 test('the operator is told once, in plain words; a later run says one line for each ask that it newly holds, and none for one that was held before', () =>
@@ -464,7 +474,7 @@ test('the operator is told once, in plain words; a later run says one line for e
       scene.passes(MINUTE);
       said.push((await run(scene, { entrant })).err);
     }
-    const newly = waitingFor(PLAIN).map((each) => `The day's cap is reached, and one more ask waits: ${each}.`);
+    const newly = waitingFor(PLAIN).map((each) => `One more ask was held back on Sun 12/27: ${each}.`);
     assert.deepEqual(said, [tripWords('$199.30', '$200.00', next, waitingFor(SEARCH), 250), [], newly, []]);
   }));
 
@@ -789,24 +799,309 @@ test("the locks are taken in one order, the market's and then the day's, and the
     assert.deepEqual(steps.slice(0, 4), ['takes the market', 'takes the day', 'gives back the day', 'calls']);
   }));
 
+/** Damages files that are there, each with a text of its own. */
+function damages(...paths: string[]): void {
+  for (const [index, path] of paths.entries()) {
+    assert.ok(existsSync(path), `${path} is not there`);
+    writeFileSync(path, `{"damaged":${index}`);
+  }
+}
+
+/** A sum as a raise takes it: in dollars, with a part of a cent left out. */
+const typed = (sum: number): number => Math.floor(sum / CENT) / 100;
+
+/** A standing cap that leaves the case to say by a raise how much room there is. */
+const SMALL = { cap: DOLLAR };
+
 test("a day's file and a market's file that are both damaged never open room: the market counts two calls at their most, and nothing is removed", async () => {
-  const cap = (await firstReserve()) + (await firstReserve(OTHER));
+  const next = await firstReserve();
+  const least = await firstReserve(OTHER);
   const calls: number[] = [];
-  for (const each of [cap, STANDING_CAP]) {
+  for (const room of [2 * least + next, 20 * DOLLAR]) {
     await useTotals(async (scene) => {
-      await spends(scene, DOLLAR);
-      const damaged = [dayFile(scene), marketFile(scene, OTHER)];
-      const wereThere = damaged.map((file) => existsSync(file));
-      for (const [index, file] of damaged.entries()) {
-        mkdirSync(dirname(file), { recursive: true });
-        writeFileSync(file, `{"damaged":${index}`);
-      }
-      calls.push((await run(scene, { cap: each })).sent.length);
+      await spends(scene, LITTLE);
+      damages(dayFile(scene), marketFile(scene, OTHER));
+      const { code } = await raise(scene, typed(room), SMALL);
+      calls.push((await run(scene, SMALL)).sent.length);
       const left = Object.values(filesIn(scene)).filter((text) => text.includes('{"damaged":'));
-      assert.deepEqual([wereThere, left.length], [[true, true], damaged.length]);
+      assert.deepEqual([code, left.length], [0, 2]);
     });
   }
   assert.deepEqual(calls, [0, 1]);
+});
+
+/** What a run says beside the one market that a board of totals has for it. */
+const onTotal = ({ err }: Run): string[] => err.filter((line) => !line.startsWith('The spread is not asked: '));
+
+/** An answer that is no answer, and so long that the request which sends it back is taken to cost more than two usual calls. */
+const LONG_ANSWER = 'x'.repeat(1_000_000);
+
+/** Has a market make its two calls, of which the second sends a very long answer back and has no known cost. Its reserve comes back. */
+async function makesLongCall(scene: Scene): Promise<number> {
+  const { sent } = await run(scene, { ...OTHER, cap: NO_LIMIT, costs: LITTLE, gives: ({ number }) => (number === 1 ? LONG_ANSWER : PROVIDER_ERROR) });
+  assert.equal(sent.length, 2, 'the long answer was not sent back');
+  return reserveOf(sent[1] ?? assert.fail());
+}
+
+test('a market whose calls can be read nowhere counts at the most that any call ever stood at, also where that was a very long request', async () => {
+  const next = await firstReserve();
+  const calls: number[] = [];
+  for (const longCalls of [1, 2]) {
+    await useTotals(async (scene) => {
+      const long = await makesLongCall(scene);
+      damages(dayFile(scene), marketFile(scene, OTHER));
+      const { code } = await raise(scene, typed(longCalls * long + next + CENT), SMALL);
+      calls.push((await run(scene, SMALL)).sent.length);
+      assert.equal(code, 0);
+    });
+  }
+  assert.deepEqual(calls, [0, 1]);
+});
+
+test('where the most that a call ever stood at cannot be read, a call that needs it has no bound: none goes out, the raise raises nothing, and both say why. Other days go on', async () => {
+  const mostIn = (scene: Scene): string => join(daysFolder(scene), 'most.json');
+  await useTotals(async (scene) => {
+    await makesLongCall(scene);
+    damages(mostIn(scene), dayFile(scene), marketFile(scene, OTHER));
+    const { sent, err } = await run(scene);
+    const { code, text } = await raise(scene, 900);
+    assert.deepEqual([sent.length, code, err.some((line) => line.includes('cannot be held against the cap') && line.includes('days/most.json')), text.includes('days/most.json')], [0, 1, true, true]);
+  });
+  await useTotals(async (scene) => {
+    await makesLongCall(scene);
+    damages(mostIn(scene));
+    assert.equal((await run(scene)).sent.length, 1);
+  });
+});
+
+/** A cost far above what its call was taken to cost. It leaves no room for a further one. */
+const FAR_ABOVE = 19_950 * CENT;
+
+for (const [name, path] of Object.entries({ "its market's file": (scene: Scene) => marketFile(scene, OTHER), "the day's file": (scene: Scene) => dayFile(scene) })) {
+  test(`a cost above the reserve of its call is not forgotten, over a stop at any step and then the loss of ${name}`, async () => {
+    let known = 0;
+    for (let step = 1, isStopped = true; isStopped; step += 1) {
+      await useTotals(async (scene) => {
+        isStopped = await stoppedAt(step, () => run(scene, { ...OTHER, costs: FAR_ABOVE }));
+        const inDay = readIfThere<DayFile>(dayFile(scene))?.calls[0]?.most;
+        const inMarket = marketIn(scene, OTHER)?.calls?.[0]?.cost;
+        if (inDay !== FAR_ABOVE && inMarket !== FAR_ABOVE) return;
+        known += 1;
+        damages(path(scene));
+        assert.equal((await raise(scene, STANDING_CAP / DOLLAR)).code, 0);
+        assert.equal((await run(scene)).sent.length, 0, `stopped at step ${step}`);
+      });
+    }
+    assert.ok(known > 1, 'no stop came after the cost was known');
+  });
+}
+
+/** Ways in which a day reaches its cap while there is room under it for a further call, or comes to have some. */
+const REACHED: Record<string, (scene: Scene) => Promise<Asked>> = {
+  'the next call was too large, and a smaller one has room': async (scene) => {
+    await spends(scene, 19_900 * CENT);
+    assert.equal((await run(scene)).sent.length, 0);
+    return { entrant: PLAIN };
+  },
+  'a call that was out came to less than its reserve': async (scene) => {
+    await spends(scene, 19_850 * CENT, { entrant: PLAIN, game: PISTONS });
+    const thinks = async (): Promise<void> => {
+      assert.equal((await run(scene)).sent.length, 0);
+    };
+    await run(scene, { ...OTHER, costs: LITTLE, thinks });
+    return {};
+  },
+};
+
+/** What then becomes of the file of the day. */
+const THEN: Record<string, (scene: Scene) => void> = {
+  'as it is': () => undefined,
+  damaged: (scene) => damages(dayFile(scene)),
+  gone: (scene) => rmSync(dayFile(scene)),
+};
+for (const [how, reaches] of Object.entries(REACHED)) {
+  for (const [name, changes] of Object.entries(THEN)) {
+    test(`a day that has reached its cap stays so until a raise, with its file ${name}: ${how}`, () =>
+      useTotals(async (scene) => {
+        const asked = await reaches(scene);
+        changes(scene);
+        const before = (await run(scene, asked)).sent.length;
+        const { code } = await raise(scene, 260);
+        assert.deepEqual([before, code, (await run(scene, asked)).sent.length], [0, 0, 1]);
+      }));
+  }
+}
+
+test("a day's file that was lost stops its own day alone: the next one begins with its room, also beside a damaged file of a market", () =>
+  useTotals(async (scene) => {
+    for (const game of [PISTONS, CANADIENS]) startsLater(scene, game, A_DAY);
+    await spends(scene, DOLLAR);
+    damages(dayFile(scene), marketFile(scene, OTHER));
+    const sameDay = await run(scene);
+    scene.passes(TO_LATE_EVENING + OVER_MIDNIGHT);
+    const nextDay = await run(scene);
+    assert.deepEqual([sameDay.sent.length, nextDay.sent.length], [0, 1]);
+  }));
+
+test("the operator is told once that a day's file was lost, what that does, and how to go on; the reading of the day says it too", () =>
+  useTotals(async (scene) => {
+    await spends(scene, 5 * DOLLAR);
+    damages(dayFile(scene));
+    const lost = 'The file of what the asks of Sun 12/27 cost was damaged or gone. It can have said that the day had reached its cap, so the day is taken to have reached it.';
+    const [first, second] = [onTotal(await run(scene)), onTotal(await run(scene))];
+    const words = [`${lost} Sun 12/27 stands at $5.00 of $200.00 now.`, partsWords('$5.00', '$0.00', '0 calls'), ...stopWords([`the total of game ${PISTONS} for ${SEARCH}`], 250)];
+    assert.deepEqual([first, second, (await dayCost(scene)).text.includes(lost)], [words, [], true]);
+  }));
+
+/** The file of the lock under which a run tells the operator something. */
+const isOfTelling = (path: string): boolean => basename(path) === 'tells.lock';
+
+/** Has something happen between the trip of a run and its words: while it waits for its turn to tell. */
+function beforeItTells(happens: () => Promise<unknown>): Pick<AskWorld, 'lock' | 'pause'> {
+  let isDone = false;
+  return {
+    lock: (path) => (isOfTelling(path) && !isDone ? 'busy' : FREE),
+    pause: async () => {
+      isDone = true;
+      await happens();
+    },
+  };
+}
+
+test('what is said of a trip is true when it is said: a call that settled since then is in the sum of now, and not in the one of the trip', async () => {
+  const reserve = await firstReserve(OTHER);
+  await useTotals(async (scene) => {
+    const known = 19_850 * CENT;
+    await spends(scene, known, { entrant: PLAIN, game: PISTONS });
+    let settles = (): void => undefined;
+    const isSettled = new Promise<void>((resolve) => (settles = resolve));
+    let isOut = (): void => undefined;
+    const goesOut = new Promise<void>((resolve) => (isOut = resolve));
+    const thinks = (): Promise<void> => {
+      isOut();
+      return isSettled;
+    };
+    const other = run(scene, { ...OTHER, costs: LITTLE, thinks });
+    await goesOut;
+    const happens = async (): Promise<void> => {
+      settles();
+      await other;
+    };
+    const holds = await run(scene, { over: beforeItTells(happens) });
+    const [headline = '', parts] = onTotal(holds);
+    assert.deepEqual([holds.sent.length, headline.includes(`the day stood at ${dollars(known + reserve)} of $200.00`), headline.endsWith('stands at $198.60 of $200.00 now.'), parts], [0, true, true, partsWords('$198.60', '$0.00', '0 calls')]);
+  });
+});
+
+/** What can end the hold of a cap between a trip and its words, and what is then said of it. */
+const ENDED: Record<string, { happens: (scene: Scene) => Promise<unknown>; says: string; stands: string }> = {
+  'another cap took its place': { happens: (scene) => raise(scene, 260), says: 'The cap of this day is another one by now.', stands: '$199.30 of $260.00 now.' },
+  'the day went over': { happens: async (scene) => scene.passes(TO_LATE_EVENING + OVER_MIDNIGHT), says: 'That day is over.', stands: '$199.30 of $200.00 now.' },
+};
+for (const [name, { happens, says, stands }] of Object.entries(ENDED)) {
+  test(`what is said of a trip is true when it is said, and has no line to raise a cap that holds nothing any more: ${name}`, () =>
+    useTotals(async (scene) => {
+      for (const game of [PISTONS, CANADIENS]) startsLater(scene, game, A_DAY);
+      await spends(scene, 19_930 * CENT);
+      const holds = await run(scene, { over: beforeItTells(() => happens(scene)) });
+      const err = onTotal(holds);
+      const [headline = ''] = err;
+      assert.deepEqual([holds.sent.length, headline.startsWith("The cap on what a day's asks cost was reached. On Sun 12/27, 1:32 PM ET the day stood at $199.30 of $200.00,"), headline.endsWith(stands)], [0, true, true], headline);
+      assert.deepEqual([err.some((line) => line.startsWith(says)), err.at(-1), err.some((line) => line.includes('raise-day-cap') || line.includes('No further call'))], [true, RESUMES, false]);
+      assert.deepEqual((await run(scene, { entrant: PLAIN })).err.filter((line) => line.includes('is reached') || line.includes('was reached')), []);
+    }));
+}
+
+test('a raise says what the next run does with an ask that waits, and under which conditions; at the cap that the day has reached already it says that nothing goes out', () =>
+  useTotals(async (scene) => {
+    await spends(scene, 19_930 * CENT);
+    await run(scene);
+    const said: [boolean, boolean, number][] = [];
+    for (const usd of [200, 200.4, 260]) {
+      const { text } = await raise(scene, usd);
+      said.push([text.includes(RESUMES), text.includes('The day has reached that cap already, so no further call goes out under it.'), (await run(scene)).sent.length]);
+    }
+    assert.deepEqual(said, [[false, true, 0], [true, false, 0], [true, false, 1]]);
+  }));
+
+/** The first words of what is said once of a trip, and the last ones. */
+const isWhole = (text: string): boolean => text.includes("The cap on what a day's asks cost is reached.") && text.includes('From midnight Eastern the cap is $200.00 again, for the new day.');
+
+test('what is said of a trip counts as told only once it is written whole: until then the day says so, and no call of another run is held up by it', () =>
+  useTotals(async (scene) => {
+    await spends(scene, 19_930 * CENT);
+    const seen: unknown[] = [];
+    const stopOnDisk = (): unknown => readIfThere<{ stop: { isTold: boolean } | null }>(dayFile(scene))?.stop?.isTold;
+    const tell = async (): Promise<void> => {
+      seen.push(stopOnDisk());
+      await raise(scene, 260);
+      const other = await run(scene, { entrant: PLAIN, over: { pause: () => Promise.reject(new Error('it waited for a lock')) } });
+      seen.push(other.sent.length, stopOnDisk());
+    };
+    await run(scene, { over: { tell } });
+    assert.deepEqual([...seen, stopOnDisk()], [false, 1, false, true]);
+  }));
+
+test('what is said of a trip and could not be written is said again, whole, by the next run that the cap holds back', () =>
+  useTotals(async (scene) => {
+    await spends(scene, 19_930 * CENT);
+    const fails = await run(scene, { over: { tell: () => Promise.reject(Object.assign(new Error('no space left'), { code: 'ENOSPC' })) } });
+    const again = await run(scene);
+    const after = await run(scene);
+    assert.deepEqual([fails.code, fails.sent.length, isWhole(again.err.join('\n')), onTotal(after)], [1, 0, true, []]);
+  }));
+
+/** Two runs that the cap holds back: the second one starts while the first is being told, and gets as far as it can by then. Their words come back. */
+async function bothTell(scene: Scene, between: () => Promise<unknown> = async () => undefined): Promise<[string[], string[]]> {
+  const others: Promise<Run>[] = [];
+  const first: string[] = [];
+  const tell = async (lines: readonly string[]): Promise<void> => {
+    first.push(...lines);
+    await between();
+    await new Promise<void>((resolve) => {
+      const pause = async (): Promise<void> => {
+        resolve();
+        await new Promise((looksAgain) => setImmediate(looksAgain));
+      };
+      others.push(run(scene, { entrant: PLAIN, over: { pause } }).finally(resolve));
+    });
+  };
+  await run(scene, { over: { tell } });
+  const [second = assert.fail('no second run')] = await Promise.all(others);
+  return [first, onTotal(second)];
+}
+
+test('two runs that end at the same moment tell a trip once', () =>
+  useTotals(async (scene) => {
+    await spends(scene, 19_990 * CENT);
+    const [first, second] = await bothTell(scene);
+    assert.deepEqual([isWhole(first.join('\n')), second], [true, [`One more ask was held back on Sun 12/27: the total of game ${PISTONS} for ${PLAIN}.`]]);
+  }));
+
+test('a trip under another cap that comes while one is being told is told too, once, and holds', () =>
+  useTotals(async (scene) => {
+    await spends(scene, 19_990 * CENT);
+    const [first, second] = await bothTell(scene, () => raise(scene, 200.4));
+    const third = await run(scene);
+    const isOf = (text: string[], cap: string): boolean => isWhole(text.join('\n')) && text[0]?.includes(` of ${cap}, and the next call`) === true;
+    assert.deepEqual([isOf(first, '$200.00'), isOf(second, '$200.40'), third.sent.length, onTotal(third)], [true, true, 0, []]);
+  }));
+
+test('what is said of a trip is never lost, over a stop at any step, also halfway through its writing', async () => {
+  let half = 0;
+  for (let step = 1, isStopped = true; isStopped; step += 1) {
+    await useTotals(async (scene) => {
+      await spends(scene, 19_930 * CENT);
+      const screen = join(scene.bench.root, 'screen');
+      const tell = async (lines: readonly string[]): Promise<void> => writeFileSync(screen, lines.join('\n'));
+      isStopped = await stoppedAt(step, () => run(scene, { over: { tell } }));
+      const shown = existsSync(screen) ? readFileSync(screen, 'utf8') : '';
+      if (shown !== '' && !isWhole(shown)) half += 1;
+      const { err } = await run(scene);
+      assert.ok(isWhole(shown) || isWhole(err.join('\n')), `stopped at step ${step}`);
+    });
+  }
+  assert.ok(half > 0, 'no stop came halfway through the writing');
 });
 
 test('a call in a file of the form before the reserves counts on its day at the most it can have been, and is still one of the two of its market', async () => {

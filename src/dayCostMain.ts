@@ -2,10 +2,11 @@ import { pathToFileURL } from 'node:url';
 import { agentsHome, HOME_NOT_THERE } from './agentsHome.js';
 import { describeErrorWithStack, redactSecretsInJson } from './config.js';
 import { printError, printLine } from './console.js';
-import { capOf, DAY_CAP_FILE, partsWords, standingCap, standsWords, waitingWords } from './dayCap.js';
+import { capOf, DAY_CAP_FILE, lostWords, NO_FURTHER_CALL, partsWords, standingCap, standsWords, stopOf, waitingWords } from './dayCap.js';
 import { dayFile, dayOf, reckoned, waitingIn, whyNoSum } from './dayFile.js';
+import { mostOfCalls } from './dayMost.js';
 import { NotAsked } from './gameInput.js';
-import { mostOfAny, readPrices } from './modelCost.js';
+import { readPrices } from './modelCost.js';
 import { MODELS } from './modelEntrants.js';
 import { shortEasternTime } from './slateDate.js';
 
@@ -33,11 +34,12 @@ export async function runDayCost(argv: readonly string[], { say, clock, dayCap }
     const now = clock();
     const day = dayOf(now);
     const standing = standingCap(dayCap);
-    const { state, sum, out } = reckoned(home, dayFile(home, day, mostOfAny(MODELS, readPrices())).read());
+    const { state, sum, out } = reckoned(home, dayFile(home, day, mostOfCalls(home, MODELS, readPrices()).read).read());
     const cap = capOf(state, standing);
     say(`${standsWords(day, sum, cap)}.`);
     say(partsWords(sum));
-    if (state.reached?.cap === cap) say(`The cap was reached at ${shortEasternTime(Date.parse(state.reached.at))}. No further call goes out to a model on this day.`);
+    const stop = stopOf(state, cap);
+    if (stop !== null) say(`${stop.why === 'file lost' ? lostWords(day) : `The cap was reached on ${shortEasternTime(Date.parse(stop.at))}.`} ${NO_FURTHER_CALL}`);
     say(`${out} ${out === 1 ? 'call is' : 'calls are'} out, or stopped before the end.`);
     for (const line of waitingWords(waitingIn(home, state, now))) say(line);
     return DONE;

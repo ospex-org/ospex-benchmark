@@ -268,6 +268,9 @@ export async function ask(bench: Bench, argv: string[], over: Partial<AskWorld> 
   const world: AskWorld = {
     out: (line) => out.push(line),
     err: (line) => err.push(line),
+    tell: async (lines) => {
+      err.push(...lines);
+    },
     clock,
     count: clock,
     models: MODELS,

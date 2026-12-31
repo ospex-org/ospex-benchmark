@@ -111,10 +111,12 @@ goes out only where that sum and its own reserve are within the cap, and by then
 disk. So two runs never both take the last room, and a stop gives none back: after one the reserve can count for a call
 that never went out, and no call goes uncounted.
 
-A run takes two locks, always in the same order: the one of its entrant and game, then the one of the day. It gives the
-second back before the call goes out. While another run holds that one it waits, however long that is. It says so once
-after ten seconds, and says how long it was when it is over. The kernel takes the lock from a run that ends. Where the
-wait has made a number too old, the board is read again, and the market is asked at the number that then stands.
+A run takes its locks always in the same order: the one of its entrant and game, then, only while it tells the operator
+something of the cap, `days/tells.lock`, and last the one of the day. It gives the last one back before a call goes out,
+and before a word is written, so no call waits for a slow screen. While another run holds a lock of the days it waits,
+however long that is. It says so once after ten seconds, and says how long it was when it is over. The kernel takes the
+lock from a run that ends. Where the wait has made a number too old, the board is read again, and the market is asked at
+the number that then stands.
 
 **The reserve** is worked out from the request that goes out, at the price in
 [`prices/models.json`](../prices/models.json): every token out that it allows, a token for each byte of its text, and every
@@ -128,11 +130,17 @@ for. So an outage of one lab puts reserves into the sum that nobody may have spe
 every other lab too. The sum is therefore always given in two parts: what is known as a cost, and what is a reserve, with
 the number of those calls.
 
+**A cost above its reserve** is written in the file of the day first, and then in the one of the market. So it counts on
+that day also when a stop comes between the two, or when the market's file is lost after it.
+
 **At the cap** no further call goes out on that day, to any model, not even a smaller one that would still fit. That stays
 so until the cap of the day is raised or the next day begins, also where a call that is out comes to less than its
 reserve. Nothing else stops: an answer that came is settled and kept, entries are written, and the baselines and the
-recording go on. The run that reaches the cap says at its end where the day stands, which asks wait, when the first of
-their games starts, and the line that raises the cap. A later run says one line for each ask that it newly holds.
+recording go on. The run that reaches the cap says at its end what the day stood at then and where it stands now, which
+asks wait, when the first of their games starts, and the line that raises the cap. Where another cap has taken its place by
+then, or the day is over, it says that instead, and no such line. This is said once. It counts as said only when all of it
+is written: a run that could not write it, or that was stopped before, leaves it to the next run that the cap holds back. So
+it can be said twice after a stop, and is not lost. A later run says one line for each ask that it newly holds.
 
 An ask that is held back is none of the market's two calls. `held` in its market's file says that it waits. Once the cap of
 the day is raised or the next day has begun, the next run asks it, while its game has not started and the rest of this page
@@ -143,17 +151,26 @@ that the cap held the ask, and an ask that never reached a call then gets a publ
 **To raise the cap** of this day alone a person types `yarn -s raise-day-cap --day <YYYY-MM-DD> --usd <dollars>`, and then
 the word that it asks for. It shows the sum, the cap that holds now and the new one first. It takes no other day than this
 one, no sum below the standing cap, and no word that does not come from a terminal. The new cap takes the place of the
-one that the day had. From midnight Eastern the standing cap holds again. No run and no timer raises it.
+one that the day had. At the end the command says whether the day has reached the new cap already. If not, the next run asks
+what waits, as far as that cap has room and the rest of this page lets it. From midnight Eastern the standing cap holds
+again. No run and no timer raises it.
 
 `yarn -s day-cost` shows the day at any time: the sum in its two parts, the cap, how many calls are out, and the asks that
 wait. It calls nothing and writes nothing.
 
 **A fault opens no room.** Where the file of a day is damaged or gone, it is made anew from the files of all markets. A
-raise that was in it is lost, and the standing cap holds. Where the file of a market is damaged or gone, its calls count
-at the most that they stood at in the day's file. When neither can be read, the market counts as two calls, each at the
-most that any entrant's call is taken to cost. A damaged file stays beside the new one, as
-`<its name>.<SHA-256 of its bytes>.aside`. Where the sum cannot be bounded at all, as when `days/` cannot be used or the
-file of the cap has another form, no call goes out, the ask is held, and the run says what cannot be read.
+raise that was in it is lost, and the standing cap holds. The file can have said that the day had reached its cap, so the
+day is then taken to have reached it: no call goes out on it until a person raises its cap or the next day begins, and the
+operator is told so once. A file that is gone is missed only where a market's file has a call of that day with a reserve.
+In a file that was made anew, a call whose cost is not known counts at the most that any call can have cost.
+
+Where the file of a market is damaged or gone, its calls count at the most that they stood at in the day's file. When
+neither can be read, the market counts as two calls, each at the most that any call can have cost. That is what any
+entrant's call is taken to cost, or what one call ever stood at above that, which `days/most.json` keeps from before that
+call goes out. A damaged file stays beside the new one, as `<its name>.<SHA-256 of its bytes>.aside`.
+
+Where the sum cannot be bounded at all, no call goes out, the ask is held, and the run says what cannot be read. That is so
+when `days/` cannot be used, when the file of the cap has another form, and when `days/most.json` is needed and damaged.
 
 **How hard the cap is.** It is checked before a call, and no setting ends one at a price. A call that is out can cost more
 than its reserve, when its searches find more text than the room for it. A day can pass the cap by that much for each call
@@ -161,6 +178,8 @@ that was out, and never by a further one. The cap does not see:
 - another machine, or another folder in `OSPEX_AGENTS_HOME`;
 - a clock that is set ahead over midnight;
 - calls whose market has lost its file while the day's file is gone too;
+- a call above what any entrant's call is taken to cost, where neither the day's file nor its market's can be read and
+  `days/most.json` is gone too;
 - a day's file that is put back from an older copy;
 - a bill of the provider that differs from its published price.
 
@@ -212,12 +231,15 @@ another character that cannot be seen: the list is the one that the entries' for
 these texts shows them as plain text. An answer of which a pick would make an entry of more than 4,096 bytes has a fault
 too, and so has one that says back a key of the program.
 
-**What is kept**, under `OSPEX_AGENTS_HOME`, in this order. No file is ever written over but the first two:
+**What is kept**, under `OSPEX_AGENTS_HOME`, in this order. No file is ever written over but the first three:
+- `days/most.json`: the most that a call ever stood at (`ask-most-v1`), in millionths of a dollar. It is there only once a
+  call stood above what any entrant's call is taken to cost;
 - `days/<YYYY-MM-DD>.json`: a day of the cap (`ask-day-v1`), with sums in millionths of a dollar. `calls` names each call of
   the day by its market's file and its time, with `most`, the most that it ever stood at. A call that is only taken to have
   been made has no time. `waits` names the market of each ask that was held back, and `isTold` says whether that was said.
-  `raises` has each cap that took the place of the standing one, and the last one holds. `reached` has the time, the cap,
-  the sum and the reserve that had no room when the day reached its cap, or null;
+  `raises` has each cap that took the place of the standing one, and the last one holds. `stop` says why no further call
+  goes out, or is null. Its `why` is `reached`, with the time, the cap, the sum and the reserve that had no room, or
+  `file lost`, and its `isTold` says whether the operator was told;
 - `answers/locks/<entrant>.<game>.<market>.open.json`: the count of the market's calls, what of them has no end yet, and
   how the market ended. Whatever its name says, it stays when the market is closed. `calls` has a row for each call that
   was ever made: `at`, its time, and `end`, what came of it. That is `out` until something came, then `not reached`,

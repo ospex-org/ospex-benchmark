@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { setTimeout as pause } from 'node:timers/promises';
 import { runAsk } from '../askMain.js';
-import { printError, printLine } from '../console.js';
+import { printError, printErrorsWhole, printLine } from '../console.js';
 import { ENTRANTS_FILE } from '../entrants.js';
 import { kernelLock } from '../kernelGuard.js';
 import { readPrices } from '../modelCost.js';
@@ -22,6 +22,7 @@ const clock = (): number => Number(process.env.PICKS_CLOCK_MS);
 const world = {
   out: printLine,
   err: printError,
+  tell: printErrorsWhole,
   clock,
   count: clock,
   models: MODELS,

@@ -8,7 +8,7 @@ import { mendStopped } from './askKeep.js';
 import { takeLock } from './askLock.js';
 import { askMarket, endEarlier, endUncounted, tellPicks, type AskedPlace, type MarketEnd, type MarketWorld } from './askMarket.js';
 import { describeErrorWithStack, envValue, redactSecretsInJson } from './config.js';
-import { printError, printLine } from './console.js';
+import { printError, printErrorsWhole, printLine } from './console.js';
 import { DAY_CAP_FILE } from './dayCap.js';
 import { dayPurse, type PurseWorld } from './dayPurse.js';
 import { ENTRANTS_FILE, readEntrants, rowsAt } from './entrants.js';
@@ -252,10 +252,11 @@ const isThere = (path: string): boolean => statSync(path, { throwIfNoEntry: fals
 
 const out = (line: string): void => printLine(redactSecretsInJson(line));
 const err = (line: string): void => printError(redactSecretsInJson(line));
+const tell = (lines: readonly string[]): Promise<void> => printErrorsWhole(lines.map(redactSecretsInJson));
 
 const entry = process.argv[1];
 if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
-  runAsk(process.argv.slice(2), { out, err, clock: Date.now, count: timeUp, models: MODELS, prompts: PROMPTS, prices: readPrices(), call: callProvider, lock: kernelLock, pause, dayCap: DAY_CAP_FILE, entrants: ENTRANTS_FILE }).then(
+  runAsk(process.argv.slice(2), { out, err, tell, clock: Date.now, count: timeUp, models: MODELS, prompts: PROMPTS, prices: readPrices(), call: callProvider, lock: kernelLock, pause, dayCap: DAY_CAP_FILE, entrants: ENTRANTS_FILE }).then(
     (code) => {
       process.exitCode = code;
     },

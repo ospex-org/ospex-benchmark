@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EventEmitter } from 'node:events';
-import { guardStream, isConsumerGone, printError, printLine } from './console.js';
+import { Writable } from 'node:stream';
+import { guardStream, isConsumerGone, printError, printErrorsWhole, printLine, writeWhole } from './console.js';
 
 test('captured console output is redacted — a credential in a provider-derived line never prints', () => {
   const secret = 'stub-console-secret-abcdef123456';
@@ -89,4 +90,48 @@ test('a reporter that itself throws does not end the process', () => {
   assert.doesNotThrow(() => {
     stream.emit('error', Object.assign(new Error('x'), { code: 'EIO' }));
   });
+});
+
+test('a text counts as written only once a slow stream has taken the whole of it, and a stream that could not write it fails', async () => {
+  let takes = (): void => undefined;
+  const slow = new Writable({
+    write: (_chunk, _encoding, done) => {
+      takes = done;
+    },
+  });
+  let isWritten = false;
+  const writing = writeWhole(slow, 'a text').then(() => {
+    isWritten = true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(isWritten, false);
+  takes();
+  await writing;
+
+  const broken = new Writable({ write: (_chunk, _encoding, done) => done(new Error('no space left on device')) });
+  guardStream('stderr', broken, () => undefined);
+  await assert.rejects(writeWhole(broken, 'a text'), /no space left/);
+  await assert.rejects(writeWhole(broken, 'a text after its end'));
+});
+
+test('lines that are printed whole go out in their order, each on its own line and with no secret in it', async () => {
+  const secret = 'stub-console-secret-abcdef123456';
+  const { write } = process.stderr;
+  const original = process.env['OPENAI_API_KEY'];
+  process.env['OPENAI_API_KEY'] = secret;
+  let written = '';
+  process.stderr.write = (text: unknown, done: unknown): boolean => {
+    written += String(text);
+    if (typeof done === 'function') done();
+    return true;
+  };
+  try {
+    await printErrorsWhole(['the first line', `the second with ${secret}`]);
+  } finally {
+    process.stderr.write = write;
+    if (original === undefined) delete process.env['OPENAI_API_KEY'];
+    else process.env['OPENAI_API_KEY'] = original;
+  }
+  assert.match(written, /^the first line\nthe second with [^\n]*REDACTED[^\n]*\n$/);
+  assert.ok(!written.includes(secret));
 });

@@ -4,12 +4,13 @@ import { parseArgs } from 'node:util';
 import { agentsHome, HOME_NOT_THERE } from './agentsHome.js';
 import { describeErrorWithStack, redactSecretsInJson } from './config.js';
 import { printError, printLine } from './console.js';
-import { capOf, DAY_CAP_FILE, moneyWords, partsWords, standingCap, standsWords } from './dayCap.js';
+import { capOf, DAY_CAP_FILE, moneyWords, partsWords, RESUMES, standingCap, standsWords, stopOf } from './dayCap.js';
 import { dayFile, dayOf, reckoned, whyNoSum } from './dayFile.js';
 import { underDayLock, type LockWorld } from './dayLock.js';
+import { mostOfCalls } from './dayMost.js';
 import { NotAsked } from './gameInput.js';
 import { kernelLock } from './kernelGuard.js';
-import { millionthsOf, mostOfAny, readPrices } from './modelCost.js';
+import { millionthsOf, readPrices } from './modelCost.js';
 import { MODELS } from './modelEntrants.js';
 import { shortEasternDay } from './slateDate.js';
 import { typedLines, type EntryWorld } from './writeEntryMain.js';
@@ -60,20 +61,23 @@ async function raiseOne({ day, cap }: Raise, world: RaiseWorld): Promise<void> {
   checkDay(day, clock());
   if (!isTerminal) throw new NotAsked('Only a person at a terminal can raise the cap.');
 
-  const onDisk = dayFile(home, day, mostOfAny(MODELS, readPrices()));
+  const onDisk = dayFile(home, day, mostOfCalls(home, MODELS, readPrices()).read);
   const { state, sum } = reckoned(home, onDisk.read());
   say(`${standsWords(day, sum, capOf(state, standing))}.`);
   say(partsWords(sum));
   say(`The new cap for ${shortEasternDay(day)} alone would be ${moneyWords(cap)}.`);
   if ((await ask(`Type "${WORD}" to put it in the place of the one that holds now. Anything else changes nothing: `)) !== WORD) throw new NotAsked('The word was not typed.');
 
-  await underDayLock(home, { ...world, err: say }, () => {
+  const raised = await underDayLock(home, { ...world, err: say }, () => {
     const now = clock();
     checkDay(day, now);
     const before = onDisk.read();
-    onDisk.write({ ...before, raises: [...before.raises, { at: new Date(now).toISOString(), cap }] });
+    const after = { ...before, raises: [...before.raises, { at: new Date(now).toISOString(), cap }] };
+    onDisk.write(after);
+    return after;
   });
-  say(`The cap for ${shortEasternDay(day)} is ${moneyWords(cap)} now. An ask that waits goes out in its next run. From midnight Eastern the cap is ${moneyWords(standing)} again, for the new day.`);
+  const next = stopOf(raised, cap) === null ? RESUMES : 'The day has reached that cap already, so no further call goes out under it.';
+  say(`The cap for ${shortEasternDay(day)} is ${moneyWords(cap)} now. ${next} From midnight Eastern the cap is ${moneyWords(standing)} again, for the new day.`);
 }
 
 function readArguments(argv: readonly string[]): Raise {

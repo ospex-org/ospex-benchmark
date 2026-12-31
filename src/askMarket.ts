@@ -57,9 +57,9 @@ interface Settled {
 
 /**
  * Makes one ask of one market with the calls that are left for it. Each call is counted on the disk before it goes out, and
- * what came of it is there before the board is read again. An answer that this read cannot settle stays there for a later
- * run. `anew` is the read at whose number this run asks the market once more: where the number had moved, or had become too
- * old before a call could go out. Otherwise it is null.
+ * what came of it and what it cost are there before the board is read again. An answer that this read cannot settle stays
+ * there for a later run. `anew` is the read at whose number this run asks the market once more: where the number had moved,
+ * or had become too old before a call could go out. Otherwise it is null.
  */
 export async function askMarket(ask: Ask, place: AskedPlace, key: string, world: MarketWorld): Promise<{ end: MarketEnd; anew: Listed | null }> {
   const { file, market } = place;
@@ -83,7 +83,14 @@ export async function askMarket(ask: Ask, place: AskedPlace, key: string, world:
     settles: async (made, last) => {
       const open = openAskOf(ask, { tries: made, notAgain: null, ...earlier });
       const state = file.read();
-      file.write({ ...state, calls: withLastEnd(state.calls, endOf(last)), stopped: [], came: open });
+      const came = endOf(last);
+      await world.purse.pays({
+        path: file.path,
+        at: last.at,
+        reserve: state.calls.at(-1)?.reserve ?? 0,
+        cost: came.cost,
+        ends: () => file.write({ ...state, calls: withLastEnd(state.calls, came), stopped: [], came: open }),
+      });
       const listed = await world.read(ask.game);
       return { open, listed, ...settledBy(open, market, listed, false, world) };
     },
