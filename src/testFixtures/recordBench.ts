@@ -35,10 +35,6 @@ export const ROWS: readonly EntrantRow[] = [
   { entrant: MODEL, address: TEST_AUTHOR, first: 1, last: null },
 ];
 
-/** The files and folders of a bench are written by their owner alone, as the pass asks of a home folder, whoever runs the cases. */
-const OWNER_ALONE_WRITES = 0o022;
-process.umask(OWNER_ALONE_WRITES);
-
 /** The end of a made-up signature, in seconds, and a later one: the starts of a made-up game. */
 export const FIRST_END = '1798412400';
 export const LATER_END = '1798416000';
