@@ -1036,16 +1036,69 @@ test('what is said of a trip counts as told only once it is written whole: until
       seen.push(stopOnDisk());
       await raise(scene, 260);
       const other = await run(scene, { entrant: PLAIN, over: { pause: () => Promise.reject(new Error('it waited for a lock')) } });
-      seen.push(other.sent.length, stopOnDisk());
+      seen.push(other.sent.length, onTotal(other), stopOnDisk());
     };
     await run(scene, { over: { tell } });
-    assert.deepEqual([...seen, stopOnDisk()], [false, 1, false, true]);
+    assert.deepEqual([...seen, stopOnDisk()], [false, 1, [], false, true]);
+  }));
+
+/** A screen that can take nothing. */
+const NO_SCREEN: Partial<AskWorld> = { tell: () => Promise.reject(Object.assign(new Error('no space left'), { code: 'ENOSPC' })) };
+
+/** Runs of a later day that the cap holds back from nothing: what comes before each one, how many calls it makes, and which asks still wait by then. */
+const LATER_RUNS: Record<string, { then: (scene: Scene) => void; sent: number; waits: string[] }> = {
+  'it makes a call': {
+    then: () => undefined,
+    sent: 1,
+    waits: ['That day is over. 1 ask waits, and the first of their games starts Mon 12/28, 7:00 PM ET:', `- the total of game ${PISTONS} for ${SEARCH}`],
+  },
+  'its game has started': { then: (scene) => scene.passes(A_DAY), sent: 0, waits: ['That day is over. No ask waits.'] },
+  'the board does not answer': {
+    then: (scene) => {
+      scene.blocked = () => ({ nba: [{ status: 500, body: {} }], nhl: [{ status: 500, body: {} }] });
+    },
+    sent: 0,
+    waits: ['That day is over. 1 ask waits, and the first of their games starts Mon 12/28, 7:00 PM ET:', `- the total of game ${PISTONS} for ${SEARCH}`],
+  },
+};
+for (const [name, { then, sent, waits }] of Object.entries(LATER_RUNS)) {
+  test(`what is said of a trip and could not be written before midnight is said once by a later run that holds nothing, as past: ${name}`, () =>
+    useTotals(async (scene) => {
+      for (const game of [PISTONS, CANADIENS]) startsLater(scene, game, A_DAY);
+      await spends(scene, 19_930 * CENT);
+      const next = dollars(await firstReserve({}, (other) => startsLater(other, PISTONS, A_DAY)));
+      await run(scene, { over: NO_SCREEN });
+      scene.passes(TO_LATE_EVENING + OVER_MIDNIGHT);
+      then(scene);
+      const later = await run(scene, { entrant: PLAIN, costs: LITTLE });
+      const words = [
+        `The cap on what a day's asks cost was reached. On Sun 12/27, 1:32 PM ET the day stood at $199.30 of $200.00, and the next call could cost ${next}. Sun 12/27 stands at $199.30 of $200.00 now.`,
+        partsWords('$199.30', '$0.00', '0 calls'),
+        ...waits,
+        RESUMES,
+      ];
+      assert.deepEqual([later.sent.length, later.err.filter((line) => words.includes(line))], [sent, words]);
+      assert.equal(later.err.some((line) => line.includes('raise-day-cap')), false);
+      scene.blocked = null;
+      assert.deepEqual((await run(scene, { costs: LITTLE })).err.filter((line) => words.includes(line)), []);
+    }));
+}
+
+test('an ask that was newly held and could not be said before midnight is said once by a later run that holds nothing', () =>
+  useTotals(async (scene) => {
+    for (const game of [PISTONS, CANADIENS]) startsLater(scene, game, A_DAY);
+    await spends(scene, 19_930 * CENT);
+    await run(scene);
+    await run(scene, { entrant: PLAIN, over: NO_SCREEN });
+    scene.passes(TO_LATE_EVENING + OVER_MIDNIGHT);
+    const later = [await run(scene, { costs: LITTLE }), await run(scene, { entrant: PLAIN, costs: LITTLE })];
+    assert.deepEqual(later.map((each) => [each.sent.length, onTotal(each)]), [[1, [`One more ask was held back on Sun 12/27: the total of game ${PISTONS} for ${PLAIN}.`]], [1, []]]);
   }));
 
 test('what is said of a trip and could not be written is said again, whole, by the next run that the cap holds back', () =>
   useTotals(async (scene) => {
     await spends(scene, 19_930 * CENT);
-    const fails = await run(scene, { over: { tell: () => Promise.reject(Object.assign(new Error('no space left'), { code: 'ENOSPC' })) } });
+    const fails = await run(scene, { over: NO_SCREEN });
     const again = await run(scene);
     const after = await run(scene);
     assert.deepEqual([fails.code, fails.sent.length, isWhole(again.err.join('\n')), onTotal(after)], [1, 0, true, []]);

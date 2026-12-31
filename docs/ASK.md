@@ -130,17 +130,21 @@ for. So an outage of one lab puts reserves into the sum that nobody may have spe
 every other lab too. The sum is therefore always given in two parts: what is known as a cost, and what is a reserve, with
 the number of those calls.
 
-**A cost above its reserve** is written in the file of the day first, and then in the one of the market. So it counts on
-that day also when a stop comes between the two, or when the market's file is lost after it.
+**A cost above its reserve** is written in the file of the day first, and then in the one of the market. So a stop between
+the two does not take it back, and neither does the loss of the market's file after both. Where the first of these writes
+fails, the market's file alone has the cost until the day is reckoned for the next call.
 
 **At the cap** no further call goes out on that day, to any model, not even a smaller one that would still fit. That stays
 so until the cap of the day is raised or the next day begins, also where a call that is out comes to less than its
 reserve. Nothing else stops: an answer that came is settled and kept, entries are written, and the baselines and the
 recording go on. The run that reaches the cap says at its end what the day stood at then and where it stands now, which
 asks wait, when the first of their games starts, and the line that raises the cap. Where another cap has taken its place by
-then, or the day is over, it says that instead, and no such line. This is said once. It counts as said only when all of it
-is written: a run that could not write it, or that was stopped before, leaves it to the next run that the cap holds back. So
-it can be said twice after a stop, and is not lost. A later run says one line for each ask that it newly holds.
+then, or the day is over, it says that instead, and no such line. A later run says one line for each ask that it newly holds.
+
+All of this is said once. It counts as said only when the whole of it is written, so after a stop it can be said twice. What
+a run could not write, or was stopped before, is left to a later run. On the same day that is the next one that the cap
+holds back, and for the line of one ask the next one that holds that ask. After that day it is the next run that gets the
+lock of its entrant and game, whatever it asks and also when it stops early, and it says it as past.
 
 An ask that is held back is none of the market's two calls. `held` in its market's file says that it waits. Once the cap of
 the day is raised or the next day has begun, the next run asks it, while its game has not started and the rest of this page
@@ -158,28 +162,27 @@ again. No run and no timer raises it.
 `yarn -s day-cost` shows the day at any time: the sum in its two parts, the cap, how many calls are out, and the asks that
 wait. It calls nothing and writes nothing.
 
-**A fault opens no room.** Where the file of a day is damaged or gone, it is made anew from the files of all markets. A
-raise that was in it is lost, and the standing cap holds. The file can have said that the day had reached its cap, so the
-day is then taken to have reached it: no call goes out on it until a person raises its cap or the next day begins, and the
-operator is told so once. A file that is gone is missed only where a market's file has a call of that day with a reserve.
-In a file that was made anew, a call whose cost is not known counts at the most that any call can have cost.
+**After a fault** a day is made anew from what is left. Where its file is damaged or gone, that is the files of all markets. A
+raise that was in it is lost, and the standing cap holds. The file can have said that the day had reached its cap. The day
+is taken to have reached it where the file is damaged, and where it is gone while the file of a market that can be read has
+a call of that day with a reserve. Then no call goes out on that day until a person raises its cap or the next day begins,
+and the operator is told so once.
 
 Where the file of a market is damaged or gone, its calls count at the most that they stood at in the day's file. When
-neither can be read, the market counts as two calls, each at the most that any call can have cost. That is what any
-entrant's call is taken to cost, or what one call ever stood at above that, which `days/most.json` keeps from before that
-call goes out. A damaged file stays beside the new one, as `<its name>.<SHA-256 of its bytes>.aside`.
+neither can be read, the market counts as two calls, each at the most that any entrant's call is taken to cost. So does a
+call whose cost is not known in a day that was made anew. Where one call ever stood above that, they count at what it stood
+at, as long as `days/most.json` is there. That file keeps a reserve from before its call goes out, and a cost from when it
+came. A damaged file stays beside the new one, as `<its name>.<SHA-256 of its bytes>.aside`.
 
 Where the sum cannot be bounded at all, no call goes out, the ask is held, and the run says what cannot be read. That is so
 when `days/` cannot be used, when the file of the cap has another form, and when `days/most.json` is needed and damaged.
 
 **How hard the cap is.** It is checked before a call, and no setting ends one at a price. A call that is out can cost more
 than its reserve, when its searches find more text than the room for it. A day can pass the cap by that much for each call
-that was out, and never by a further one. The cap does not see:
+that was out. The cap does not see:
 - another machine, or another folder in `OSPEX_AGENTS_HOME`;
 - a clock that is set ahead over midnight;
 - calls whose market has lost its file while the day's file is gone too;
-- a call above what any entrant's call is taken to cost, where neither the day's file nor its market's can be read and
-  `days/most.json` is gone too;
 - a day's file that is put back from an older copy;
 - a bill of the provider that differs from its published price.
 

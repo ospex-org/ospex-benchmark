@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { daysFolder } from './agentsHome.js';
 import type { Leave, NotSent, Ready } from './askTries.js';
 import { capOf, oneMoreWords, standingCap, stopOf, stopWords } from './dayCap.js';
-import { dayFile, dayOf, pathIn, reckoned, waitingIn, wholeOf, whyNoSum, withCost, type DayState, type Stop } from './dayFile.js';
+import { dayFile, dayOf, pathIn, reckoned, untoldBefore, waitingIn, wholeOf, whyNoSum, withCost, type DayState, type Stop } from './dayFile.js';
 import { underDayLock, underTellingLock, type LockWorld } from './dayLock.js';
 import { mostOfCalls } from './dayMost.js';
 import { NotAsked } from './gameInput.js';
@@ -49,7 +49,7 @@ export interface Purse {
   leave: (wanted: Wanted) => Promise<Leave>;
   /** Puts the end of a call on the disk. A cost above its reserve is in the file of its day first, so that no loss of the market's own file takes it back. */
   pays: (paid: Paid) => Promise<void>;
-  /** Tells the operator what the cap holds. */
+  /** Tells the operator what the cap held in this run, and what no run could say of an earlier day. Each run ends with it, also one that stops early. */
   end: () => Promise<void>;
 }
 
@@ -102,11 +102,12 @@ export function dayPurse(home: string, world: PurseWorld): Purse {
     const { state, sum } = reckoned(home, fileOf(day).read());
     const { stop, waits } = state;
     if (stop === null) return null;
+    const isOver = dayOf(now) !== day;
     if (!stop.isTold) {
-      const stopped = { day, state, sum, standing: standingCap(dayCap), waits: waitingIn(home, state, now), isOver: dayOf(now) !== day };
+      const stopped = { day, state, sum, standing: standingCap(dayCap), waits: waitingIn(home, state, now), isOver };
       return { lines: stopWords(stop, stopped), stop, files: waits.map(({ file }) => file) };
     }
-    const newly = waits.filter(({ file, isTold }) => !isTold && held.includes(file)).map(({ file }) => file);
+    const newly = waits.filter(({ file, isTold }) => !isTold && (isOver || held.includes(file))).map(({ file }) => file);
     return newly.length === 0 ? null : { lines: newly.map((file) => oneMoreWords(day, file)), stop, files: newly };
   };
 
@@ -155,6 +156,7 @@ export function dayPurse(home: string, world: PurseWorld): Purse {
     },
     end: async () => {
       for (const [day, files] of heldOn) await tells(day, files);
+      for (const day of untoldBefore(home, dayOf(clock()))) await tells(day, []);
     },
   };
 }

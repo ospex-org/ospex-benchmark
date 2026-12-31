@@ -71,9 +71,21 @@ export const dayOf = (ms: number): string => easternCalendarDay(new Date(ms).toI
 /** A path as a day's file names it: from the home folder, with plain slashes. */
 export const pathIn = (home: string, path: string): string => relative(home, path).replaceAll('\\', '/');
 
+const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.json$/;
+const dayPath = (home: string, day: string): string => join(daysFolder(home), `${day}.json`);
+
+/** The days before one whose files say that the operator was not told of a stop, or of an ask that it held. A file that cannot be read says nothing here. */
+export const untoldBefore = (home: string, before: string): string[] =>
+  namesIn(daysFolder(home))
+    .flatMap((name) => DAY_FILE.exec(name)?.[1] ?? [])
+    .filter((day) => day < before && hasUntold(stateIn(bytesAt(dayPath(home, day)), day)))
+    .sort();
+
+const hasUntold = (state: DayState | null): boolean => state !== null && state.stop !== null && [state.stop, ...state.waits].some(({ isTold }) => !isTold);
+
 /** The file of a day. `most` gives the most that a call can have cost of which nothing else can be read. */
 export function dayFile(home: string, day: string, most: MostOfCalls['read']): DayFile {
-  const path = join(daysFolder(home), `${day}.json`);
+  const path = dayPath(home, day);
   return {
     read: () => {
       const found = bytesAt(path);

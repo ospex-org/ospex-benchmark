@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { agentsHome, answersFolder, askFolder, HOME_NOT_THERE } from './agentsHome.js';
 import type { Ask } from './ask.js';
 import { mendStopped } from './askKeep.js';
-import { takeLock } from './askLock.js';
+import { takeLock, type AskLock } from './askLock.js';
 import { askMarket, endEarlier, endUncounted, tellPicks, type AskedPlace, type MarketEnd, type MarketWorld } from './askMarket.js';
 import { describeErrorWithStack, envValue, redactSecretsInJson } from './config.js';
 import { printError, printErrorsWhole, printLine } from './console.js';
@@ -89,11 +89,7 @@ async function show(plan: Plan, world: AskWorld): Promise<number> {
 
 const noneLeft = (game: string): string => `No market of game ${game} is left to ask.`;
 
-/**
- * Asks the model under the lock of its entrant and game, one market after the other. First it ends what an earlier run
- * left open, and a market that is closed is not asked. What goes wrong with one market is said, and the other one is asked
- * all the same.
- */
+/** Asks the model under the lock of its entrant and game. However that goes, the operator is then told what the cap of a day held. */
 async function askAndKeep(plan: Plan, outside: AskWorld): Promise<number> {
   const key = envValue(PROVIDER.keyName);
   if (key === undefined) throw new NotAsked(`${PROVIDER.keyName} is not set, and no model is asked without it. With --show ask prints what would be sent.`);
@@ -102,6 +98,29 @@ async function askAndKeep(plan: Plan, outside: AskWorld): Promise<number> {
   const world: RunWorld = { ...timed, purse: dayPurse(home, timed) };
   const { trial, game, entrant: { entrant } } = plan;
   const lock = takeLock(home, askFolder(home, trial), { entrant, game }, world);
+  try {
+    return await askMarkets(plan, { home, key, lock }, world);
+  } finally {
+    await orSaid(async () => {
+      await world.purse.end();
+      return null;
+    }, world);
+  }
+}
+
+/** What a run has before it asks: the home folder, the provider's key, and the lock of its entrant and game. */
+interface Held {
+  home: string;
+  key: string;
+  lock: AskLock;
+}
+
+/**
+ * Asks one market after the other. First it ends what an earlier run left open, and a market that is closed is not asked.
+ * What goes wrong with one market is said, and the other one is asked all the same.
+ */
+async function askMarkets(plan: Plan, { home, key, lock }: Held, world: RunWorld): Promise<number> {
+  const { trial, game, entrant: { entrant } } = plan;
   const placeOf = (market: MarketKey): AskedPlace => ({ home, trial, entrant, game, market, file: lock.fileOf(market) });
   const ends = new Map<MarketKey, MarketEnd>();
   const endBy = async (market: MarketKey, step: () => Promise<MarketEnd | null>): Promise<void> => {
@@ -125,10 +144,6 @@ async function askAndKeep(plan: Plan, outside: AskWorld): Promise<number> {
       return askWhileLeft(plan, place, read, key, world);
     });
   }
-  await orSaid(async () => {
-    await world.purse.end();
-    return null;
-  }, world);
   if (ends.size === 0) throw new NotAsked(noneLeft(game));
   return [...ends.values()].every(({ isKept }) => isKept) ? DONE : NOT_DONE;
 }
