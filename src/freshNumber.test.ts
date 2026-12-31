@@ -295,7 +295,7 @@ for (const [name, after] of Object.entries(ASKED_AFTER)) {
         const texts = [...files, ...kept.map((each) => join(bench.home, each))].map((each) => [each, readFileSync(each, 'utf8')] as const);
         bench.board = boardFetchedAt(CAPTURED_AT_MS);
         const next = await askModel(bench);
-        assert.deepEqual([next.sent.map(marketsAsked), made()], [over === 0 ? [] : [[old]], both.flatMap(filesOf)], place);
+        assert.deepEqual([next.sent, made()], [[], kept], place);
         for (const [each, before] of texts) assert.equal(readFileSync(each, 'utf8'), before, `${place}: ${each}`);
       }
     }));

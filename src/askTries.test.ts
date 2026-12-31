@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { ModelRequest } from './ask.js';
@@ -13,9 +13,12 @@ import {
   ANOTHER_TYPE,
   argvOf,
   askFirst,
+  CLOSED_BY,
+  closing,
   COST,
   COST_OF_TWO,
   filesUnder,
+  forget,
   keptOf,
   KEYS,
   LINE_ENDS,
@@ -74,6 +77,9 @@ const recordOf = (bench: Bench, entrant = SEARCH): RecordRead =>
 /** The kept answers and the entries: every file but the records. */
 const keptIn = (bench: Bench): string[] => filesUnder(bench).filter((path) => !/\/(records|public)\//.test(path));
 
+/** What is said where a call did not reach the model and its market has another one left. */
+const LEFT_FOR_LATER = 'There was no other try: the one that was made did not reach the model, and the other one is left for a later run.';
+
 const errorEvent = 'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n';
 
 const LAST_EVENT = 'event: message_stop\ndata: {"type":"message_stop"}\n\n';
@@ -82,7 +88,7 @@ const CUT_OFF = streamOf(GOOD).slice(0, -200);
 const TWO_OF_ANOTHER_TYPE = { type: ANOTHER_TYPE, count: 2 };
 
 /** What comes of a call that gives no finished answer. Where it can, the body holds a whole good answer. */
-const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unknown; kept: BodyRead }> = {
+const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unknown; kept: BodyRead; isLost?: boolean }> = {
   ...Object.fromEntries(
     ['max_tokens', 'pause_turn', 'refusal', 'model_context_window_exceeded', 'schema_enforcement_failed', 'stop_sequence', 'tool_use', 'a_reason_of_later'].map((stop) => [
       `the turn ends with ${stop}`,
@@ -101,8 +107,14 @@ const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unkn
     kept: keptOf(GOOD, { stop: null, passedOver: [...PASSED_OVER_BY_NAME, TWO_OF_ANOTHER_TYPE] }),
   },
   'there was no connection': {
-    came: { status: null, id: null, broken: 'connect ECONNREFUSED' },
+    came: { status: null, id: null, broken: 'connect ECONNREFUSED', isConnected: false },
     why: 'the call broke off: connect ECONNREFUSED',
+    kept: readAs({ bytes: 0 }),
+    isLost: true,
+  },
+  'the connection stood, and nothing came': {
+    came: { status: null, id: null, broken: 'read ECONNRESET' },
+    why: 'the call broke off: read ECONNRESET',
     kept: readAs({ bytes: 0 }),
   },
   'the stream says an error': {
@@ -115,11 +127,13 @@ const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unkn
     came: { status: 429, body: '{"type":"error","error":{"type":"rate_limit_error","message":"Slow\\u001bdown"},"request_id":"req_made_up"}' },
     why: 'the provider answered with HTTP 429, rate_limit_error: Slow down',
     kept: readAs({ error: { type: 'rate_limit_error', message: 'Slow\u001bdown' } }),
+    isLost: true,
   },
   'a page in the place of an answer': {
     came: { status: 502, body: '<html>\u00e9</html>' },
     why: 'the provider answered with HTTP 502',
     kept: readAs({ bytes: 15 }),
+    isLost: true,
   },
   'JSON of another form in the place of an answer': {
     came: { body: '{"type":"made-up","text":"Made up."}' },
@@ -131,6 +145,7 @@ const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unkn
     why: 'the provider answered with HTTP 500',
     used: USED,
     kept: keptOf(GOOD),
+    isLost: true,
   },
   'the last text is blank': {
     came: { body: streamOf(' \n ') },
@@ -158,22 +173,33 @@ const UNFINISHED: Record<string, { came: Partial<Came>; why: string; used?: unkn
   'the body is empty': { came: { body: '' }, why: 'the answer stopped before the turn ended', kept: readAs({ bytes: 0 }) },
 };
 
-for (const [name, { came, why, used = 'not known', kept: read }] of Object.entries(UNFINISHED)) {
-  test(`never a turn that is not finished taken for an answer: the first request goes out once more, unchanged, and both tries are kept: ${name}`, () =>
+const gaveNone = (number: number, why: string): string => `Try ${number} on the spread gave no answer: ${why}.`;
+
+for (const [name, { came, why, used = 'not known', kept: read, isLost = false }] of Object.entries(UNFINISHED)) {
+  const asked = isLost ? 'the first request goes out once more in the next run, unchanged, as this call did not reach the model' : 'the first request goes out once more, unchanged';
+  test(`never a turn that is not finished taken for an answer: ${asked}, and both tries are kept: ${name}`, () =>
     Bench.use(async (bench) => {
       const over = scored(bench);
       const twice = provider(came);
       const none = await askFirst(bench, argvOf(PISTONS), { ...over, call: twice.call });
-      assert.deepEqual([none.code, none.err], [1, [1, 2].map((number) => `Try ${number} on the spread gave no answer: ${why}.`)]);
-      assert.deepEqual([twice.sent.length, keptIn(bench)], [2, []]);
+      const said = isLost ? [gaveNone(1, why), LEFT_FOR_LATER] : [gaveNone(1, why), gaveNone(2, why), closing('spread')];
+      assert.deepEqual([none.code, none.err], [1, said]);
+      assert.deepEqual([twice.sent.length, keptIn(bench)], [isLost ? 1 : 2, []]);
       const { tries, answer, check, cost, notAgain } = recordOf(bench);
       const kept = { came: read, used, noAnswer: why, faults: null };
-      assert.deepEqual(tries.map((each) => ({ came: each.came, used: each.used, noAnswer: each.noAnswer, faults: each.faults })), [kept, kept]);
-      assert.deepEqual([answer.came, check, cost, notAgain], [null, { passed: false, faults: [] }, used === USED ? COST_OF_TWO : 'not known', null]);
+      assert.deepEqual(tries.map((each) => ({ came: each.came, used: each.used, noAnswer: each.noAnswer, faults: each.faults })), isLost ? [kept] : [kept, kept]);
+      assert.deepEqual([answer.came, check, cost, notAgain], [null, { passed: false, faults: [] }, used !== USED ? 'not known' : isLost ? COST : COST_OF_TWO, null]);
+      if (isLost) {
+        const last = await askFirst(bench, argvOf(PISTONS), { ...over, call: twice.call });
+        assert.deepEqual([last.code, last.err, twice.sent.length], [1, [gaveNone(1, why), closing('spread')], 2]);
+      }
 
+      forget(bench);
       const once = provider(came, GOOD);
       const end = await askFirst(bench, argvOf(PISTONS), { ...over, call: once.call });
-      assert.deepEqual([end.code, end.err, keptIn(bench).length], [0, [`Try 1 on the spread gave no answer: ${why}.`], 2]);
+      const next = isLost ? await askFirst(bench, argvOf(PISTONS), { ...over, call: once.call }) : { code: 0, err: [] };
+      assert.deepEqual([end.code, end.err], isLost ? [1, said] : [0, [gaveNone(1, why)]]);
+      assert.deepEqual([next.code, next.err, keptIn(bench).length], [0, [], 2]);
       assert.deepEqual([once.sent.length, once.sent[1]?.text], [2, once.sent[0]?.text]);
     }));
 }
@@ -243,7 +269,7 @@ test('never a second call once the game has started: the first try is kept, and 
     const { call, sent } = provider(REFUSED, GOOD);
     const late: typeof call = (...args) => call(...args).finally(() => (now = START_MS));
     const end = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), clock: () => now, call: late });
-    assert.deepEqual([end.code, sent.length, end.err.slice(-2)], [1, 1, ['There was no other try: Game 769 has started.', 'Game 769 has started.']]);
+    assert.deepEqual([end.code, sent.length, end.err.slice(-3)], [1, 1, ['There was no other try: Game 769 has started.', closing('spread', CLOSED_BY.started), 'Game 769 has started.']]);
     const file = filesUnder(bench).find((path) => path.includes('/records/')) ?? '';
     const { tries, notAgain } = readJson(join(bench.home, file)) as RecordRead;
     assert.deepEqual([filesUnder(bench).length, tries.length, tries[0]?.seconds, notAgain], [2, 1, 0.001, 'Game 769 has started.']);
@@ -310,6 +336,7 @@ function unreadable(thrown: unknown): Came {
     status: 200,
     id: 'req_made_up',
     broken: null,
+    isConnected: true,
     get body() {
       if (isRead) return streamOf(GOOD);
       isRead = true;
@@ -484,7 +511,7 @@ test('never a call that came back with no record: whatever the making of its pub
       const record = recordOf(bench);
       assert.deepEqual([formOf(record), record.public, record.answer.came, record.cost], [ONE_TRY, { file: null, why }, GOOD, COST], what);
       assert.ok(!markIn(bench, end), what);
-      rmSync(join(bench.home, 'answers'), { recursive: true });
+      forget(bench);
     }
   }));
 
@@ -506,7 +533,7 @@ test('never a call that came back with no record: where the second call itself t
     const end = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), call: secondThrows(CHOKED, call) });
     const broken = 'it failed (TypeError)';
     const noAnswer = `the call broke off: ${broken}`;
-    assert.deepEqual([end.code, end.err.at(-1), keptIn(bench)], [1, `Try 2 on the spread gave no answer: ${noAnswer}.`, []]);
+    assert.deepEqual([end.code, end.err.slice(-2), keptIn(bench)], [1, [gaveNone(2, noAnswer), closing('spread')], []]);
     const record = recordOf(bench);
     const { tries: [first, second], answer, notAgain, cost } = record;
     assert.ok(first && second, MISSING);
@@ -581,7 +608,7 @@ for (const [step, { worldOf, reasonIn, reason }] of Object.entries(STEPS)) {
         const end = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), ...worldOf(thrown) });
         assert.equal(reasonIn(recordOf(bench), end.err), reason(word), what);
         assert.ok(!markIn(bench, end), what);
-        rmSync(join(bench.home, 'answers'), { recursive: true });
+        forget(bench);
       }
     }));
 }

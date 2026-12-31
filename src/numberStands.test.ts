@@ -24,6 +24,7 @@ import {
   readJson,
   SEARCH,
   SPREAD_PICK,
+  startOver,
   streamOf,
 } from './testFixtures/askBench.js';
 import {
@@ -200,12 +201,13 @@ test('never a pick where the board has another team at the second read', () =>
     assert.deepEqual([lastRead(scene.records()[0]).end, scene.bench.entries()], ['moved', {}]);
   }));
 
-test('a trial is held to the same: a moved number gives no kept answer, and the next ask at the number that stands gives one', () =>
+test('a trial is held to the same: a moved number gives no kept answer, and once it is started over an ask at the number that stands gives one', () =>
   Scene.use(async (scene) => {
     scene.only(PISTONS, 'spread');
     const keptIn = (): string[] => readdirSync(join(scene.bench.home, 'trials')).filter((name) => name.includes('.spread.'));
     await scene.ask(PISTONS, { thinks: () => scene.moves(PISTONS, 'spread') }, '--trial');
     assert.deepEqual([scene.records('trials').map((record) => lastRead(record).end), keptIn()], [['moved', 'moved'], []]);
+    startOver(scene.bench);
     await scene.ask(PISTONS, {}, '--trial');
     assert.deepEqual([keptIn().length, scene.bench.entries()], [1, {}]);
   }));
@@ -267,7 +269,7 @@ test('never an entry made later from the record of an answer that did not stand,
       scene.change(PISTONS, 'spread', was ?? assert.fail());
       scene.passes(MINUTE);
       const { sent } = await scene.ask(PISTONS, { gives: faulted(PISTONS) });
-      assert.deepEqual([sent.length, scene.bench.entries()], isMoved ? [MOST_CALLS, {}] : [0, before]);
+      assert.deepEqual([sent.length, scene.bench.entries()], [0, before]);
       assert.equal(Object.keys(before).length, isMoved ? 0 : 1);
     });
   }

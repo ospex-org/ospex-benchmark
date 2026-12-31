@@ -5,13 +5,13 @@ import { NotAsked } from './gameInput.js';
 import { checkAnswer, refused, type Checked } from './modelAnswer.js';
 import type { Call, Came } from './modelCall.js';
 import { costOf, priceOf, type Price, type Prices } from './modelCost.js';
-import { readTurn, turnNotRead, type Turn } from './modelTurn.js';
+import { isHttpError, readTurn, turnNotRead, type Turn } from './modelTurn.js';
 import { hasStarted, startedWords } from './plannedGame.js';
 import type { Times } from './runClock.js';
 import { MS_PER_SECOND } from './publicBoard.js';
 import { misfitsOf, NOT_READ_YET, STOOD, type Again, type PublicRecord } from './publicRecord.js';
 
-/** The most calls that are made for one market in one run. */
+/** The most calls that are ever made for one entrant and one market, over every run. */
 export const MOST_TRIES = 2;
 
 /** One call to a model, and what came of it. */
@@ -59,20 +59,24 @@ export interface AfterTry {
   start: number;
 }
 
-/** What stands around each try of an ask: the most of them, what is done before each one, and what keeps the tries so far and reads the board again. */
+/** What stands around each try of an ask: the most of them, what is done before each one with its time in milliseconds, and what keeps the tries so far and reads the board again. */
 export interface AroundTries<After extends AfterTry> {
   most: number;
-  begins: () => void;
-  settles: (tries: readonly Try[]) => Promise<After>;
+  begins: (at: number) => void;
+  settles: (tries: readonly Try[], last: Try) => Promise<After>;
 }
 
 /** Whether a try gave no answer to use, so that another one is due while the number stands. */
 export const isAnotherDue = ({ checked }: Try): boolean => checked?.faults.length !== 0;
 
+/** Whether a try got as far as the model. One with no connection did not, and neither did one that the provider answered with an error of HTTP. */
+export const hasReached = ({ came }: Try): boolean => came.isConnected && !isHttpError(came);
+
 /**
  * Asks a model, and once more when that gave no answer to use and the number still stands: after an answer with faults
- * with that answer and each fault, and after no finished answer with the first request as it was. `settled` is what the
- * read after the last try said.
+ * with that answer and each fault, and after no finished answer with the first request as it was. After a try that did
+ * not reach the model there is no other one here: it is left for a later run. `settled` is what the read after the last
+ * try said.
  *
  * @throws {NotAsked} when no call may be made at all.
  */
@@ -82,15 +86,15 @@ export async function askTwice<After extends AfterTry>(ask: Ask, key: string, wo
   if ('why' in ready) throw new NotAsked(ready.words);
   const tries: Try[] = [];
   const goesOut = async (request: Ready, call: Call): Promise<{ last: Try; settled: After }> => {
-    begins();
+    begins(request.at);
     const last = await tryOnce(ask, request, key, { ...world, call });
     tries.push(last);
-    const settled = await settles(tries);
+    const settled = await settles(tries, last);
     last.again = settled.again;
     return { last, settled };
   };
   let { last, settled } = await goesOut(ready, world.call);
-  while (isAnotherDue(last) && tries.length < most) {
+  while (isAnotherDue(last) && hasReached(last) && tries.length < most) {
     const { again: { end }, start } = settled;
     if (end !== STOOD) return { tries, notAgain: end === 'started' ? hasBegun(ask) : null, settled };
     const next = orInstead<Ready | NotSent>(
@@ -135,7 +139,7 @@ const orBrokenOff =
     try {
       return await call(body, key);
     } catch (error) {
-      return { status: null, id: null, body: '', broken: `it failed (${kindOf(error)})` };
+      return { status: null, id: null, body: '', broken: `it failed (${kindOf(error)})`, isConnected: true };
     }
   };
 

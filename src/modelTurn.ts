@@ -112,6 +112,9 @@ export interface Turn {
   noAnswer: (typeof NO_ANSWER)[number] | null;
 }
 
+/** Whether the provider answered a call with an error of HTTP, before any model did. */
+export const isHttpError = ({ status }: Came): boolean => status !== null && status !== HTTP_OK;
+
 /** Reads what came back of a call. Only a turn that the model finished gives an answer. */
 export function readTurn(came: Came): Turn {
   const stream = readStream(came.body);
@@ -163,9 +166,10 @@ interface Stream {
   isWhole: boolean;
 }
 
-function whyUnfinished({ status, broken }: Came, { hasEnd, isWhole, stop, error }: Stream, answer: string): { why: string | null; noAnswer: Turn['noAnswer'] } {
+function whyUnfinished(came: Came, { hasEnd, isWhole, stop, error }: Stream, answer: string): { why: string | null; noAnswer: Turn['noAnswer'] } {
+  const { status, broken } = came;
   const said = error === null ? null : `${error.type}: ${error.message}`;
-  if (status !== null && status !== HTTP_OK) return { why: `the provider answered with HTTP ${status}${said === null ? '' : `, ${said}`}`, noAnswer: 'http error' };
+  if (isHttpError(came)) return { why: `the provider answered with HTTP ${status}${said === null ? '' : `, ${said}`}`, noAnswer: 'http error' };
   if (said !== null) return { why: `the provider ended the turn with ${said}`, noAnswer: 'provider error' };
   const isEnded = hasEnd && isWhole;
   if (!isEnded && broken === null) return { why: 'the answer stopped before the turn ended', noAnswer: 'cut off' };

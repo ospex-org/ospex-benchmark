@@ -40,12 +40,12 @@ is in whole seconds since 1970, rounded down.
 | `game` | `id`, `league`, `away` and `home`, as the board names them |
 | `read` | `block`, `hash` and `time` of the block that the board was read at. The hash is `0x` and 64 small hex digits |
 | `markets` | one row, for the market that was asked: `market`; `line`, each team's for a spread and one for a total; `price` of both sides; `taken`, when the number was last fetched; `changed`, when it last moved |
-| `after` | the SHA-256 of the public record of the answer before this one, when its number did not stand and the run that ended that answer asked the market anew for it. Otherwise null, also after a stop or in a later run: no run looks for the record of an earlier one |
+| `after` | the SHA-256 of the public record of the ask before this one for the same market, when the read after its last call ended in `moved`. So a record names the voided answer that it follows, also where a stop or the end of a run lies between the two. Null when there was no ask before this one, when that read had another end, and when that ask has no public record |
 | `prompt` | `file`, `version` and `sha256` of the prompt |
 | `settings` | `model`, `effort`, `mostOutput` and `mostSearches`: the model that was asked, and how |
 | `input` | `version`, and the whole `text` that stood after the prompt |
 | `tries` | one row for each call, one or two |
-| `notAgain` | why no second call was made where one was due: `started` for a game that had started, `secret` for a request that would have held a key, `failed` for a request that could not be made, or null |
+| `notAgain` | why no second call was made where one was due: `started` for a game that had started, `secret` for a request that would have held a key, `failed` for a request that could not be made. Otherwise null, also where the one call did not reach the model: the second one is then left for a later run |
 | `stoppedBefore` | the time of each earlier call for this market that was stopped before its end. It may have been paid for |
 | `answer` | `version`, and `said`: the whole answer that passed the check, its facts with its pick, or null |
 | `cost` | `usd`: the sum of every try, or null when the cost of one is not known |
@@ -127,3 +127,6 @@ of a page that a search found. These stay in the ask's own record, as far as the
 That the model said what `said` holds, or searched what `searched` holds. The record is this program's word for it, and
 nobody signs it but the entrant, through the entry that names it. A record of an answer that was no pick is named by no
 entry, so nobody signs it at all. Nor does an entry's hash show that this file can still be had.
+
+That these are all the calls. An entrant is called at most twice for a market, and a call that was stopped is named by the
+next record. When both were stopped, there is no next record.
