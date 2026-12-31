@@ -271,6 +271,10 @@ export async function until(what: string, isSo: () => boolean): Promise<void> {
   }
 }
 
+/** The files and folders of a bench are written by their owner alone, as a home folder's are, whatever the umask of whoever runs the cases. */
+const OWNER_ALONE_WRITES = 0o022;
+process.umask(OWNER_ALONE_WRITES);
+
 /** A made-up home folder, a made-up board and a stand-in for `take`, for one case. */
 export class Bench {
   readonly root = mkdtempSync(join(tmpdir(), 'picks-'));
