@@ -64,6 +64,9 @@ export interface MarketFile {
   setAside: () => string | null;
 }
 
+/** What a person adds to the end of the name of a closed trial's file, to start the trial over. */
+export const SET_ASIDE = '.closed';
+
 /** A market for which no call was ever made. */
 export const UNTOUCHED: MarketState = { calls: [], stopped: [], came: null, held: null, after: null, closed: null };
 

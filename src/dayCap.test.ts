@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { test } from 'node:test';
 import { callsTold } from './askKeep.js';
 import type { AskWorld } from './askMain.js';
@@ -8,6 +8,7 @@ import { canonicalize, sha256Hex } from './canonical.js';
 import { underDayLock } from './dayLock.js';
 import { checkEntry } from './entryCheck.js';
 import { kernelLock } from './kernelGuard.js';
+import { SET_ASIDE } from './marketFile.js';
 import type { Call, Came } from './modelCall.js';
 import { readPrices } from './modelCost.js';
 import { hasAnswer, hasMoved, isEndOf, picksIn, publicName, publicRecords, readPublicRecord, type PublicRecord } from './publicRecord.js';
@@ -650,9 +651,6 @@ test('two calls of one market that went out in the same millisecond both count, 
 
 const ofRepo = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
-/** What the page has a person add to the name of a closed trial's file, to start the trial over. */
-const SET_ASIDE = '.closed';
-
 test('the standing cap is $200, in one file of the repo', () => {
   assert.deepEqual(JSON.parse(ofRepo('operations/day-cap.json')), { usd: 200 });
 });
@@ -1021,6 +1019,18 @@ test('each call of a trial that was set aside twice as the page says is found wh
     }
     rmSync(dayFile(scene));
     assert.deepEqual([(await run(scene)).sent.length, mostIn(scene)], [0, STANDING_CAP]);
+  }));
+
+test('the line that refuses a closed trial gives the ending for the name of its file, and the page gives the same one', () =>
+  useTotals(async (scene) => {
+    await spends(scene, LITTLE, TRIAL);
+    const { sent, err } = await run(scene, TRIAL);
+    const path = relative(scene.bench.home, marketFile(scene, TRIAL));
+    const adds = `add \`${SET_ASIDE}\``;
+    const line = `The total is not asked: its trial is closed. To start it over, set the file ${path} aside by hand: ${adds} to the end of its name, or once more where that name is taken.`;
+    assert.deepEqual([sent.length, err.filter((said) => said.startsWith('The total is not asked: '))], [0, [line]]);
+    const page = ofRepo('docs/ASK.md').replaceAll(/\s+/g, ' ');
+    assert.deepEqual([`${adds} to the end of its name`, `${adds} once more`].filter((words) => !page.includes(words)), []);
   }));
 
 test('a lock, a file that was begun and one that only tried the folder are no market when a day is made anew', async () => {
