@@ -8,10 +8,10 @@ import { MODELS } from './modelEntrants.js';
 import type { BodyRead } from './modelTurn.js';
 import {
   argvOf,
-  askFirst,
   AT_END,
   COST,
   COST_OF_TWO,
+  keepFirst,
   PISTONS,
   SPREAD_ANSWER,
   PLAIN,
@@ -39,7 +39,7 @@ type Costs = {
 
 /** What the record of an ask says of its costs, after calls that gave these bodies. */
 async function costsOf(bench: Bench, bodies: readonly string[], over: Partial<AskWorld> = {}, entrant = SEARCH): Promise<Costs> {
-  await askFirst(bench, argvOf(PISTONS, entrant), { ...scored(bench), call: provider(...bodies.map((body) => ({ body }))).call, ...over });
+  await keepFirst(bench, argvOf(PISTONS, entrant), { ...scored(bench), call: provider(...bodies.map((body) => ({ body }))).call, ...over });
   return readJson(join(bench.home, 'answers', 'records', `${entrant}.${PISTONS}.${STAMP}.json`)) as Costs;
 }
 
