@@ -9,7 +9,7 @@ const PAGE = 'RULES.md';
 
 const TITLE = '# The Ospex benchmark: the rules';
 const OPERATORS_TOP =
-  '> AI models, six baselines (always home team, always under, etc.) and one person pick NBA and NHL games. Every pick is recorded on chain before the game starts. One value says how each did against the closing number: "Beats a X% vig." Nothing is bet. Everything a model was told and answered is public.';
+  '> AI models, six baselines (always home team, always under, etc.) and one person pick NBA and NHL games. Every pick is recorded on chain before the game starts. One value says how each did against the closing number: "Beats a X% vig." Nothing is bet. For every pick, what Ospex gave the model and what the model answered is public.';
 
 const TARGETS = [
   'docs/ASK.md',
@@ -17,14 +17,16 @@ const TARGETS = [
   'docs/ENTRIES.md#the-list-of-entrants',
   'docs/PICKS.md',
   'docs/PUBLIC-RECORD.md',
+  'operations/day-cap.json',
   'prices/models.json',
   'prompts/',
+  'src/baselineRules.ts',
   'src/marketNumber.ts',
 ];
-const STILL_TO_COME = 9;
+const STILL_TO_COME = 15;
 const NEVER_A_SEARCH = 'it is never called a search';
 
-const LINK_TARGET = /(?<=\]\(<?)[^()<>]+(?=>?\))/g;
+const LINK_TARGET = /(?<=\]\()[^()]+(?=\))/g;
 const HEADING = /^#{1,6} (.+)$/;
 const NOT_IN_AN_ANCHOR = /[^\p{L}\p{N} _-]/gu;
 const SEARCH_WITHOUT_WEB = /(?<!\bweb\s)\bsearch\w*/gi;
@@ -48,7 +50,7 @@ function leadsSomewhere(target: string): boolean {
   return isThere === true && (anchor === undefined || anchorsOf(path).includes(anchor));
 }
 
-test('the rules link the eight places that prove them, and no other', () => {
+test('the rules link the ten places that prove them, and no other', () => {
   const linked = textOf(PAGE).match(LINK_TARGET) ?? [];
   assert.deepEqual([...new Set(linked)].sort(), TARGETS);
 });
@@ -67,7 +69,7 @@ test('no rule is open', () => {
   assert.equal(timesIn(textOf(PAGE), 'OPEN'), 0);
 });
 
-test('the rules say of nine things that they are to come', () => {
+test('the rules say "to come" fifteen times', () => {
   assert.equal(timesIn(textOf(PAGE), 'TO COME'), STILL_TO_COME);
 });
 
