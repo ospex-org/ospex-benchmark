@@ -3885,6 +3885,10 @@ MUTANTS = [
      'if (!prompt.isDraft) return [{ entrant, prompt }];',
      'return [{ entrant, prompt }];',
      ['src/askPass.test.ts']),
+    ('M899-each-look-starts-the-clock-of-the-run-anew', 'src/askPass.ts',
+     'const board = await this.#time.readBoard();',
+     'const board = await (this.#time = runClock(this.world)).readBoard();',
+     ['src/askPass.test.ts']),
 ]
 
 

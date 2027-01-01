@@ -563,6 +563,43 @@ test('an answer that waits for a read is settled by a later look with no call, a
     assert.deepEqual([pass.asked.length, pass.entries().length], [1, 1]);
   }));
 
+test('a clock that is set back and an old copy of the board make no pick of an answer that waits once its game has started, while another call keeps the run at work', () =>
+  PassScene.use(async (pass) => {
+    pass.does[OTHER_LAB] = () => null;
+    pass.lists(PISTONS);
+    pass.scene.only(PISTONS, 'total');
+    pass.startsIn(PISTONS, 30 * SECOND);
+    const copy = structuredClone(pass.scene.bench.board);
+    pass.start();
+    await pass.passes(5 * SECOND);
+    pass.scene.blocked = () => ({ nba: [NOT_SHOWN], nhl: [NOT_SHOWN] });
+    await pass.passes(45 * SECOND);
+    assert.deepEqual([pass.said(/waits for a read/).length, pass.entries()], [1, []]);
+    pass.scene.skew = -HOUR;
+    pass.scene.blocked = () => copy;
+    await pass.minutes(3);
+    assert.deepEqual([pass.started, pass.isRunning, pass.entries()], [1, true, []]);
+    assert.deepEqual(readJson(countFile(pass.scene.bench, 'total'))['closed'], { how: 'no pick', why: 'game started' });
+  }));
+
+test('a clock that is set back makes no number of an old copy of the board fresh again while a call keeps the run at work, and a number of now is asked', () =>
+  PassScene.use(async (pass) => {
+    for (const lab of [LAB, OTHER_LAB]) pass.does[lab] = () => null;
+    pass.lists(PISTONS, CANADIENS);
+    const copy = structuredClone(pass.scene.bench.board);
+    pass.lists(CANADIENS);
+    pass.start();
+    await pass.passes(5 * MINUTE);
+    pass.scene.skew = -HOUR;
+    pass.scene.blocked = () => copy;
+    await pass.passes(3 * MINUTE);
+    assert.deepEqual([...new Set(gamesOf(pass.asked))], [CANADIENS]);
+    pass.scene.blocked = null;
+    pass.lists(PISTONS, CANADIENS);
+    await pass.passes(MINUTE);
+    assert.deepEqual([pass.started, gamesOf(pass.asked).filter((game) => game === PISTONS).length], [1, 2 * MARKETS]);
+  }));
+
 /** An answer that waits for a read of its game, which the board lists no more and which has started by now. Its file was last changed at the time that it gives. */
 async function leftOpen(pass: PassScene): Promise<number> {
   pass.entrants = { [LAB]: [SEARCH] };

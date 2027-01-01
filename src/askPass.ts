@@ -24,7 +24,7 @@ import { GAME_ID, marketsOf, pickPath, type PickName } from './pickName.js';
 import { hasStarted, type PlannedGame, type WholeBoard } from './plannedGame.js';
 import { readPrompt, type PromptFile } from './promptFile.js';
 import { sideSchema, type EntryOfGame } from './publicBoard.js';
-import { runClock, type RunClock } from './runClock.js';
+import { runClock, type BoardClock } from './runClock.js';
 import type { MarketKey } from './types.js';
 
 /** What the pass gets from outside: what an ask gets, with the labs in the place of its one call, the file of how many calls each lab gets at once, and a pause that a signal ends. */
@@ -86,7 +86,7 @@ const turned = <Each>(list: readonly Each[], number: number): Each[] => {
 export class AskPass {
   readonly #gates: readonly LabGate[];
   readonly #pairs = new Map<string, Pair>();
-  #time: RunClock;
+  readonly #time: BoardClock;
   #purse: Purse;
   #said: PassFailures;
   #isCapReached: boolean | null = null;
@@ -118,9 +118,7 @@ export class AskPass {
   async look(): Promise<boolean> {
     try {
       const startedAt = this.world.clock();
-      const time = runClock(this.world);
-      const board = await time.readBoard();
-      if (board.games.length > 0) this.#time = time;
+      const board = await this.#time.readBoard();
       this.#isCapReached = null;
       for (const gap of board.gaps) this.#lasts(gap);
       this.#endsWhatIsOwed(board, startedAt);
