@@ -29,6 +29,8 @@ import {
   COST,
   filesUnder,
   forget,
+  keep,
+  keepFirst,
   MODEL_ADDRESSES,
   MODEL_ROWS,
   OLD_ASKS,
@@ -172,7 +174,7 @@ test('the asks beside their entries reach the edges of what one can say, and no 
 test("never an entry with other bytes than its public record alone gives: every entry of an ask is made again from that file, and names the file's SHA-256", () =>
   Bench.use(async (bench) => {
     for (const [game, answer] of [[PISTONS, PISTONS_ANSWER], [CANADIENS, CANADIENS_ANSWER]] as const) {
-      assert.equal((await ask(bench, argvOf(game), { ...scored(bench), call: provider(answer).call })).code, 0);
+      assert.equal((await keep(bench, argvOf(game), { ...scored(bench), call: provider(answer).call })).code, 0);
       for (const market of Object.keys(answer.picks) as MarketKey[]) {
         const [path = '', ...others] = publicIn(bench).filter((each) => each.includes(`.${game}.`) && currentAt(bench, each).markets[0]?.market === market);
         assert.deepEqual(others, []);
@@ -195,7 +197,7 @@ test('what a public record holds, whole, and how it is written: the bytes of RFC
     const shown = await askFirst(bench, argvOf(PISTONS, SEARCH, '--show'), over);
     const { call } = provider(refused, GOOD);
     let now = CAPTURED_AT_MS;
-    assert.equal((await askFirst(bench, argvOf(PISTONS), { ...over, clock: () => now, call: (...args) => call(...args).finally(() => (now += 61_500)) })).code, 0);
+    assert.equal((await keepFirst(bench, argvOf(PISTONS), { ...over, clock: () => now, call: (...args) => call(...args).finally(() => (now += 61_500)) })).code, 0);
     const text = textAt(bench, publicIn(bench)[0] ?? '');
     const at = CAPTURED_AT_MS / MS_PER_SECOND;
     const price = readPrices()[MODEL];
@@ -251,7 +253,7 @@ const NO_ANSWERS = [
 for (const [why, came] of NO_ANSWERS) {
   test(`never a text of the provider's own, or a model's text before its answer, in a public record, which is there with no answer too: ${why}`, () =>
     Bench.use(async (bench) => {
-      assert.equal((await askFirst(bench, argvOf(PISTONS), { ...scored(bench), call: provider(came).call })).code, 1);
+      assert.equal((await keepFirst(bench, argvOf(PISTONS), { ...scored(bench), call: provider(came).call })).code, 1);
       const { tries, answer } = openIn(bench);
       const calls = why === 'http error' ? 1 : 2;
       assert.deepEqual([tries.map((each) => [each.end, each.why, each.sent, each.faults]), answer.said], [Array(calls).fill(['no answer', why, 'first', []]), null]);
@@ -283,13 +285,13 @@ test("the provider's name for its model is there as a plain token, and any other
 
 test('what is not known is null and never zero: the tokens, the searches and the cost of a call that said none of them', () =>
   Bench.use(async (bench) => {
-    await askFirst(bench, argvOf(PISTONS), { ...scored(bench), call: provider({ status: null, id: null, broken: 'made up' }).call });
+    await keepFirst(bench, argvOf(PISTONS), { ...scored(bench), call: provider({ status: null, id: null, broken: 'made up' }).call });
     const { tries, cost } = openIn(bench);
     assert.deepEqual([tries[0]?.model, tries[0]?.tokens, tries[0]?.searches, tries[0]?.usd, cost.usd], [
       null, { input: null, output: null, cacheWritten: null, cacheRead: null }, null, null, null,
     ]);
     const counted = JSON.stringify(USED.server_tool_use);
-    await askFirst(bench, argvOf(PISTONS, PLAIN), { ...scored(bench), call: provider({ body: streamOf(GOOD).replace(counted, '{}') }).call });
+    await keepFirst(bench, argvOf(PISTONS, PLAIN), { ...scored(bench), call: provider({ body: streamOf(GOOD).replace(counted, '{}') }).call });
     const plain = publicIn(bench).find((path) => path.includes(PLAIN)) ?? '';
     assert.deepEqual(openAt(bench, plain).record.tries.map(({ searches, usd }) => [searches, usd]), [[null, null]]);
   }));
@@ -379,7 +381,7 @@ test("never a text of the board in the place of a block's hash: nothing is publi
     const text = 'A made-up text of the board.';
     bench.board = capturedBoard();
     bench.board.nba[0] = page(changed('nba', (listing) => Object.assign(listing, { block: { ...listing.block, hash: text } })));
-    const end = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), call: provider(GOOD).call });
+    const end = await keepFirst(bench, argvOf(PISTONS), { ...scored(bench), call: provider(GOOD).call });
     assert.equal(end.code, 1);
     assert.deepEqual(filesUnder(bench).filter((path) => !path.startsWith('answers/records/')), []);
     assert.ok(![...end.out, ...end.err].some((line) => line.includes(text)));
@@ -391,7 +393,7 @@ test('never a public record that holds a key: nothing public is written, the ask
   Bench.use(async (bench) => {
     bench.environment = { BENCHMARK_WRITER: KEY };
     const body = streamOf(GOOD).replace('"input_tokens":1234,', `"input_tokens":${KEY},`);
-    const end = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), call: provider({ body }).call });
+    const end = await keepFirst(bench, argvOf(PISTONS), { ...scored(bench), call: provider({ body }).call });
     const why = 'The public record would hold a key of this program.';
     assert.deepEqual([end.code, end.err], [1, [`No pick is kept. ${why}`]]);
     const files = filesUnder(bench);
@@ -431,7 +433,7 @@ const notUsedLine = (name: string): string => `The public record ${name} is not 
 
 /** Asks a game, and leaves of what was kept the public record alone, with other bytes and under the name that `named` gives them. */
 async function onlyRecordLeft(bench: Bench, over: object, change: (bytes: Buffer) => Buffer, named: (path: string, bytes: Buffer) => string): Promise<{ path: string; bytes: Buffer }> {
-  assert.equal((await askFirst(bench, argvOf(PISTONS), { ...over, call: provider(GOOD).call })).code, 0);
+  assert.equal((await keepFirst(bench, argvOf(PISTONS), { ...over, call: provider(GOOD).call })).code, 0);
   const [kept = ''] = publicIn(bench);
   const bytes = change(readFileSync(join(bench.home, kept)));
   const path = named(kept, bytes);
@@ -454,7 +456,7 @@ for (const { name, change, named } of NOT_USED) {
       const over = scored(bench);
       const { path, bytes } = await onlyRecordLeft(bench, over, change, named);
       const { call, sent } = provider(GOOD.replace('"side":"away"', '"side":"home"'));
-      const end = await askFirst(bench, argvOf(PISTONS), { ...over, clock: () => CAPTURED_AT_MS + 5000, call });
+      const end = await keepFirst(bench, argvOf(PISTONS), { ...over, clock: () => CAPTURED_AT_MS + 5000, call });
       assert.deepEqual([end.code, end.err, sent.length], [0, [notUsedLine(basename(path))], 1]);
       assert.deepEqual([readFileSync(join(bench.home, path)), publicIn(bench).length], [bytes, 2]);
       const { side, asked } = JSON.parse(textAt(bench, `answers/${SEARCH}.769.spread.entry`)) as ModelEntry;
@@ -469,7 +471,7 @@ for (const [name, change] of Object.entries(NOT_ITS_BYTES)) {
     Bench.use(async (bench) => {
       const over = scored(bench);
       const { path, bytes } = await onlyRecordLeft(bench, over, change, asItWas);
-      const end = await askFirst(bench, argvOf(PISTONS), { ...over, call: provider(GOOD).call });
+      const end = await keepFirst(bench, argvOf(PISTONS), { ...over, call: provider(GOOD).call });
       assert.deepEqual([end.code, end.err], [1, [notUsedLine(basename(path)), `No pick is kept. ${NAME_TAKEN}`]]);
       const own = `answers/records/${SEARCH}.769.${STAMP}.json`;
       assert.deepEqual([filesUnder(bench), readFileSync(join(bench.home, path))], [[path, own], bytes]);
@@ -499,8 +501,8 @@ test('never a public record of another game or another entrant used for a pick: 
   Bench.use(async (bench) => {
     const over = scored(bench);
     const { call, sent } = provider(GOOD);
-    for (const entrant of [SEARCH, PLAIN]) assert.equal((await askFirst(bench, argvOf(PISTONS, entrant), { ...over, call })).code, 0);
-    assert.equal((await askFirst(bench, argvOf(CANADIENS), { ...over, call: provider(CANADIENS_ANSWER).call })).code, 0);
+    for (const entrant of [SEARCH, PLAIN]) assert.equal((await keepFirst(bench, argvOf(PISTONS, entrant), { ...over, call })).code, 0);
+    assert.equal((await keepFirst(bench, argvOf(CANADIENS), { ...over, call: provider(CANADIENS_ANSWER).call })).code, 0);
     assert.deepEqual([sent.length, publicIn(bench).length], [2, 3]);
     const authors = [SEARCH, PLAIN].map((entrant) => (JSON.parse(textAt(bench, `answers/${entrant}.769.spread.entry`)) as ModelEntry).author);
     assert.deepEqual(authors, [MODEL_ADDRESSES[SEARCH], MODEL_ADDRESSES[PLAIN]]);
@@ -514,12 +516,12 @@ test('never a call for an entrant with no row that counts at the block of the re
     const none = `${SEARCH} is not in the list of entrants at block ${AT}, and an entry needs its address.`;
     for (const rows of [[], rowOf({ first: AT + 1 }), rowOf({ last: AT - 1 }), MODEL_ROWS.filter(({ entrant }) => entrant === PLAIN)]) {
       const over = scored(bench, rows);
-      assert.deepEqual(await ask(bench, argvOf(PISTONS), over), { code: 1, out: [], err: [none] });
+      assert.deepEqual(await keep(bench, argvOf(PISTONS), over), { code: 1, out: [], err: [none, none] });
       assert.equal((await ask(bench, argvOf(PISTONS, SEARCH, '--show'), over)).code, 0);
     }
     assert.deepEqual(filesUnder(bench), []);
     assert.equal((await askFirst(bench, argvOf(PISTONS, SEARCH, '--trial'), { ...scored(bench, []), call: provider(GOOD).call })).code, 0);
-    assert.equal((await askFirst(bench, argvOf(PISTONS), { ...scored(bench, rowOf({ first: AT, last: AT })), call: provider(GOOD).call })).code, 0);
+    assert.equal((await keepFirst(bench, argvOf(PISTONS), { ...scored(bench, rowOf({ first: AT, last: AT })), call: provider(GOOD).call })).code, 0);
   }));
 
 test('never an entry of a trial: its public record is under trials/, with no author', () =>
@@ -538,7 +540,7 @@ test('never a pick once the game has started, though it was asked before: the tw
     let now = START_MS - 1;
     bench.board = boardFetchedAt(now);
     const { call } = provider(GOOD);
-    const end = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), clock: () => now, call: (...args) => call(...args).finally(() => (now = START_MS)) });
+    const end = await keepFirst(bench, argvOf(PISTONS), { ...scored(bench), clock: () => now, call: (...args) => call(...args).finally(() => (now = START_MS)) });
     assert.deepEqual([end.code, end.err], [1, ['The answer on the spread is no pick: the game had started at the read after it.', closing('spread', CLOSED_BY.started), STARTED]]);
     assert.deepEqual([filesUnder(bench).map(dirname), openIn(bench).tries.map(({ again }) => again.end)], [['answers/public', 'answers/records'], ['started']]);
   }));
@@ -548,7 +550,7 @@ test('never an entry once the game has started, though the number stood at the r
     bench.board = boardFetchedAt(START_MS - 1);
     let looksAfterTheRecord = 0;
     const clock = (): number => (publicIn(bench).length > 0 && (looksAfterTheRecord += 1) === 1 ? START_MS : START_MS - 1);
-    const end = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), clock, call: provider(GOOD).call });
+    const end = await keepFirst(bench, argvOf(PISTONS), { ...scored(bench), clock, call: provider(GOOD).call });
     assert.deepEqual([end.code, end.err, bench.entries()], [1, [`No entry was written: ${STARTED}`], {}]);
     assert.deepEqual(end.out.filter((line) => line.startsWith('spread: ')).map((line) => line.split(',')[0]), [`spread: ${SPREAD_ANSWER.picks.spread.side}`]);
   }));
@@ -560,7 +562,7 @@ const inSpread = (fields: object): string => JSON.stringify({ ...SPREAD_ANSWER, 
 test('an answer whose entry would be too long is a fault while the second try is open, and that try is told so', () =>
   Bench.use(async (bench) => {
     const { call, sent } = provider(inSpread({ expects: WIDE.repeat(400), reasons: WIDE.repeat(800) }), GOOD);
-    const end = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), call });
+    const end = await keepFirst(bench, argvOf(PISTONS), { ...scored(bench), call });
     const fault = 'picks.spread: with the facts it makes no entry. The entry has more than 4096 bytes';
     assert.deepEqual([end.code, end.err, sent.length], [0, [`The answer of try 1 on the spread is not used: ${fault}.`], 2]);
     assert.ok(JSON.stringify(sent[1]?.body.messages.at(-1)).includes(fault));
@@ -583,11 +585,11 @@ const EDGES: [string, unknown, unknown][] = [
 for (const [field, within, beyond] of EDGES) {
   test(`the check holds an answer to what an entry can say: ${field}, ${typeof beyond === 'string' ? codesOf(beyond) : String(beyond)}`, () =>
     Bench.use(async (bench) => {
-      const refused = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), call: provider(inSpread({ [field]: beyond })).call });
+      const refused = await keepFirst(bench, argvOf(PISTONS), { ...scored(bench), call: provider(inSpread({ [field]: beyond })).call });
       assert.deepEqual([refused.code, refused.err.length, refused.err.at(-1)], [1, 3, closing('spread')]);
       assert.match(refused.err[0] ?? '', new RegExp(`^The answer of try 1 on the spread is not used: picks\\.spread\\.${field}: `));
       forget(bench);
-      const taken = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), clock: () => CAPTURED_AT_MS + MS_PER_SECOND, call: provider(inSpread({ [field]: within })).call });
+      const taken = await keepFirst(bench, argvOf(PISTONS), { ...scored(bench), clock: () => CAPTURED_AT_MS + MS_PER_SECOND, call: provider(inSpread({ [field]: within })).call });
       assert.deepEqual([taken.code, taken.err], [0, []]);
       assert.deepEqual((JSON.parse(textAt(bench, `answers/${SEARCH}.769.spread.entry`)) as ModelEntry)[field], within);
     }));
@@ -603,14 +605,14 @@ test('an ask for one market alone has a record and an entry of that market alone
       }),
     );
     const { facts, picks: { total } } = PISTONS_ANSWER;
-    assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider(JSON.stringify({ facts, picks: { total } })).call })).code, 0);
+    assert.equal((await keep(bench, argvOf(PISTONS), { ...scored(bench), call: provider(JSON.stringify({ facts, picks: { total } })).call })).code, 0);
     assert.deepEqual(openIn(bench).markets.map(({ market }) => market), ['total']);
     assert.deepEqual(filesUnder(bench).filter((path) => path.endsWith('.entry')), [`answers/${SEARCH}.769.total.entry`]);
   }));
 
 test('never a public record read that is written in another way than its fields give', () =>
   Bench.use(async (bench) => {
-    await askFirst(bench, argvOf(PISTONS), { ...scored(bench), call: provider(GOOD).call });
+    await keepFirst(bench, argvOf(PISTONS), { ...scored(bench), call: provider(GOOD).call });
     const text = textAt(bench, publicIn(bench)[0] ?? '');
     assert.deepEqual(readPublicRecord(Buffer.from(text)), { text, sha256: sha256Of(text), record: JSON.parse(text) });
     for (const other of [`${text}\n`, `\ufeff${text}`, JSON.stringify(JSON.parse(text), null, 1), text.replace('{', '{"more":1,'), text.replace('"public-ask-v2"', '"public-ask-v1"')]) {

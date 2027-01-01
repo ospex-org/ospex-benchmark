@@ -40,6 +40,9 @@ or of one address, never count at one block: such a list is refused whole, and n
 An entry's `author` is the address of the row that counts at the block of its read. An entrant with no such row gets no
 entry.
 
+Every entrant on this list is Ospex's own: the six baselines, each model's two entrants, and `vince`, who is the operator
+of Ospex. This line holds for each of them: "Answered for by: Ospex's operator".
+
 ## The rules
 
 `yarn -s picks --game <id>` and `yarn -s picks --every-open-game` write the entries of the six rules: [`PICKS.md`](PICKS.md).
@@ -50,8 +53,9 @@ and fresh.
 ## A model
 
 [`yarn -s ask-open-games`](ASK_OPEN_GAMES.md) writes an entry for each answer that it keeps, where the number that the
-model was shown still stood when the answer came. The entry is made from the ask's [public record](PUBLIC-RECORD.md) and from nothing else, and
-`asked.record` is that file's SHA-256. A trial has no entry.
+model was shown still stood when the answer came. The entry is made from the [public record](PUBLIC-RECORD.md) of its ask and
+from nothing else, and `asked.record` is that file's SHA-256. [`yarn -s ask`](ASK.md) writes a trial, and a trial has no
+entry.
 
 ## A person
 

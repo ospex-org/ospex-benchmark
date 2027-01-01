@@ -49,7 +49,7 @@ interface Arguments {
   show: boolean;
 }
 
-/** What is asked for, with the prompt read. With a draft of a prompt it is a trial. */
+/** What is asked for, with the prompt read. A plan of this command is always a trial. One that is none comes from the pass alone, and its answers are kept as picks. */
 export interface Plan extends Arguments {
   prompt: PromptFile;
 }
@@ -58,9 +58,10 @@ export interface Plan extends Arguments {
 const FAILED: MarketEnd = { isKept: false };
 
 /**
- * One run for one entrant and one game, each of whose markets is asked by itself. With `--show` it prints what would be
- * sent, and writes nothing. Without it the model is asked, and what it answered is kept. Its exit code is 0 when that was
- * shown, or when each market that was asked got its kept answer, and its entry unless it is a trial.
+ * One run that a person starts for one entrant and one game, each of whose markets is asked by itself. It is a trial, with
+ * `--trial` or without. With `--show` it prints what would be sent, and writes nothing. Without it the model is asked, and
+ * what it answered is kept with the trials. Its exit code is 0 when that was shown, or when each market that was asked got
+ * its answer kept.
  */
 export async function runAsk(argv: readonly string[], world: AskWorld): Promise<number> {
   try {
@@ -196,7 +197,7 @@ function readFlags(argv: readonly string[]): { game: string; entrant: string; tr
 
 function planOf(args: Arguments, { prompts }: AskWorld): Plan {
   const prompt = readPrompt(prompts, args.entrant.prompt);
-  return { ...args, prompt, trial: args.trial || prompt.isDraft };
+  return { ...args, prompt, trial: true };
 }
 
 /** @throws {NotAsked} when the board was not read, or gives the game in another form, as started, or with a team that is not sent to a model. */

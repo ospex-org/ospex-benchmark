@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, r
 import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { CLOSED_BY, closing, countFile, filesUnder, forget, marketsAsked, PISTONS, publicIn, readJson, SEARCH } from './testFixtures/askBench.js';
-import { atEachStop, CALL_TIME, faulted, lastRead, NO_NUMBER, Scene, type Board, type Model } from './testFixtures/askScene.js';
+import { atEachStop, CALL_TIME, faulted, lastRead, NO_NUMBER, Scene, STARTS, type Board, type Model } from './testFixtures/askScene.js';
 import { MINUTE, numbersOf, SECOND } from './testFixtures/picksBench.js';
 import { stoppedAt } from './testFixtures/stoppedAt.js';
 
@@ -21,7 +21,7 @@ interface Counted {
   closed: { how: string; why: string | null } | null;
 }
 
-const countedIn = (scene: Scene, market: string): Counted => JSON.parse(readFileSync(fileOf(scene, market), 'utf8')) as Counted;
+const countedIn = (scene: Scene, market: string, folder?: string): Counted => JSON.parse(readFileSync(fileOf(scene, market, folder), 'utf8')) as Counted;
 
 /** The lines that say that a market is closed. */
 const closedIn = ({ err }: { err: string[] }, market: string): string[] => err.filter((line) => line.startsWith(`The ${market} is closed`));
@@ -171,17 +171,20 @@ test('a game that has started closes each market that a call was made for, once 
     assert.equal(existsSync(fileOf(scene, 'spread')), false);
   }));
 
-test('--show counts nothing: it makes no file, changes none, and shows a market that is closed as any other', () =>
-  Scene.use(async (scene) => {
-    scene.only(PISTONS, 'total');
-    const before = await scene.ask(PISTONS, {}, '--show');
-    assert.equal(existsSync(fileOf(scene, 'total')), false);
-    await scene.ask(PISTONS, { gives: faulted(PISTONS) });
-    const file = readFileSync(fileOf(scene, 'total'), 'utf8');
-    const after = await scene.ask(PISTONS, {}, '--show');
-    assert.deepEqual([before.code, after.code, before.sent, after.sent], [0, 0, [], []]);
-    assert.equal(readFileSync(fileOf(scene, 'total'), 'utf8'), file);
-  }));
+test('--show counts nothing: it makes no file, changes none, and shows a market that is closed as any other', async () => {
+  for (const { folder, extra } of STARTS) {
+    await Scene.use(async (scene) => {
+      scene.only(PISTONS, 'total');
+      const before = await scene.ask(PISTONS, {}, '--show');
+      assert.equal(existsSync(fileOf(scene, 'total', folder)), false, folder);
+      await scene.ask(PISTONS, { gives: faulted(PISTONS) }, ...extra);
+      const file = readFileSync(fileOf(scene, 'total', folder), 'utf8');
+      const after = await scene.ask(PISTONS, {}, '--show');
+      assert.deepEqual([before.code, after.code, before.sent, after.sent], [0, 0, [], []], folder);
+      assert.equal(readFileSync(fileOf(scene, 'total', folder), 'utf8'), file, folder);
+    });
+  }
+});
 
 /** Ways in which the count of a market that was called once can be lost. */
 const LOST: Record<string, (path: string) => void> = {
@@ -208,7 +211,7 @@ for (const [name, loses] of Object.entries(LOST)) {
       assert.ok(lost === null || left.includes(lost), 'the file that cannot be read is not kept');
       scene.passes(MINUTE);
       const last = await scene.ask(PISTONS);
-      assert.deepEqual([last.sent.length, last.err], [0, [NOTHING_LEFT]]);
+      assert.deepEqual([last.sent.length, last.err], [0, []]);
     }));
 }
 
@@ -423,7 +426,7 @@ test('a market whose count is gone and that has its pick is closed with that pic
     const entries = scene.bench.entries();
     rmSync(fileOf(scene, 'total'));
     const run = await scene.ask(PISTONS);
-    assert.deepEqual([run.sent, saidBesideTheSpread(run), scene.bench.entries()], [[], [NOTHING_LEFT], entries]);
+    assert.deepEqual([run.sent, saidBesideTheSpread(run), scene.bench.entries()], [[], [], entries]);
     assert.deepEqual(countedIn(scene, 'total').closed, { how: 'pick', why: null });
   }));
 
@@ -485,17 +488,20 @@ const NO_PICK_THAT_STOOD: Record<string, () => Model> = {
 
 for (const [name, model] of Object.entries(NO_PICK_THAT_STOOD)) {
   test(`never the record of an answer whose number stood as the one that was voided, over a stop at any step, and the run that ends that answer makes the call that is left: ${name}`, async () => {
-    let ended = 0;
-    await atEachStop(model, async (scene, { place }) => {
-      const isEnded = scene.waiting(PISTONS, 'total') !== null && countedIn(scene, 'total').calls.length === 1;
-      scene.passes(MINUTE);
-      const { sent } = await scene.ask(PISTONS, { gives: faulted(PISTONS) });
-      assert.deepEqual(scene.records().filter(({ after }) => after !== null), [], place);
-      if (!isEnded) return;
-      ended += 1;
-      assert.equal(sent.length, 1, place);
-    });
-    assert.ok(ended > 0, 'no stop left an answer on the disk with one call left');
+    for (const { folder, extra } of STARTS) {
+      let ended = 0;
+      const then = async (scene: Scene, { place }: { place: string }): Promise<void> => {
+        const isEnded = scene.waiting(PISTONS, 'total', folder) !== null && countedIn(scene, 'total', folder).calls.length === 1;
+        scene.passes(MINUTE);
+        const { sent } = await scene.ask(PISTONS, { gives: faulted(PISTONS) }, ...extra);
+        assert.deepEqual(scene.records(folder).filter(({ after }) => after !== null), [], `${folder}, ${place}`);
+        if (!isEnded) return;
+        ended += 1;
+        assert.equal(sent.length, 1, `${folder}, ${place}`);
+      };
+      await atEachStop(model, then, extra);
+      assert.ok(ended > 0, `no stop left an answer on the disk with one call left: ${folder}`);
+    }
   });
 }
 
@@ -544,7 +550,7 @@ for (const [name, { took, records }] of Object.entries(OLD_ASKS)) {
       passesToAWholeSecond(scene);
       const third = await scene.ask(PISTONS);
       const fourth = await scene.ask(PISTONS);
-      assert.deepEqual([third.sent, closedIn(third, 'total'), fourth.sent, saidBesideTheSpread(fourth)], [[], [closing('total', CLOSED_BY.notRead)], [], [NOTHING_LEFT]]);
+      assert.deepEqual([third.sent, closedIn(third, 'total'), fourth.sent, saidBesideTheSpread(fourth)], [[], [closing('total', CLOSED_BY.notRead)], [], []]);
       assert.deepEqual([scene.records().length, ownRecordsIn(scene).length, countedIn(scene, 'total').closed], [records, 2, { how: 'no pick', why: 'count not read' }]);
     }));
 }
@@ -586,7 +592,7 @@ test('a file from before the count closes a trial too, once the answer that wait
     scene.moves(PISTONS, 'total');
     const next = await scene.ask(PISTONS, {}, '--trial');
     const last = await scene.ask(PISTONS, {}, '--trial');
-    assert.deepEqual([next.sent, closedIn(next, 'total'), last.sent], [[], [closing('total', CLOSED_BY.notRead)], []]);
+    assert.deepEqual([next.sent, closedIn(next, 'total'), last.sent, last.err.at(-1)], [[], [closing('total', CLOSED_BY.notRead)], [], NOTHING_LEFT]);
     assert.deepEqual(scene.records('trials').map((record) => lastRead(record).end), ['moved']);
     const path = fileOf(scene, 'total', 'trials');
     renameSync(path, `${path}.aside`);
@@ -625,7 +631,7 @@ for (const [name, leaves] of Object.entries(FROM_BEFORE)) {
       scene.passes(MINUTE);
       const next = await scene.ask(PISTONS);
       const last = await scene.ask(PISTONS);
-      assert.deepEqual([next.sent, closedIn(next, 'total'), last.sent, saidBesideTheSpread(last)], [[], [closing('total', CLOSED_BY.notRead)], [], [NOTHING_LEFT]]);
+      assert.deepEqual([next.sent, closedIn(next, 'total'), last.sent, saidBesideTheSpread(last)], [[], [closing('total', CLOSED_BY.notRead)], [], []]);
       const kept = new Set(filesUnder(scene.bench).map((path) => readFileSync(join(scene.bench.home, path), 'utf8')));
       assert.ok(left.every((text) => kept.has(text)), 'a file that was there is not kept');
     }));

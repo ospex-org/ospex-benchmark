@@ -81,7 +81,7 @@ In `OSPEX_AGENTS_HOME`, for an entrant whose label is `ospex-<entrant>`:
 | `secrets/<label>.password` | the password of one keystore | a person |
 | `take-<label>/` | what `take` knows of that account's bets | `take` |
 | `picks/` | one file for each pick, the lock, and what failed in the last pass over every open game | this command |
-| `answers/` | the kept answers of the models' entrants, and the entries | `ask`, `write-entry`, and a pass without `--bet` |
+| `answers/` | the kept answers of the models' entrants, and the entries | `ask-open-games`, `write-entry`, and a pass without `--bet` |
 
 A pass that bets makes none of these folders. Without `picks/` it says so and runs nothing. Without an account's
 folder, `take` refuses.
@@ -127,7 +127,8 @@ open game places the picks of the six alone.
 A kept answer holds `version`, which is `kept-answer-v1`, `entrant`, `game`, `market`, `side`, `lineTicks` and
 `block`: the line in tenths of a point, 0 for a moneyline, and the board's block, both as the model was shown them.
 A `side` of null says that the model gave no pick. Any other field is ignored. [`ask-open-games`](ASK_OPEN_GAMES.md)
-keeps answers as `kept-answer-v2`, which this command does not use: for each of those there is no bet.
+keeps answers as `kept-answer-v2`, which this command does not use: for each of those there is no bet. [`ask`](ASK.md)
+writes a trial, which this command never reads.
 
 The bet is the answer's side, and only while the board offers the line that the model was shown. With no answer,
 one that cannot be used, or another line there is no bet, and the reason is kept. No line holds back a moneyline

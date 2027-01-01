@@ -4,19 +4,22 @@
 market in a call, and keeps what it answers. With `--show` it prints instead what would be sent, writes nothing and calls
 no model: the prompt's file, version and SHA-256, the settings of a call, then the input of each market.
 
-**It is started by hand alone,** and no timer may start it yet. At most two calls ever go out for one entrant and one
-market, and one cap bounds what the calls of a day cost. Both are told below, and so is how far that cap holds.
+**It is started by hand alone,** and no timer may start it yet. An ask that a person starts is a trial, and the pass that
+asks the models by itself is alone in keeping an answer as a pick. `--trial` says so in the line that is typed, and changes
+nothing. At most two calls ever go out for one entrant and one market, and one cap bounds what the calls of a day cost. Both
+are told below, and so is how far that cap holds.
 
 The pass is another command, [`ask-open-games`](ASK_OPEN_GAMES.md), which a timer may start. It asks about every open game,
 each market as this page says. What is said here of a run holds there for each look at the board.
 
 | Entrant | Prompt | Web search |
 | --- | --- | --- |
-| `claude-opus-5-6-search` | [`full-draft-3.txt`](../prompts/full-draft-3.txt) | at most 5 in one try |
-| `claude-opus-5-6-plain` | [`plain-draft-3.txt`](../prompts/plain-draft-3.txt) | off |
+| `claude-opus-5-6-search` | [`full-v1.txt`](../prompts/full-v1.txt) | at most 5 in one try |
+| `claude-opus-5-6-plain` | [`plain-v1.txt`](../prompts/plain-v1.txt) | off |
 
 **The prompt** is a file in [`prompts/`](../prompts), sent as its bytes stand, before the input. One that a kept answer
-names is never changed: a change is a new file with a new version. An answer to a draft is a trial, and no bet.
+names is never changed: a change is a new file with a new version. An answer to a draft is a trial, and no bet. Both
+prompts are at version 1, which has the bytes of its draft 3. The two drafts stay in the folder.
 
 **The input** (`game-input-v3`) is JSON, and the same for both entrants when they are asked the same market from the
 same read of the public board. No number of our own book is in it, and no time in it is of this machine's clock:
@@ -298,7 +301,7 @@ too, and so has one that says back a key of the program.
   recorded at: `lineTicks`, the market's line in tenths of a point, for a spread the home team's and for a moneyline 0;
   the market's `price` for the side that was picked; and the board's `block`. The pick's other fields stand beside them,
   with the name and SHA-256 of its public record. [`picks`](PICKS.md) places no bet from this version yet;
-- `trials/`: the same for a draft and for `--trial`, each ask with files of its own, and no entry. `picks` never reads it.
+- `trials/`: the same for a trial, each ask with files of its own, and no entry. `picks` never reads it.
 
 **After a stop** the next `ask` of the same entrant and game goes on from what is on the disk, and makes no call for an
 answer that is there. An answer is there once its `.open.json` stands under that name. A stop before that, also while the
@@ -310,7 +313,7 @@ file is being written, is a stop before the call's end:
   the first request;
 - when the public record is there already, it is not made again, and its end stays as it is.
 
-Then the next `ask` that is no trial makes each entry and each kept answer that is missing from the public records
+Then the next ask that is no trial makes each entry and each kept answer that is missing from the public records
 there, byte for byte and with no call. Those markets are not asked again. It makes none from an answer whose number did
 not stand. A pick at a number that was last fetched more than 186 seconds before its market was asked, by the record's
 own times, gets neither, and its market is asked anew only while a call is left. A public record whose bytes do not have

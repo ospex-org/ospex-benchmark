@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { canonicalize, sha256Hex } from './canonical.js';
 import { PUBLIC_RECORD, publicName, readPublicRecord } from './publicRecord.js';
-import { argvOf, ask, filesUnder, marketsAsked, OLD_ASKS, PISTONS, PISTONS_ANSWER, provider, publicIn, scored, SEARCH, SPREAD_PICK, type Sent } from './testFixtures/askBench.js';
+import { argvOf, filesUnder, keep, marketsAsked, OLD_ASKS, PISTONS, PISTONS_ANSWER, provider, publicIn, scored, SEARCH, SPREAD_PICK, startBy, type Sent } from './testFixtures/askBench.js';
 import {
   Bench,
   boardFetchedAt,
@@ -57,10 +57,10 @@ async function write(bench: Bench, beforeTheWord = (): void => undefined): Promi
   return { said, sent: [] };
 }
 
-/** One ask of a model whose answer has a pick for each market that it was asked. */
+/** One run that asks a model whose answer has a pick for each market that it was asked: of `ask` with the flags that are given, and with none one that is no trial. */
 async function askModel(bench: Bench, ...extra: string[]): Promise<Run> {
   const { call, sent } = provider(PISTONS_ANSWER);
-  const { err } = await ask(bench, argvOf(PISTONS, SEARCH, ...extra), { ...scored(bench), clock: () => bench.clock(), call });
+  const { err } = await startBy(extra)(bench, argvOf(PISTONS, SEARCH, ...extra), { ...scored(bench), clock: () => bench.clock(), call });
   return { said: err, sent };
 }
 
@@ -213,6 +213,16 @@ test('never a model called on an old number in a trial, and what --show prints l
     }
   }));
 
+test('a fresh market is not held back by an old one of the same game in a trial either, whichever of them it is', async () => {
+  for (const [old, asked] of [['spread', 'total'], ['total', 'spread']] as const) {
+    await Bench.use(async (bench) => {
+      change(bench, [old], fetchedAt(CAPTURED_AT_MS - 270 * SECOND));
+      const { said, sent } = await askModel(bench, '--trial');
+      assert.deepEqual([said, sent.map(marketsAsked), publicIn(bench, 'trials').length], [[`The ${old} is not asked: ${OLD}.`], [[asked]], 1]);
+    });
+  }
+});
+
 test('never a first call on a number that got too old after the board was read', () =>
   Bench.use(async (bench) => {
     let looks = 0;
@@ -220,7 +230,7 @@ test('never a first call on a number that got too old after the board was read',
     bench.board = boardFetchedAt(CAPTURED_AT_MS - MOST_AGE);
     const { said, sent } = await askModel(bench);
     const leftOut = ['spread', 'total'].map((market) => `The ${market} is not asked: ${OLD}.`);
-    assert.deepEqual([said, sent, leftBy(bench)], [[...leftOut, `No market of game ${PISTONS} is left to ask.`], [], {}]);
+    assert.deepEqual([said, sent, leftBy(bench)], [leftOut, [], {}]);
   }));
 
 /** An answer that the check refuses for each market, so that a second call is due. */
@@ -238,7 +248,7 @@ for (const [name, { ahead }] of Object.entries(CLOCKS)) {
         change(bench, [market], fetchedAt(read + taken - MOST_AGE - over));
         change(bench, MARKETS.filter((other) => other !== market), NO_PRICE);
         const { call, sent } = provider(REFUSED, PISTONS_ANSWER);
-        const { code, err } = await ask(bench, argvOf(PISTONS), {
+        const { code, err } = await keep(bench, argvOf(PISTONS), {
           ...scored(bench),
           clock: () => now,
           call: (...args) => call(...args).finally(() => (now += sent.length === 1 ? taken : 0)),
