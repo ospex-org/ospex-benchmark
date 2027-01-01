@@ -272,12 +272,17 @@ export async function until(what: string, isSo: () => boolean): Promise<void> {
   }
 }
 
+/** The files and folders of a bench are written by their owner alone, as a home folder's are, whatever the umask of whoever runs the cases. */
+const OWNER_ALONE_WRITES = 0o022;
+process.umask(OWNER_ALONE_WRITES);
+
 /** A made-up home folder, a made-up board and a stand-in for `take`, for one case. */
 export class Bench {
   readonly root = mkdtempSync(join(tmpdir(), 'picks-'));
   readonly home = join(this.root, 'home');
   readonly picks = join(this.home, 'picks');
-  readonly main = join(this.root, 'main.js');
+  /** The stand-in's program. Its ending has it run as it is written wherever the folder for temporary files is, also under a package of modules. */
+  readonly main = join(this.root, 'main.cjs');
   /** The file of this bench's list of entrants. */
   readonly entrants = join(this.root, 'addresses.json');
   /** What the board answers, by league and in the order of its pages. */

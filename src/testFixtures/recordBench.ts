@@ -3,6 +3,7 @@ import type { ChildProcess } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sha256Hex } from '../canonical.js';
 import type { EntrantRow } from '../entrants.js';
 import type { FileLock } from '../kernelGuard.js';
 import { MODEL_ENTRANTS } from '../modelEntrants.js';
@@ -14,6 +15,8 @@ const SOURCE = fileURLToPath(new URL('../', import.meta.url));
 const ASKED = 'made-up-model';
 const LONG_LIMIT_MS = 60_000;
 const POLL_MS = 20;
+/** How long a signature is with its `0x` left out. */
+const SIGNATURE_DIGITS = 130;
 
 /** The entrant of a model that the cases use. Its made-up asks stand under the address of the formats' examples. */
 export const MODEL = MODEL_ENTRANTS[0] as string;
@@ -54,6 +57,8 @@ interface Answer {
 export interface SignAnswer extends Answer {
   refusal?: string;
   expiry?: string;
+  /** The bytes that it finds in the entry's file and signs, where those are others than the pass finds there. */
+  finds?: string;
   /** Fields of its line that differ, and other bytes that it puts in the entry's file as someone else would; null takes the file away. */
   over?: Record<string, unknown>;
   writes?: string | null;
@@ -62,7 +67,9 @@ export interface SignAnswer extends Answer {
 /**
  * How the stand-in for `send-entries` answers: fields of the result, of each entry's line by its name, and lines of entries
  * that it was not given. With `keeps` it has those from its own folder, where it keeps each entry until its proved end was
- * in the lines of two runs, as `send-entries` does.
+ * in the lines of two runs, as `send-entries` does. It holds the signature beside an entry to the entry's bytes, as
+ * `send-entries` does: without one that fits, or one from before in its folder, the entry is `NOT_SIGNED`, whatever its line
+ * would say, unless a final block settles it already. A run that is refused looks at no signature.
  */
 export interface SendAnswer extends Answer {
   keeps?: boolean;
@@ -70,6 +77,8 @@ export interface SendAnswer extends Answer {
   each?: Record<string, unknown>;
   entries?: Record<string, Record<string, unknown> | string | null>;
   left?: Record<string, unknown>[];
+  /** The names of the entries that a final block settles, with no transaction of this run. */
+  settled?: string[];
 }
 
 export interface Answers {
@@ -95,19 +104,27 @@ fs.renameSync(beside, path.join(folder, String(number).padStart(4, '0') + '.json
 const answers = JSON.parse(fs.readFileSync(path.join(__dirname, 'answers.json'), 'utf8'));
 const nameOf = (file) => path.basename(file, '.entry');
 const hashOf = (text) => createHash('sha256').update(text).digest('hex');
-const read = (file) => {
-  const text = fs.readFileSync(file, 'utf8');
+const read = (file, text = fs.readFileSync(file, 'utf8')) => {
   const { author, game, format } = JSON.parse(text);
   return { text, author: '0x' + author.slice(2).toUpperCase(), game: String(game.id), format, commitment: '0x' + hashOf('commitment ' + text) };
 };
+const signatureOver = (text, expiry) => '0x' + hashOf(text + expiry).repeat(3).slice(0, 130);
+function isSigned(file, text) {
+  try {
+    const { expiry, signature } = JSON.parse(fs.readFileSync(file.replace(/\\.entry$/, '.signed'), 'utf8'));
+    return signature === signatureOver(text, expiry);
+  } catch {
+    return false;
+  }
+}
 function sign() {
   const [file] = files;
   const answer = (answers.sign ?? {})[nameOf(file)] ?? (answers.sign ?? {})['${EACH}'] ?? {};
   const said = { author: null, game: null, format: null, commitment: null, expiry: null, signature: null, block: null };
   if (answer.refusal !== undefined) return { answer, code: 1, line: { state: 'refused', refusal: answer.refusal, ...said, ...answer.over } };
-  const { text, ...entry } = read(file);
+  const { text, ...entry } = read(file, answer.finds);
   const expiry = answer.expiry ?? '${FIRST_END}';
-  const signature = '0x' + (hashOf(text + expiry).repeat(3)).slice(0, 130);
+  const signature = signatureOver(text, expiry);
   if (answer.writes === null) fs.rmSync(file);
   else if (answer.writes !== undefined) fs.writeFileSync(file, answer.writes);
   const block = { number: '99793900', hash: '0x' + 'ab'.repeat(32), time: '1798396400' };
@@ -131,24 +148,29 @@ function keptOnes() {
 function send() {
   const answer = answers.send ?? {};
   const own = answer.entries ?? {};
-  const lineOf = (name, entry) => {
+  const settled = answer.settled ?? [];
+  const lineOf = (name, entry, signed) => {
     if (typeof own[name] === 'string' || own[name] === null) return own[name];
+    if (!signed && !settled.includes(name) && answer.over?.state !== 'refused') return { entry: name, state: 'waiting', reason: 'NOT_SIGNED', ...entry, transactions: [], block: null };
     const line = { entry: name, state: 'recorded', reason: null, ...entry, transactions: ['${TRANSACTION}'], block: ${JSON.stringify(PROOF)} };
     const over = { ...answer.each, ...own[name] };
     if (over.state !== undefined && !/recorded/.test(over.state) && over.block === undefined) over.block = null;
     return { ...line, ...over };
   };
-  const before = answer.keeps ? keptOnes().filter(({ name }) => !files.map(nameOf).includes(name)) : [];
+  const commitments = files.map((file) => read(file).commitment);
+  const kept = answer.keeps ? keptOnes() : [];
+  const before = kept.filter(({ entry }) => !commitments.includes(entry.commitment));
   const given = files.map((file) => {
     const { text, ...entry } = read(file);
     const name = nameOf(file);
+    const signed = isSigned(file, text) || kept.some((one) => one.entry.commitment === entry.commitment && one.signed);
     if (answer.keeps) {
       fs.mkdirSync(path.dirname(workFile('')), { recursive: true });
-      fs.writeFileSync(workFile(entry.commitment), JSON.stringify({ name, entry }));
+      fs.writeFileSync(workFile(entry.commitment), JSON.stringify({ name, entry, signed }));
     }
-    return lineOf(name, entry);
+    return lineOf(name, entry, signed);
   });
-  const left = answer.left ?? before.map(({ name, entry }) => lineOf(name, entry));
+  const left = answer.left ?? before.map(({ name, entry, signed }) => lineOf(name, entry, signed));
   const result = { state: 'done', refusal: null, sender: '0x' + '9'.repeat(40), complete: true, entries: [...given, ...left], ...answer.over };
   return { answer, code: { done: 0, refused: 1, stopped: 2 }[result.state], line: result };
 }
@@ -175,6 +197,7 @@ export interface Line {
   event: string;
   reason: string | null;
   says: string | null;
+  commitment: string | null;
   transactions: string[];
   block: Record<string, string> | null;
   times: Record<string, string | null>;
@@ -279,6 +302,26 @@ export class RecordBench {
     return existsSync(this.signedPath(name)) ? (JSON.parse(readFileSync(this.signedPath(name), 'utf8')) as Record<string, unknown>) : null;
   }
 
+  /** The whole line of an entry that a final block proves, as `send-entries` writes one of the entry's bytes, with fields of its own. */
+  proofOf(name: string, own: Record<string, unknown> = {}): Record<string, unknown> {
+    const text = readFileSync(this.entryPath(name), 'utf8');
+    const { author, game, format } = JSON.parse(text) as { author: string; game: { id: number }; format: string };
+    const commitment = `0x${sha256Hex(`commitment ${text}`)}`;
+    return { entry: name, state: 'recorded', reason: null, author, game: String(game.id), format, commitment, transactions: [], block: PROOF, ...own };
+  }
+
+  /** The line beside an entry, as `sign-entry` would write it for the entry's bytes with another end. */
+  signedUntil(name: string, expiry: string): Record<string, unknown> {
+    const digits = sha256Hex(`${readFileSync(this.entryPath(name), 'utf8')}${expiry}`);
+    return { ...this.signed(name), expiry, signature: `0x${digits.repeat(3).slice(0, SIGNATURE_DIGITS)}` };
+  }
+
+  /** The names of all that has a proved end. */
+  endedOnes(): string[] {
+    const folder = join(this.bench.home, 'recording', 'ended');
+    return existsSync(folder) ? readdirSync(folder).filter((file) => file.endsWith('.json')).map((file) => file.slice(0, -'.json'.length)).sort() : [];
+  }
+
   /** Puts a value in the place of a field of an entry, in the one way that an entry is written. */
   change(name: string, from: string, to: string): void {
     const text = readFileSync(this.entryPath(name), 'utf8');
@@ -302,12 +345,14 @@ export class RecordBench {
     );
   }
 
-  /** The files of the entries alone. */
+  /** The files of the entries, but for each one in which the stand-in itself is to write. */
   private entryFiles(): Record<string, string> {
-    return Object.fromEntries(Object.entries(this.files()).filter(([path]) => path.endsWith('.entry')));
+    const { sign = {} } = JSON.parse(readFileSync(join(this.bench.root, 'answers.json'), 'utf8')) as Answers;
+    const mayChange = Object.entries(sign).flatMap(([name, { writes }]) => (writes === undefined ? [] : [`answers/${name}.entry`]));
+    return Object.fromEntries(Object.entries(this.files()).filter(([path]) => path.endsWith('.entry') && !mayChange.includes(path)));
   }
 
-  /** One pass in this process. After each one the files of the entries are held to what they were before it, unless the stand-in wrote in one. */
+  /** One pass in this process. After each one the files of the entries are held to what they were before it. */
   async pass({ argv = [], lock = fileLock, signLimitMs = LONG_LIMIT_MS, sendLimitMs = LONG_LIMIT_MS }: Over = {}): Promise<RecordEnd> {
     const out: string[] = [];
     const err: string[] = [];
@@ -324,7 +369,7 @@ export class RecordBench {
         entrants: this.bench.entrants,
       }),
     );
-    if (!readFileSync(join(this.bench.root, 'answers.json'), 'utf8').includes('"writes"')) assert.deepEqual(this.entryFiles(), before);
+    assert.deepEqual(this.entryFiles(), before);
     return { code, out: out.map((line) => JSON.parse(line) as Line), err };
   }
 

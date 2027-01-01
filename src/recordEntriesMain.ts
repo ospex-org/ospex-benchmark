@@ -11,9 +11,11 @@ import { createFile, OWNER_ONLY_FOLDER, replaceFile } from './durableFile.js';
 import { ENTRANTS_FILE, readEntrants } from './entrants.js';
 import { ENTRY_ENDING } from './entry.js';
 import { checkEntry, ENTRY_FAULTS, pickOfFile, type EntryCheck, type EntryGrounds } from './entryCheck.js';
-import { endedNames, EntryNote, timeForm, type EntryEvent, type Standing } from './entryNotes.js';
+import { endedCommitment, endedNames, EntryNote, timeForm, UNSENT, type EntryEvent, type Standing } from './entryNotes.js';
 import {
   isAbout,
+  isOfSignature,
+  isPlace,
   runSendEntries,
   runSignEntry,
   RUN_FAULTS,
@@ -74,6 +76,8 @@ interface OpenEntry {
   check: EntryCheck;
   /** The signature that goes to `send-entries` in this pass, or null. */
   signed: SignedLine | null;
+  /** The commitment that a proved end of the entry must have, or null where no signature of its bytes says one. */
+  commitment: string | null;
   /** What holds the entry back before `send-entries`, or null. */
   held: Standing | null;
 }
@@ -151,8 +155,7 @@ const heldBy = (event: 'refused' | 'waiting', reason: keyof typeof OWN_REASONS):
   event,
   reason,
   says: OWN_REASONS[reason],
-  transactions: [],
-  block: null,
+  ...UNSENT,
 });
 
 /** Holds back an entry whose work threw, and it alone. */
@@ -171,6 +174,7 @@ function opened(run: Run, grounds: EntryGrounds, file: string): OpenEntry {
     note: new EntryNote(run.home, name),
     check: { fault: null, said: null, bytes: null },
     signed: null,
+    commitment: null,
     held: null,
   };
   try {
@@ -199,10 +203,13 @@ async function signAlone(run: Run, entry: OpenEntry): Promise<void> {
 
 function tellSigned(run: Run, entry: OpenEntry): void {
   if (entry.signed === null) return;
-  tell(run, entry.note, { event: 'signed', reason: null, says: null, transactions: [], block: null }, timesOf(run, entry, null, null));
+  tell(run, entry.note, { event: 'signed', reason: null, says: null, ...UNSENT }, timesOf(run, entry, null, null));
 }
 
-/** Finds the signature of an entry that passed its check, or has it made: where there is none, and where the one that is there is over. */
+/**
+ * Finds the signature of an entry that passed its check, or has it made: where there is none, and where the one that is
+ * there is over or is not the entry's.
+ */
 async function signWhereNeeded(run: Run, entry: OpenEntry, entrant: string, file: EntryFile): Promise<void> {
   const older = readSigned(file.path);
   if (older === 'no good' || (older !== null && !isAbout(older, file.said))) {
@@ -210,6 +217,7 @@ async function signWhereNeeded(run: Run, entry: OpenEntry, entrant: string, file
     return;
   }
   entry.signed = older;
+  entry.commitment = older === null || entry.note.isNotSigned ? null : older.commitment;
   tellSigned(run, entry);
   const { neverSigned, needsNewSignature } = entry.note;
   if (neverSigned !== null) {
@@ -235,17 +243,26 @@ function readSigned(path: string): SignedLine | 'no good' | null {
   return signedForm.safeParse(parsedJson(text)).data ?? 'no good';
 }
 
-/** Has one entry signed, and keeps the signature where the file still has the bytes that were checked. An older one stays until a longer one is there. */
+/**
+ * Has one entry signed, and keeps the signature where the file still has the bytes that were checked. An older one stays
+ * until a longer one is there, or another one where the older one is not the entry's.
+ */
 async function sign(run: Run, entry: OpenEntry, entrant: string, file: EntryFile, older: SignedLine | null): Promise<void> {
   const setup: ByHandSetup = { main: run.main, home: run.home, limitMs: run.world.signLimitMs };
   const end = await runSignEntry(setup, entrant, file);
-  if ('refusal' in end) entry.held = { event: 'refused', reason: end.refusal, says: null, transactions: [], block: null };
+  if ('refusal' in end) entry.held = { event: 'refused', reason: end.refusal, says: null, ...UNSENT };
   else if ('fault' in end) entry.held = heldBy('waiting', end.fault);
   else if (entry.check.bytes?.equals(readFileSync(file.path)) !== true) {
     entry.signed = null;
     entry.held = heldBy('refused', 'ENTRY_CHANGED');
-  } else if (older === null || BigInt(end.signed.expiry) > BigInt(older.expiry)) keepSigned(run, entry, end.signed, older);
+  } else {
+    entry.commitment = end.signed.commitment;
+    const isLonger = older === null || BigInt(end.signed.expiry) > BigInt(older.expiry);
+    if (isLonger || (entry.note.hasOtherSignature && !isSameSignature(end.signed, older))) keepSigned(run, entry, end.signed, older);
+  }
 }
+
+const isSameSignature = (one: SignedLine, other: SignedLine): boolean => one.signature === other.signature && one.commitment === other.commitment;
 
 function keepSigned(run: Run, entry: OpenEntry, signed: SignedLine, older: SignedLine | null): void {
   const path = signedPath(entry.path);
@@ -271,8 +288,8 @@ function keepSigned(run: Run, entry: OpenEntry, signed: SignedLine, older: Signe
  */
 async function sendAll(run: Run, entries: readonly OpenEntry[]): Promise<void> {
   const given = entries.flatMap((entry) => {
-    const { signed, check: { said }, path, name } = entry;
-    return signed !== null && said !== null ? [{ entry, file: { path, name, said } }] : [];
+    const { signed, commitment, check: { said }, path, name } = entry;
+    return signed !== null && said !== null ? [{ entry, file: { path, name, said, commitment } }] : [];
   });
   if (given.length === 0 && !senderMayHaveWork(run.home)) return entries.forEach((entry) => tellHeld(run, entry));
 
@@ -282,45 +299,89 @@ async function sendAll(run: Run, entries: readonly OpenEntry[]): Promise<void> {
   const send: SendTimes = { started, ended: run.world.clock() };
   const lines = 'lines' in end ? end.lines : [];
   const fault = 'fault' in end ? end.fault : 'SEND_LINE';
-  const others = lines.slice(given.length).filter((line): line is SendLine => line !== null);
+  const others = new Set(lines.slice(given.length).filter((line): line is SendLine => typeof line !== 'string'));
 
   for (const [at, { entry }] of given.entries()) {
-    const line = lines[at] ?? null;
-    tellSent(run, entry, line === null ? heldBy('waiting', fault) : standingIn(line), send);
+    const line = lines[at] ?? fault;
+    tellSent(run, entry, typeof line === 'string' ? heldBy('waiting', line) : standingIn(line), send);
   }
   const names = new Set(given.map(({ entry }) => entry.name));
-  const notGiven = entries.filter(({ name }) => !names.has(name));
-  for (const entry of notGiven) {
-    const line = others.find((each) => each.entry === entry.name);
-    if (line === undefined) tellHeld(run, entry);
-    else tellSent(run, entry, standingIn(line), send);
+  for (const entry of entries.filter(({ name }) => !names.has(name))) {
+    const line = lineOfWithheld(entry, [...others]);
+    if (line === undefined) {
+      tellHeld(run, entry);
+      continue;
+    }
+    others.delete(line);
+    tellSent(run, entry, standingIn(line), send);
   }
-  tellOthers(run, others.filter((line) => !notGiven.some(({ name }) => name === line.entry)), names, send);
+  tellOthers(run, [...others], new Set(entries.map(({ name }) => name)), send);
 }
 
-const standingIn = ({ state, reason, transactions, block }: SendLine): Standing => ({ event: state, reason, says: null, transactions, block });
+/**
+ * The line of an entry that was not given, among those that `send-entries` has from before: the one of the signature that
+ * is beside the entry. A name alone finds only a line with no commitment, which proves nothing.
+ */
+function lineOfWithheld({ name, path, check: { said } }: OpenEntry, lines: readonly SendLine[]): SendLine | undefined {
+  const called = lines.filter(({ entry }) => entry === name || isPlace(entry));
+  const signed = called.length === 0 ? null : readSigned(path);
+  const isKnown = signed !== null && signed !== 'no good' && (said === null || isAbout(signed, said));
+  return called.find((line) => {
+    if (line.commitment === null) return line.entry === name;
+    return isKnown && isOfSignature(line, signed);
+  });
+}
+
+const standingIn = ({ state, reason, commitment, transactions, block }: SendLine): Standing => ({
+  event: state,
+  reason,
+  says: null,
+  commitment,
+  transactions,
+  block,
+});
 
 const tellHeld = (run: Run, entry: OpenEntry): void =>
   tell(run, entry.note, entry.held ?? heldBy('waiting', 'UNEXPECTED'), timesOf(run, entry, null, null));
 
 /** Says how an entry stands after a run of `send-entries`. Where it waits there, what held it back before says more. */
 function tellSent(run: Run, entry: OpenEntry, standing: Standing, send: SendTimes): void {
+  hear(run, entry.note, standing);
   if (standing.event === 'waiting' && entry.held !== null) tellHeld(run, entry);
   else tell(run, entry.note, standing, timesOf(run, entry, send, standing));
 }
 
 /**
  * Says what `send-entries` says of what has no open entry's file here: an entry whose file was taken away, or a file of
- * its own that it cannot use. One that has the name of an entry that was given has other bytes, so its commitment names it.
+ * its own that it cannot use.
  */
-function tellOthers(run: Run, lines: readonly SendLine[], given: ReadonlySet<string>, send: SendTimes): void {
-  if (lines.length === 0) return;
-  const ended = endedNames(run.home);
+function tellOthers(run: Run, lines: readonly SendLine[], open: ReadonlySet<string>, send: SendTimes): void {
   for (const line of lines) {
-    const name = given.has(line.entry) ? line.commitment : line.entry;
-    if (name === null || ended.has(name)) continue;
-    const standing = standingIn(line);
-    tell(run, new EntryNote(run.home, name), standing, timesOf(run, null, send, standing));
+    const name = nameOfOther(run, line, open);
+    if (name === null || endedCommitment(run.home, name) !== undefined) continue;
+    const [note, standing] = [new EntryNote(run.home, name), standingIn(line)];
+    hear(run, note, standing);
+    tell(run, note, standing, timesOf(run, null, send, standing));
+  }
+}
+
+/**
+ * What names an entry that has no open entry's file here. Its commitment does where its name is an open entry's or an ended
+ * one's with another commitment, and where only a place stands for its name.
+ */
+function nameOfOther(run: Run, { entry, commitment }: SendLine, open: ReadonlySet<string>): string | null {
+  if (open.has(entry)) return commitment;
+  if (isPlace(entry)) return commitment ?? entry;
+  const ended = endedCommitment(run.home, entry) ?? commitment;
+  return ended === commitment ? entry : commitment;
+}
+
+/** Keeps what `send-entries` says of an entry. Where that cannot be kept, the next pass goes by what it said before. */
+function hear(run: Run, note: EntryNote, standing: Standing): void {
+  try {
+    note.hear(standing);
+  } catch (error) {
+    run.world.err(`${note.name}: what send-entries says is not on the disk: ${describeError(error)}`);
   }
 }
 
