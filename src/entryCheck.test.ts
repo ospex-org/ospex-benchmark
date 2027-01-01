@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { canonicalize, sha256Hex } from './canonical.js';
 import { MOST_BYTES } from './entry.js';
 import { ENTRY_FAULTS, pickOfFile, type EntryFault } from './entryCheck.js';
+import { entryOf, PUBLIC_RECORD, publicName, readPublicRecord, STOOD, type Again } from './publicRecord.js';
 import { ENDPOINTS, EVERY_ROW, PERSON, RULE_ADDRESSES } from './testFixtures/picksBench.js';
 import { GAME, gist, gistOf, HOME_ENTRY, MODEL, MODEL_ENTRIES, OVER_ENTRY, RecordBench, ROWS } from './testFixtures/recordBench.js';
 
@@ -50,12 +51,41 @@ const publicPath = (bench: RecordBench): string => {
   return join(bench.answersFolder, 'public', `${MODEL}.${GAME}.${record}.json`);
 };
 
+/** Has the model's moneyline entry name a record of that market alone, which says how the read after its answer ended. */
+const fromRecordThat = (end: Again['end']) => (bench: RecordBench): void => {
+  const old = JSON.parse(readFileSync(publicPath(bench), 'utf8')) as { answer: { said: { picks: Fields } }; markets: { market: string }[]; tries: Fields[] };
+  const { answer, markets, tries, ...rest } = old;
+  const recordOf = (own: Again['end']): Buffer =>
+    Buffer.from(
+      canonicalize({
+        ...rest,
+        version: PUBLIC_RECORD,
+        after: null,
+        answer: { ...answer, said: { ...answer.said, picks: { moneyline: answer.said.picks['moneyline'] } } },
+        markets: markets.filter(({ market }) => market === 'moneyline'),
+        tries: tries.map((each) => ({ ...each, searched: [], again: { end: own, why: null, late: false, read: null } })),
+      }),
+    );
+  const record = recordOf(end);
+  const sha256 = sha256Hex(record);
+  writeFileSync(join(bench.answersFolder, 'public', publicName(MODEL, GAME, sha256)), record);
+  const entry = JSON.parse(entryOf(readPublicRecord(recordOf(STOOD)), 'moneyline')) as { asked: Fields };
+  writeFileSync(bench.entryPath(MODEL_MONEYLINE), canonicalize({ ...entry, asked: { ...entry.asked, record: sha256 } }));
+};
+
+/** A text of so many bytes whose end is of characters of two bytes each. */
+const textOfBytes = (text: string, bytes: number): string => {
+  const more = bytes - Buffer.byteLength(text);
+  return `${text}${' '.repeat(more % 2)}${'\u00e4'.repeat(Math.floor(more / 2))}`;
+};
+
 const BAD: Record<string, Bad> = {
   'its name says another game': renamed('baseline-home.779.moneyline', 'ANOTHER_PICK'),
   'its name says another market': renamed(`baseline-home.${GAME}.total`, 'ANOTHER_PICK'),
   'its name says another entrant': renamed(`baseline-away.${GAME}.moneyline`, 'ANOTHER_AUTHOR'),
   'its name has a zero before the number': renamed(`baseline-home.0${GAME}.moneyline`, 'ENTRY_NAME'),
   'its name has a number that JSON does not hold': renamed('baseline-home.9007199254740993.moneyline', 'ENTRY_NAME'),
+  'its name has the first whole number that is not safe': renamed(`baseline-home.${Number.MAX_SAFE_INTEGER + 1}.moneyline`, 'ENTRY_NAME'),
   'its name has a market that is none': renamed(`baseline-home.${GAME}.props`, 'ENTRY_NAME'),
   'its name has one part more': renamed(`baseline-home.${GAME}.moneyline.2`, 'ENTRY_NAME'),
   'its name has two hyphens': renamed(`baseline--home.${GAME}.moneyline`, 'ENTRY_NAME'),
@@ -68,6 +98,8 @@ const BAD: Record<string, Bad> = {
   },
   'it is empty': { fault: 'ENTRY_SIZE', does: withText(() => '') },
   'it is one byte too long': { fault: 'ENTRY_SIZE', does: withText((text) => text.padEnd(MOST_BYTES + 1)) },
+  'it is one byte too long, in fewer characters than the most bytes': { fault: 'ENTRY_SIZE', does: withText((text) => textOfBytes(text, MOST_BYTES + 1)) },
+  'it has the most bytes and is no JSON': { fault: 'ENTRY_TEXT', does: withText((text) => textOfBytes(text, MOST_BYTES)) },
   'it is cut off': { fault: 'ENTRY_TEXT', does: withText((text) => text.slice(0, -1)) },
   'it is a list': { fault: 'ENTRY_TEXT', does: withText((text) => `[${text}]`) },
   'it is not UTF-8': { fault: 'ENTRY_TEXT', does: withText((text) => Buffer.from(text.replace('Dallas', 'D\u00e4llas'), 'latin1')) },
@@ -121,6 +153,7 @@ const BAD: Record<string, Bad> = {
       withFields({ asked: { ...(asked as object), record: other } }, MODEL_MONEYLINE)(bench);
     },
   },
+  'its public record says that its number did not stand': { of: MODEL_MONEYLINE, fault: 'NOT_FROM_ITS_RECORD', does: fromRecordThat('moved') },
   'it has another side than its public record': { of: MODEL_MONEYLINE, fault: 'NOT_FROM_ITS_RECORD', does: withFields({ side: 'away' }, MODEL_MONEYLINE) },
   'it has other words than its public record': { of: MODEL_TOTAL, fault: 'NOT_FROM_ITS_RECORD', does: withFields({ reasons: 'Other words.' }, MODEL_TOTAL) },
 };
@@ -208,6 +241,40 @@ test("a person's entry is signed by that person's account, whatever its side, an
     assert.deepEqual(bench.calls().map(({ argv }) => argv[1]), ['ospex-baseline-home', `ospex-${PERSON}`, 'entry-sender']);
   }));
 
+test("never a signature for an entry of a person in the format of another kind, and the control: the same pick in a person's format has one", () =>
+  RecordBench.use([HOME_ENTRY], async (bench) => {
+    bench.bench.lists(EVERY_ROW);
+    const name = `${PERSON}.782.spread`;
+    const text = readFileSync(join(EXAMPLES, 'person-with-words.entry'), 'utf8');
+    const { words, ...pick } = JSON.parse(text) as Fields;
+    const others: Record<string, Fields> = {
+      'ospex.rule-pick.v1': { ...pick, format: 'ospex.rule-pick.v1', rule: 'baseline-away', rules: 'baseline-rules-v1', units: 1 },
+      'ospex.model-pick.v1': { ...pick, format: 'ospex.model-pick.v1', reasons: words, units: 1 },
+    };
+    for (const [format, entry] of Object.entries(others)) {
+      writeFileSync(bench.entryPath(name), canonicalize(entry));
+      await bench.pass();
+      assert.deepEqual([bench.note(name).events.map(({ reason }) => reason), bench.signed(name)], [['FORMAT_OF_ANOTHER_KIND'], null], format);
+    }
+    writeFileSync(bench.entryPath(name), text);
+    assert.deepEqual(gistOf(await bench.pass(), name), [['signed', null], ['recorded', null]]);
+  }));
+
+test('an entry of the most bytes, in fewer characters than that, is signed', () => {
+  const names = ['moneyline', 'total'].map((market) => `${MODEL}.781.${market}`);
+  return RecordBench.use(names, async (bench) => {
+    for (const text of Object.values(bench.entries())) assert.deepEqual([Buffer.byteLength(text), text.length < MOST_BYTES], [MOST_BYTES, true]);
+    const end = await bench.pass();
+    for (const name of names) assert.deepEqual(gistOf(end, name), [['signed', null], ['recorded', null]], name);
+  });
+});
+
+test('an entry whose public record says that its number stood is signed', () =>
+  RecordBench.use(MODEL_ENTRIES, async (bench) => {
+    fromRecordThat(STOOD)(bench);
+    assert.deepEqual(gistOf(await bench.pass(), MODEL_MONEYLINE), [['signed', null], ['recorded', null]]);
+  }));
+
 const GROUP_WRITES = 0o620;
 const OTHERS_WRITE = 0o602;
 const OWNER_WRITES = 0o644;
@@ -239,6 +306,22 @@ for (const [fault, folderOf] of [
         assert.equal(gist(await bench.pass()).filter(([, event]) => event === 'recorded').length, 2);
       }));
   }
+}
+
+const GROUP_MAY_WRITE = 0o002;
+
+for (const argv of [['--game', GAME], ['--every-open-game']]) {
+  test(`an entry is signed where the rules' own command made its folder under a umask that lets the group write: ${argv.join(' ')}`, linuxOnly, () =>
+    RecordBench.use([HOME_ENTRY], async (bench) => {
+      rmSync(bench.answersFolder, { recursive: true });
+      const before = process.umask(GROUP_MAY_WRITE);
+      try {
+        assert.equal((await bench.bench.run(argv)).code, 0);
+        assert.deepEqual(gistOf(await bench.pass(), HOME_ENTRY), [['signed', null], ['recorded', null]]);
+      } finally {
+        process.umask(before);
+      }
+    }));
 }
 
 test('never a signature for a name that leads to a file elsewhere', linuxOnly, () =>

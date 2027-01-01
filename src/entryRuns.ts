@@ -56,12 +56,16 @@ const refusedForm = z.object({ state: z.literal('refused'), refusal: nameForm })
 
 /** What an entry's line calls it: its file's name, the hash of its bytes, or its place where neither can be said. */
 const calledForm = z.string().regex(/^(?:[a-z0-9-]{1,64}\.[1-9][0-9]{0,77}\.(?:moneyline|spread|total)|0x[0-9a-f]{64}|(?:entry|file) [1-9][0-9]{0,5})$/);
-const PLACE = /^entry [1-9][0-9]*$/;
+/** What stands for the name of an entry that cannot be said: its place among all that `send-entries` has. */
+const placeAt = (place: number): string => `entry ${place}`;
+export const isPlace = (entry: string): boolean => /^entry [1-9][0-9]*$/.test(entry);
 
 /** The states that `send-entries` gives an entry. The first two are proved, each at the final block that its line names. */
 export const PROVED = ['recorded', 'not recorded'] as const;
 export const SEND_STATES = [...PROVED, 'sent', 'waiting', 'not known'] as const;
 const isProved = (state: string): boolean => PROVED.some((proved) => proved === state);
+/** What the line of a proved state has beside it: whose entry it is, and the final block. */
+const PROOF_PARTS = ['author', 'game', 'format', 'commitment', 'block'] as const;
 
 const sendLineForm = z
   .object({
@@ -75,7 +79,7 @@ const sendLineForm = z
     transactions: z.array(hashForm),
     block: blockForm.nullable(),
   })
-  .refine(({ state, block }) => !isProved(state) || block !== null, 'a proved state has its block');
+  .refine((line) => !isProved(line.state) || PROOF_PARTS.every((part) => line[part] !== null), 'a proved state says whose entry it is, and its block');
 
 /** What `send-entries` says of one entry. */
 export type SendLine = z.infer<typeof sendLineForm>;
@@ -92,6 +96,11 @@ export interface EntryFile {
   said: Said;
 }
 
+/** An entry that is sent, with the commitment that its end is held to, or null where no signature of its bytes says one. */
+export interface SentFile extends EntryFile {
+  commitment: string | null;
+}
+
 /** Why a run gave no answer that can be used, by its name, and what that says. */
 export const RUN_FAULTS = {
   SIGN_NOT_STARTED: 'sign-entry could not be started. The next pass signs the entry.',
@@ -100,18 +109,23 @@ export const RUN_FAULTS = {
   SEND_NOT_STARTED: 'send-entries could not be started. The next pass sends the entry.',
   SEND_STOPPED: 'send-entries did not end in its time, and was stopped. The next pass goes on with the entry.',
   SEND_LINE: 'What send-entries says of the entry cannot be used. The next pass asks it again.',
+  OTHER_COMMITMENT: 'send-entries names another commitment for the entry than its signature does. The next pass has it signed again.',
 } as const;
 export type RunFault = keyof typeof RUN_FAULTS;
 
 /** How a run of `sign-entry` ended: its line, the name of its refusal, or why it gave neither. */
 export type SignEnd = { signed: SignedLine } | { refusal: string } | { fault: RunFault };
 
-/** How a run of `send-entries` ended: what it says of each entry in its order, null where that cannot be used; or why it says nothing. */
-export type SendEnd = { lines: (SendLine | null)[] } | { fault: RunFault };
+/** How a run of `send-entries` ended: what it says of each entry in its order, or why that cannot be used; or why it says nothing. */
+export type SendEnd = { lines: (SendLine | RunFault)[] } | { fault: RunFault };
 
 /** Whether a line of by-hand is about this entry: its author, its game and its format. */
 export const isAbout = ({ author, game, format }: { author: string; game: string; format: string }, said: Said): boolean =>
   author.toLowerCase() === said.author && game === String(said.game.id) && format === said.format;
+
+/** Whether a line of `send-entries` is of the entry that a signature is of: its commitment, its author, its game and its format. */
+export const isOfSignature = (line: SendLine, signed: SignedLine): boolean =>
+  (['commitment', 'author', 'game', 'format'] as const).every((part) => line[part]?.toLowerCase() === signed[part].toLowerCase());
 
 /**
  * Whether `send-entries` may still have work that an earlier pass gave it. It keeps an entry in its own folder before it
@@ -145,7 +159,7 @@ export async function runSignEntry(setup: ByHandSetup, entrant: string, { path, 
 }
 
 /** Has the sender's account send these entries, and go on with those that it has from before. */
-export async function runSendEntries(setup: ByHandSetup, entries: readonly EntryFile[]): Promise<SendEnd> {
+export async function runSendEntries(setup: ByHandSetup, entries: readonly SentFile[]): Promise<SendEnd> {
   const end = await runByHand(
     setup,
     {
@@ -162,7 +176,7 @@ export async function runSendEntries(setup: ByHandSetup, entries: readonly Entry
   return readSendResult(end, entries);
 }
 
-function readSendResult({ exitCode, line }: ByHandEnd, given: readonly EntryFile[]): SendEnd {
+function readSendResult({ exitCode, line }: ByHandEnd, given: readonly SentFile[]): SendEnd {
   const result = sendResultForm.safeParse(parsedJson(line));
   if (!result.success || exitCode !== SEND_EXIT[result.data.state]) return { fault: 'SEND_LINE' };
   const canProve = result.data.state !== 'refused' && result.data.complete;
@@ -170,15 +184,18 @@ function readSendResult({ exitCode, line }: ByHandEnd, given: readonly EntryFile
     lines: result.data.entries.map((each, at) => {
       const read = sendLineForm.safeParse(each).data;
       const file = given[at];
-      if (read === undefined || (isProved(read.state) && !canProve)) return null;
-      return file === undefined || isOf(read, file) ? read : null;
+      if (read === undefined || (isProved(read.state) && !canProve)) return 'SEND_LINE';
+      if (file === undefined) return read;
+      if (!isOf(read, file, at + 1)) return 'SEND_LINE';
+      const isOther = file.commitment !== null && read.commitment !== file.commitment;
+      return isProved(read.state) && isOther ? 'OTHER_COMMITMENT' : read;
     }),
   };
 }
 
-/** Whether a line at the place of an entry that was given is that entry's. */
-function isOf({ entry, author, game, format, state }: SendLine, { name, said }: EntryFile): boolean {
-  if (entry !== name && !PLACE.test(entry)) return false;
-  if (author === null || game === null || format === null) return !isProved(state);
+/** Whether a line at the place of an entry that was given is that entry's. One that proves nothing may leave out whose it is. */
+function isOf({ entry, author, game, format }: SendLine, { name, said }: EntryFile, place: number): boolean {
+  if (entry !== name && entry !== placeAt(place)) return false;
+  if (author === null || game === null || format === null) return true;
   return isAbout({ author, game, format }, said);
 }

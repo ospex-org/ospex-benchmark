@@ -15,6 +15,8 @@ export interface SourceRead {
   starts: string[];
   /** Every form, but the plain names of its ways, in which the module of starts is brought in. A start through one cannot be read. */
   unreadStarts: string[];
+  /** What each `command` of an object is given, as the text writes it. */
+  commands: string[];
   /** Every identifier, and every piece of a string or a template. */
   words: string[];
 }
@@ -28,6 +30,8 @@ const HANDED_ON = ', handed on';
 const REQUIRE = 'require';
 const OTHER_LOADERS: readonly string[] = ['createRequire', 'getBuiltinModule', 'eval', 'Function', 'constructor'];
 const PROGRAM_STARTER = 'child_process';
+/** The field that says which command of by-hand a run is of. */
+const COMMAND = 'command';
 
 const withoutPrefix = (name: string): string => name.replace(/^node:/, '');
 
@@ -53,6 +57,7 @@ export function readSource(text: string): SourceRead {
     unnamedLoads: [...loads.filter(hasNoPlainName), ...nodes.filter(isOtherLoader)].map((node) => node.getText()),
     starts: modules.includes(PROGRAM_STARTER) ? startsAmong(nodes) : [],
     unreadStarts: nodes.filter(takesWholeModule).map((node) => node.parent.getText()),
+    commands: nodes.flatMap(commandIn),
     words: nodes.flatMap(wordOf),
   };
 }
@@ -70,6 +75,18 @@ export function reachedFrom(entry: string, textOf: (file: string) => string): Ma
   }
   return reached;
 }
+
+/** Every start that cannot be read, by its file, in every file of a reached graph, whatever modules that file names. */
+export const unreadIn = (reached: ReadonlyMap<string, SourceRead>): string[] =>
+  [...reached].flatMap(([file, { unreadStarts }]) => unreadStarts.map((form) => `${file}: ${form}`));
+
+/** Every load with no plain name, by its file, in every file of a reached graph. */
+export const unnamedIn = (reached: ReadonlyMap<string, SourceRead>): string[] =>
+  [...reached].flatMap(([file, { unnamedLoads }]) => unnamedLoads.map((load) => `${file}: ${load}`));
+
+/** Every module from outside this repo that a reached graph brings in, once, by its name's order. */
+export const outsideModulesOf = (reached: ReadonlyMap<string, SourceRead>): string[] =>
+  [...new Set([...reached.values()].flatMap(({ modules }) => modules))].filter((name) => !name.startsWith('.')).sort();
 
 function nodesOf(node: ts.Node): ts.Node[] {
   const nodes = [node];
@@ -100,6 +117,12 @@ function takesWholeModule(node: ts.Node): boolean {
   const taken = ts.isImportDeclaration(node.parent) ? node.parent.importClause : undefined;
   if (taken?.namedBindings === undefined || taken.name !== undefined || !ts.isNamedImports(taken.namedBindings)) return true;
   return !taken.namedBindings.elements.every(({ isTypeOnly, propertyName, name }) => isTypeOnly || WAYS_TO_START.includes((propertyName ?? name).text));
+}
+
+function commandIn(node: ts.Node): string[] {
+  const isField = ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node);
+  if (!isField || !(ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name)) || node.name.text !== COMMAND) return [];
+  return [ts.isPropertyAssignment(node) ? node.initializer.getText() : node.getText()];
 }
 
 function wordOf(node: ts.Node): string[] {
