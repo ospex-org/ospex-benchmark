@@ -4,7 +4,7 @@ import { callsTold, keepAsk, keepHeld, keepStopped, openAskOf, type KeptFiles, t
 import { askTwice, hasReached, isAnotherDue, MOST_TRIES, TOO_OLD, type NotSent, type Try, type TryWorld } from './askTries.js';
 import { HELD, type Purse } from './dayPurse.js';
 import { orInstead } from './failedStep.js';
-import { callsLeft, callsNotMade, endOfAnswer, UNTOUCHED, withCall, withEnd, withHeld, type CallEnd, type Closed, type ClosedBy, type CountedCall, type MarketFile, type MarketState } from './marketFile.js';
+import { callsLeft, callsNotMade, endOfAnswer, SET_ASIDE, UNTOUCHED, withCall, withEnd, withHeld, type CallEnd, type Closed, type ClosedBy, type CountedCall, type MarketFile, type MarketState } from './marketFile.js';
 import { hasStarted, type Listed } from './plannedGame.js';
 import { hasAnswer, HELD_BY_CAP, isFollowed, NOT_READ_YET, picksIn, publicRecords, STOOD, isEndOf, type Again, type KeptPublic } from './publicRecord.js';
 import type { RunClock } from './runClock.js';
@@ -125,7 +125,7 @@ export function endEarlier(place: AskedPlace, listed: Listed, world: MarketWorld
   const before = file.find();
   if (before === null) return closeUncounted(place, UNTOUCHED, world);
   if (before.came === null && before.closed !== null) {
-    if (trial) world.err(`The ${market} is not asked: its trial is closed. To start it over, set the file ${relative(home, file.path)} aside by hand.`);
+    if (trial) world.err(`The ${market} is not asked: its trial is closed. To start it over, set the file ${relative(home, file.path)} aside by hand: add \`${SET_ASIDE}\` to the end of its name, or once more where that name is taken.`);
     return null;
   }
   const end = before.came === null ? null : settleEarlier(place, before.came, listed, world);

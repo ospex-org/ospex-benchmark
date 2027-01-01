@@ -3769,6 +3769,10 @@ MUTANTS = [
      'trial: true };',
      'trial: args.trial || prompt.isDraft };',
      ['src/askKeep.test.ts']),
+    ('M859-the-line-for-a-closed-trial-gives-no-ending-for-its-file', 'src/askMarket.ts',
+     ' aside by hand: add \\`${SET_ASIDE}\\` to the end of its name, or once more where that name is taken.`',
+     ' aside by hand.`',
+     ['src/dayCap.test.ts']),
 ]
 
 
