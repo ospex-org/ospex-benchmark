@@ -182,9 +182,11 @@ only, every minute where `operations/record-entries.timer` is installed: [`docs/
 
 `yarn -s ask --game <id> --entrant <entrant>` asks a model about each market of one game, one market in a call, and keeps
 a public record of each answer. An answer is a pick only where the number that the model was shown still stands when the
-answer comes. Each call costs money at the model's provider. It is started by hand alone, and no timer may start it yet.
-With `--show` it prints what would be sent, and calls no model: [`docs/ASK.md`](docs/ASK.md). What a public record holds:
-[`docs/PUBLIC-RECORD.md`](docs/PUBLIC-RECORD.md).
+answer comes. Each call costs money at the model's provider, and goes out only where the day's sum and the most that the
+call is taken to cost are within one cap for all models: $200 a day, in `operations/day-cap.json`. `yarn -s day-cost` shows
+where the day stands, and `yarn -s raise-day-cap` raises the cap of that day alone, by hand. `ask` is started by hand alone,
+and no timer may start it yet. With `--show` it prints what would be sent, and calls no model: [`docs/ASK.md`](docs/ASK.md).
+What a public record holds: [`docs/PUBLIC-RECORD.md`](docs/PUBLIC-RECORD.md).
 
 ## Scoring (reference-closing CLV)
 

@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { AskWorld } from './askMain.js';
-import { readPrices, type Prices } from './modelCost.js';
+import { readPrices } from './modelCost.js';
 import { MODELS } from './modelEntrants.js';
 import type { BodyRead } from './modelTurn.js';
 import {
@@ -128,13 +128,11 @@ for (const [name, body] of Object.entries(UNKNOWN)) {
     }));
 }
 
-test('never a cost by a guessed price: a model that is not in the file costs what is not known, and the ask goes on', () =>
+test('never a cost by a guessed price: an answer of a model that is not in the file costs what is not known, and the ask goes on', () =>
   Bench.use(async (bench) => {
-    const { 'claude-opus-5-6': price } = readPrices();
-    assert.ok(price);
-    const others: Prices = { 'claude-opus-5': price };
-    for (const [prices, body] of [[others, streamOf(GOOD)], [readPrices(), streamOf(GOOD).replace('"model":"claude-opus-5-6"', '"model":"toString"')]] as const) {
-      const { cost, tries } = await costsOf(bench, [body], { prices, clock: () => Date.parse('2026-12-27T18:32:47Z') }, prices === others ? SEARCH : PLAIN);
+    for (const [entrant, model] of [[SEARCH, 'claude-opus-5-6-1'], [PLAIN, 'toString']] as const) {
+      const body = streamOf(GOOD).replace('"model":"claude-opus-5-6"', `"model":"${model}"`);
+      const { cost, tries } = await costsOf(bench, [body], { clock: () => Date.parse('2026-12-27T18:32:47Z') }, entrant);
       assert.deepEqual([cost, tries.map((each) => [each.cost, each.price])], [NOT_KNOWN, [[NOT_KNOWN, null]]]);
     }
   }));

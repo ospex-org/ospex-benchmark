@@ -1145,16 +1145,19 @@ test('never a second call for a market that a public record answers: after a sto
 /** How often one ask of a game reads the board: before the call on each of its two markets, and after it. */
 const READS_OF_TWO_MARKETS = 4;
 
-test("under the agents' home an ask opens the folder that it keeps in and nothing else, and no other than its owner can read there", () =>
+test("under the agents' home an ask opens the folder that it keeps in, the days' and the counts of the other one, and nothing else, and no other than its owner can read there", () =>
   Bench.use(async (bench) => {
     for (const extra of [[], ['--trial']]) {
-      const folder = extra.length === 0 ? 'answers' : 'trials';
+      const [folder, other] = extra.length === 0 ? (['answers', 'trials'] as const) : (['trials', 'answers'] as const);
       const over = { ...scored(bench), call: provider(PISTONS_ANSWER).call };
       const used = await pathsUsed(bench.home, () => ask(bench, argvOf(PISTONS, SEARCH, ...extra), over));
-      assert.deepEqual(used.filter((path) => path !== folder && !path.startsWith(`${folder}/`)), []);
+      const opened = [folder, 'days', `${other}/locks`];
+      assert.deepEqual(used.filter((path) => !opened.some((each) => path === each || path.startsWith(`${each}/`))), []);
       if (process.platform === 'win32') continue;
-      for (const path of [folder, `${folder}/records`, `${folder}/public`]) assert.equal(statSync(join(bench.home, path)).mode & 0o777, 0o700, path);
-      for (const path of filesUnder(bench)) assert.equal(statSync(join(bench.home, path)).mode & 0o777, 0o600, path);
+      for (const path of [folder, `${folder}/records`, `${folder}/public`, 'days']) assert.equal(statSync(join(bench.home, path)).mode & 0o777, 0o700, path);
+      const days = readdirSync(join(bench.home, 'days')).filter((name) => name.endsWith('.json'));
+      assert.equal(days.length, 1);
+      for (const path of [...filesUnder(bench), ...days.map((name) => `days/${name}`)]) assert.equal(statSync(join(bench.home, path)).mode & 0o777, 0o600, path);
     }
     assert.deepEqual([bench.requests, bench.calls()], [Array(2 * READS_OF_TWO_MARKETS).fill('nba'), []]);
   }));

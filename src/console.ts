@@ -1,3 +1,4 @@
+import type { Writable } from 'node:stream';
 import { redactSecrets, redactSecretsInJson } from './config.js';
 
 /**
@@ -102,6 +103,15 @@ export function printLine(line: string): void {
 export function printError(line: string): void {
   console.error(redactSecrets(line));
 }
+
+/** Writes a text on a stream, and ends once the whole of it is written. It fails where the stream could not write it. */
+export const writeWhole = (stream: Writable, text: string): Promise<void> =>
+  new Promise((resolve, reject) => {
+    stream.write(text, (error) => (error ? reject(error) : resolve()));
+  });
+
+/** Prints lines as `printError` does, and ends once all of them are written whole. */
+export const printErrorsWhole = (lines: readonly string[]): Promise<void> => writeWhole(process.stderr, lines.map((line) => `${redactSecrets(line)}\n`).join(''));
 
 const PLAIN_LINE_LENGTH = 300;
 

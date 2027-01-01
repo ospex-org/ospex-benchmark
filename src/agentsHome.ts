@@ -42,3 +42,6 @@ export const recordsFolder = (folder: string): string => join(folder, 'records')
 
 /** The folder of the locks of those asks, and of the files that say what of them is open. */
 export const locksFolder = (folder: string): string => join(folder, 'locks');
+
+/** The folder of what the asks of each day cost, trials and others alike: one file for each day. */
+export const daysFolder = (home: string): string => join(home, 'days');

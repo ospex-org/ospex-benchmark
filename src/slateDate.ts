@@ -57,13 +57,22 @@ const ET_SHORT_FORMAT = new Intl.DateTimeFormat('en-US', {
   hour12: true,
 });
 
-/** The same in short, for a line on a screen: "Mon 12/28, 7:30 PM ET". */
-export function shortEasternTime(ms: number): string {
+/** The day and the hour of an instant in short. */
+function shortParts(ms: number): { date: string; hour: string } {
   const { weekday, month, day, hour, minute, dayPeriod } = Object.fromEntries(
     ET_SHORT_FORMAT.formatToParts(ms).map(({ type, value }) => [type, value]),
   );
-  return `${weekday} ${month}/${day}, ${hour}:${minute} ${dayPeriod} ET`;
+  return { date: `${weekday} ${month}/${day}`, hour: `${hour}:${minute} ${dayPeriod} ET` };
 }
+
+/** The same in short, for a line on a screen: "Mon 12/28, 7:30 PM ET". */
+export function shortEasternTime(ms: number): string {
+  const { date, hour } = shortParts(ms);
+  return `${date}, ${hour}`;
+}
+
+/** A calendar day in short, for a line on a screen: "Mon 12/28". By its noon in UTC, at which the US East has the same day. */
+export const shortEasternDay = (day: string): string => shortParts(Date.parse(`${day}T12:00:00Z`)).date;
 
 /** True only for a well-formed, actually-existing calendar day. */
 export function isValidSlateDate(value: string): boolean {

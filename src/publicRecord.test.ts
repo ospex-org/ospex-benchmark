@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { canonicalize } from './canonical.js';
 import type { Ask } from './ask.js';
 import { keepAsk, openAskOf, type KeptFiles } from './askKeep.js';
-import { askTwice } from './askTries.js';
+import { askTwice, type Leave } from './askTries.js';
 import type { EntrantRow } from './entrants.js';
 import { heldText, MOST_BYTES, NotWritten } from './entry.js';
 import { marketNumber } from './marketNumber.js';
@@ -310,8 +310,10 @@ const STANDS: Again = { end: STOOD, why: null, late: false, read: null };
 async function keptOfAsk(bench: Bench, change: Partial<Ask>): Promise<KeptFiles> {
   const made = askByHand(change);
   const clock = (): number => made.at;
-  const stands = { again: STANDS, start: made.start };
-  const tried = await askTwice(made, 'a-made-up-key', { call: provider(GOOD).call, prices: {}, clock, count: clock }, { most: 1, begins: () => undefined, settles: () => Promise.resolve(stands) });
+  const stands = { again: STANDS, start: made.start, takenAt: made.at };
+  const begins = (): Promise<Leave> => Promise.resolve({ at: made.at, countAt: made.at });
+  const tried = await askTwice(made, 'a-made-up-key', { call: provider(GOOD).call, prices: {}, clock, count: clock }, { most: 1, begins, settles: () => Promise.resolve(stands) });
+  if (typeof tried === 'string') assert.fail(tried);
   const place = { home: bench.home, trial: made.trial, entrant: made.entrant.entrant, game: made.game };
   return keepAsk(place, openAskOf(made, { ...tried, callsBefore: 0, stoppedBefore: [], after: null }), { ...stands, notAgain: tried.notAgain }, clock);
 }

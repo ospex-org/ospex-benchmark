@@ -2,6 +2,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync }
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runAsk, type AskWorld } from '../askMain.js';
+import { DAY_CAP_FILE } from '../dayCap.js';
 import { ENTRANTS_FILE, type EntrantRow } from '../entrants.js';
 import type { FileLock } from '../kernelGuard.js';
 import { PROVIDER_KEY_VARS } from '../config.js';
@@ -86,11 +87,11 @@ export const argvOf = (game: string, entrant = SEARCH, ...extra: string[]): stri
 
 export const readJson = (path: string): Record<string, unknown> => JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
 
-/** Every file under a bench's home folder but the picks' own and the locks of the asks, by its path with plain slashes. */
+/** Every file under a bench's home folder but the picks' own, the locks of the asks and what their days cost, by its path with plain slashes. */
 export const filesUnder = (bench: Bench): string[] =>
   readdirSync(bench.home, { recursive: true })
     .map((path) => String(path).replaceAll('\\', '/'))
-    .filter((path) => !path.startsWith('picks') && !path.includes('/locks/') && statSync(join(bench.home, path)).isFile())
+    .filter((path) => !path.startsWith('picks') && !path.startsWith('days') && !path.includes('/locks/') && statSync(join(bench.home, path)).isFile())
     .sort();
 
 /** The path of each public record in a folder of a bench's home, with plain slashes. */
@@ -267,6 +268,9 @@ export async function ask(bench: Bench, argv: string[], over: Partial<AskWorld> 
   const world: AskWorld = {
     out: (line) => out.push(line),
     err: (line) => err.push(line),
+    tell: async (lines) => {
+      err.push(...lines);
+    },
     clock,
     count: clock,
     models: MODELS,
@@ -275,6 +279,8 @@ export async function ask(bench: Bench, argv: string[], over: Partial<AskWorld> 
     prices: readPrices(),
     call: () => Promise.reject(new Error('a model was called')),
     lock,
+    pause: () => Promise.reject(new Error('a run waited for a lock')),
+    dayCap: DAY_CAP_FILE,
     ...over,
   };
   const { environment } = bench;

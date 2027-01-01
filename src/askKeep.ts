@@ -14,7 +14,7 @@ import { PROVIDER } from './modelCall.js';
 import { dollarsOf, sumOf } from './modelCost.js';
 import { PLAIN_WORD, type Turn } from './modelTurn.js';
 import { decisionOf, pickPath } from './pickName.js';
-import { entryOf, keepPublic, keptAnswerOf, picksIn, publicName, publicRecordOf, publicRecords, withEnd, type KeptPublic, type Told } from './publicRecord.js';
+import { entryOf, hasTry, HELD_BY_CAP, keepPublic, keptAnswerOf, picksIn, publicName, publicRecordOf, publicRecords, withEnd, type KeptPublic, type Told } from './publicRecord.js';
 import { numberText, type ShownNumber } from './secondRead.js';
 import type { MarketKey } from './types.js';
 
@@ -50,7 +50,8 @@ export interface Place {
 
 /**
  * An ask after its last call and before its end: what its two records say of it by then, the time of the ask, of the end
- * of that call and of the game's start, each in milliseconds, and the number that the model was shown.
+ * of that call and of the game's start, each in milliseconds, and the number that the model was shown. Or an ask that the
+ * cap held back before its first call, whose records say so.
  */
 export interface OpenAsk {
   /** Its public record, or why it has none. */
@@ -109,6 +110,20 @@ export function keepStopped(place: Place, ask: OpenAsk, open: KeptPublic): void 
   if (trial) keepTrial(folder, entrant, game, open, stampOf(ask.at));
 }
 
+/** Keeps the records of an ask that the cap held back before its first call. Those that a stop left are not made again. */
+export function keepHeld(place: Place, ask: OpenAsk): Pick<KeptFiles, 'public' | 'noPublic'> {
+  const { home, trial, entrant, game } = place;
+  const folder = askFolder(home, trial);
+  const { open: made } = ask;
+  const open = typeof made === 'string' ? made : keepOpen(publicFolder(folder), place, () => made);
+  if (typeof open === 'string') {
+    keepRecord(recordsFolder(folder), place, ask, open, HELD_BY_CAP);
+    return { public: null, noPublic: open };
+  }
+  keepStopped(place, ask, open);
+  return { public: join(publicFolder(folder), publicName(entrant, game, open.sha256)), noPublic: null };
+}
+
 const timedForm = z.object({ at: z.string().datetime() });
 
 /**
@@ -150,8 +165,8 @@ const timesOfGame = (folder: string, { entrant, game }: Place): string => join(l
 /**
  * What the own records of a market's asks tell of its calls. Two of one ask, which a stop can leave, tell the same. Null
  * where no count can be held against what there is: an own record that does not say how many calls went before its ask, a
- * public one that no own record names, and a file of a game's stopped calls. An own record that cannot be read tells
- * nothing.
+ * public one with a try that no own record names, and a file of a game's stopped calls. An own record that cannot be read
+ * tells nothing.
  */
 export function callsTold(place: Place, market: MarketKey): CallsTold | null {
   const { home, trial, entrant, game } = place;
@@ -160,7 +175,7 @@ export function callsTold(place: Place, market: MarketKey): CallsTold | null {
   const named = new Set(all.map((own) => own.public?.sha256));
   const asks = all.filter(({ markets }) => markets.includes(market));
   if (existsSync(timesOfGame(folder, place))) return null;
-  const { records } = publicRecords(publicFolder(folder), entrant, game);
+  const records = publicRecords(publicFolder(folder), entrant, game).records.filter(hasTry);
   if (records.some(({ sha256, record }) => !named.has(sha256) && record.markets.some((each) => each.market === market))) return null;
   if (asks.some(({ callsBefore }) => callsBefore === undefined)) return null;
   return {
