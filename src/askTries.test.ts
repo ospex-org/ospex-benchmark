@@ -6,7 +6,7 @@ import type { ModelRequest } from './ask.js';
 import type { AskWorld } from './askMain.js';
 import { NotWritten } from './entry.js';
 import type { Call, Came } from './modelCall.js';
-import { readPrices, type Price, type Prices } from './modelCost.js';
+import { readPrices, type Price } from './modelCost.js';
 import type { BodyRead } from './modelTurn.js';
 import { readPublicRecord } from './publicRecord.js';
 import {
@@ -366,32 +366,38 @@ function secondThrows(thrown: unknown, call: Call): Call {
   };
 }
 
-/** The published prices, which throw when the model's is asked for, from the ask of this number on. */
-function pricesThatThrow(thrown: unknown, from: number): Prices {
+/** A call and the published prices, which throw when the model's is asked for after the call, from the ask of this number on. */
+function pricesThatThrow(thrown: unknown, from: number, call: Call): Pick<AskWorld, 'call' | 'prices'> {
   const { [MODEL]: price } = readPrices();
   assert.ok(price, MISSING);
-  let asks = 0;
+  let asks = -Infinity;
   return {
-    get [MODEL]() {
-      asks += 1;
-      if (asks >= from) throw thrown;
-      return price;
+    call: (...args) => call(...args).finally(() => (asks = 0)),
+    prices: {
+      get [MODEL]() {
+        asks += 1;
+        if (asks >= from) throw thrown;
+        return price;
+      },
     },
   };
 }
 
-/** The published prices, of which one number throws at its second read. The first is the cost's, and the second is the public record's. */
-function priceThatThrowsOnce(thrown: unknown): Prices {
+/** A call and the published prices, of which one number throws at its second read after the call. The first is the cost's, and the second is the public record's. */
+function priceThatThrowsOnce(thrown: unknown, call: Call): Pick<AskWorld, 'call' | 'prices'> {
   const { [MODEL]: price } = readPrices();
   assert.ok(price, MISSING);
-  let reads = 0;
+  let reads = -Infinity;
   return {
-    [MODEL]: {
-      ...price,
-      get perThousandSearches() {
-        reads += 1;
-        if (reads === 2) throw thrown;
-        return price.perThousandSearches;
+    call: (...args) => call(...args).finally(() => (reads = 0)),
+    prices: {
+      [MODEL]: {
+        ...price,
+        get perThousandSearches() {
+          reads += 1;
+          if (reads === 2) throw thrown;
+          return price.perThousandSearches;
+        },
       },
     },
   };
@@ -490,7 +496,7 @@ for (const [name, from] of [['the cost', 1], ['the price alone', 2]] as const) {
   test(`never a call that came back with no record: where ${name} throws the try and its answer stand, its cost is not known, and its picks are kept`, () =>
     Bench.use(async (bench) => {
       const { call, sent } = provider(GOOD);
-      const end = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), call, prices: pricesThatThrow(CHOKED, from) });
+      const end = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), ...pricesThatThrow(CHOKED, from, call) });
       assert.deepEqual([end.code, end.err, sent.length, keptIn(bench).length], [0, ['The cost of try 1 on the spread is not known: its reckoning failed (TypeError).'], 1, 2]);
       const record = recordOf(bench);
       const { tries, answer, check, cost } = record;
@@ -504,7 +510,7 @@ test('never a call that came back with no record: whatever the making of its pub
   Bench.use(async (bench) => {
     for (const [what, { thrown, word }] of Object.entries(THROWN)) {
       const { call, sent } = provider(GOOD);
-      const end = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), call, prices: priceThatThrowsOnce(thrown) });
+      const end = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), ...priceThatThrowsOnce(thrown, call) });
       const why = `The making of the public record failed (${word}).`;
       assert.deepEqual([end.code, end.err, sent.length], [1, [`No pick is kept. ${why}`], 1], what);
       assert.deepEqual([keptIn(bench), publicIn(bench)], [[], []], what);
@@ -550,7 +556,7 @@ const STEPS: Record<string, { worldOf: (thrown: unknown) => Partial<AskWorld>; r
     reason: (name) => `the reading of what came failed (${name})`,
   },
   'the cost': {
-    worldOf: (thrown) => ({ call: provider(GOOD).call, prices: pricesThatThrow(thrown, 1) }),
+    worldOf: (thrown) => pricesThatThrow(thrown, 1, provider(GOOD).call),
     reasonIn: (_, err) => err[0],
     reason: (name) => `The cost of try 1 on the spread is not known: its reckoning failed (${name}).`,
   },

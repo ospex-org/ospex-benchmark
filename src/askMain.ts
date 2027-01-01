@@ -1,17 +1,20 @@
 import { statSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { setTimeout as pause } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { agentsHome, answersFolder, askFolder, HOME_NOT_THERE } from './agentsHome.js';
 import type { Ask } from './ask.js';
 import { mendStopped } from './askKeep.js';
-import { takeLock } from './askLock.js';
+import { takeLock, type AskLock } from './askLock.js';
 import { askMarket, endEarlier, endUncounted, tellPicks, type AskedPlace, type MarketEnd, type MarketWorld } from './askMarket.js';
 import { describeErrorWithStack, envValue, redactSecretsInJson } from './config.js';
-import { printError, printLine } from './console.js';
+import { printError, printErrorsWhole, printLine } from './console.js';
+import { DAY_CAP_FILE } from './dayCap.js';
+import { dayPurse, type PurseWorld } from './dayPurse.js';
 import { ENTRANTS_FILE, readEntrants, rowsAt } from './entrants.js';
 import { boardMisfit, hasEntry, NO_AUTHOR } from './entry.js';
 import { checkTeams, gameInput, NotAsked } from './gameInput.js';
-import { kernelLock, type FileLock } from './kernelGuard.js';
+import { kernelLock } from './kernelGuard.js';
 import { callsLeft } from './marketFile.js';
 import { marketNumber, type MarketNumber } from './marketNumber.js';
 import { callProvider, PROVIDER } from './modelCall.js';
@@ -21,20 +24,18 @@ import { GAME_ID, marketsOf, pickPath } from './pickName.js';
 import { plannedGame, readListed, type Listed, type PlannedGame } from './plannedGame.js';
 import { readPrompt, type PromptFile } from './promptFile.js';
 import { marketSchema, type BoardGame } from './publicBoard.js';
-import { runClock, timeUp, type RunClock, type Times } from './runClock.js';
+import { runClock, timeUp, type RunClock } from './runClock.js';
 import type { MarketKey } from './types.js';
 
-/** What an ask gets from outside, beside what one market does but the run's own reads: its lock on a file, the models' entrants and the folder of the prompts. */
-export interface AskWorld extends Omit<MarketWorld, keyof RunClock>, Times {
-  lock: (path: string) => FileLock;
-  models: readonly ModelEntrant[];
+/** What an ask gets from outside, beside what one market does but the run's own reads and its purse: what that purse gets, and the folder of the prompts. */
+export interface AskWorld extends Omit<MarketWorld, keyof RunClock | 'purse'>, PurseWorld {
   prompts: string;
   /** The file of the list of entrants. */
   entrants: string;
 }
 
-/** The same with the clock of a run that has started, and its reads of the board. */
-type RunWorld = AskWorld & RunClock;
+/** The same with the clock of a run that has started, its reads of the board, and its purse. */
+type RunWorld = AskWorld & MarketWorld;
 
 const PROMPTS = fileURLToPath(new URL('../prompts/', import.meta.url));
 const USAGE = 'usage: yarn -s ask --game <id> --entrant <entrant> [--trial] [--show]';
@@ -88,18 +89,38 @@ async function show(plan: Plan, world: AskWorld): Promise<number> {
 
 const noneLeft = (game: string): string => `No market of game ${game} is left to ask.`;
 
-/**
- * Asks the model under the lock of its entrant and game, one market after the other. First it ends what an earlier run
- * left open, and a market that is closed is not asked. What goes wrong with one market is said, and the other one is asked
- * all the same.
- */
+/** Asks the model under the lock of its entrant and game. However that goes, the operator is then told what the cap of a day held. */
 async function askAndKeep(plan: Plan, outside: AskWorld): Promise<number> {
-  const world: RunWorld = { ...outside, ...runClock(outside) };
   const key = envValue(PROVIDER.keyName);
   if (key === undefined) throw new NotAsked(`${PROVIDER.keyName} is not set, and no model is asked without it. With --show ask prints what would be sent.`);
   const home = homeFolder();
+  const timed = { ...outside, ...runClock(outside) };
+  const world: RunWorld = { ...timed, purse: dayPurse(home, timed) };
   const { trial, game, entrant: { entrant } } = plan;
   const lock = takeLock(home, askFolder(home, trial), { entrant, game }, world);
+  try {
+    return await askMarkets(plan, { home, key, lock }, world);
+  } finally {
+    await orSaid(async () => {
+      await world.purse.end();
+      return null;
+    }, world);
+  }
+}
+
+/** What a run has before it asks: the home folder, the provider's key, and the lock of its entrant and game. */
+interface Held {
+  home: string;
+  key: string;
+  lock: AskLock;
+}
+
+/**
+ * Asks one market after the other. First it ends what an earlier run left open, and a market that is closed is not asked.
+ * What goes wrong with one market is said, and the other one is asked all the same.
+ */
+async function askMarkets(plan: Plan, { home, key, lock }: Held, world: RunWorld): Promise<number> {
+  const { trial, game, entrant: { entrant } } = plan;
   const placeOf = (market: MarketKey): AskedPlace => ({ home, trial, entrant, game, market, file: lock.fileOf(market) });
   const ends = new Map<MarketKey, MarketEnd>();
   const endBy = async (market: MarketKey, step: () => Promise<MarketEnd | null>): Promise<void> => {
@@ -135,8 +156,8 @@ async function askWhileLeft(plan: Plan, place: AskedPlace, listed: Listed, key: 
   const author = authorOf(plan, plannedNow(listed, world), world);
   const ask = makeAsk(plan, market, listed, { home: plan.trial ? null : home, author }, world);
   if (ask === null) return null;
-  const { end, isAnew, listed: last } = await askMarket(ask, place, key, world);
-  return isAnew ? ((await askWhileLeft(plan, place, last, key, world)) ?? end) : end;
+  const { end, anew } = await askMarket(ask, place, key, world);
+  return anew === null ? end : ((await askWhileLeft(plan, place, anew, key, world)) ?? end);
 }
 
 /** How a market ended by a step of a run, and what went wrong in it as a line. */
@@ -246,10 +267,11 @@ const isThere = (path: string): boolean => statSync(path, { throwIfNoEntry: fals
 
 const out = (line: string): void => printLine(redactSecretsInJson(line));
 const err = (line: string): void => printError(redactSecretsInJson(line));
+const tell = (lines: readonly string[]): Promise<void> => printErrorsWhole(lines.map(redactSecretsInJson));
 
 const entry = process.argv[1];
 if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
-  runAsk(process.argv.slice(2), { out, err, clock: Date.now, count: timeUp, models: MODELS, prompts: PROMPTS, prices: readPrices(), call: callProvider, lock: kernelLock, entrants: ENTRANTS_FILE }).then(
+  runAsk(process.argv.slice(2), { out, err, tell, clock: Date.now, count: timeUp, models: MODELS, prompts: PROMPTS, prices: readPrices(), call: callProvider, lock: kernelLock, pause, dayCap: DAY_CAP_FILE, entrants: ENTRANTS_FILE }).then(
     (code) => {
       process.exitCode = code;
     },

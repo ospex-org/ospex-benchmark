@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { closeSync, openSync } from 'node:fs';
+import { isFolder } from './agentsHome.js';
 
 const FLOCK = '/usr/bin/flock';
 const FLOCK_TIMEOUT_MS = 5_000;
@@ -29,9 +30,9 @@ export function takeKernelGuard(fd: number): KernelGuard {
   return result.error === undefined && result.status === 0 ? 'held' : 'unsupported';
 }
 
-/** The kernel's lock on a file, which it makes when it is missing. */
+/** The kernel's lock on a file, which it makes when it is missing, or on a folder that is there. */
 export function kernelLock(path: string): FileLock {
-  const fd = openSync(path, 'a', OWNER_ONLY);
+  const fd = openSync(path, isFolder(path) ? 'r' : 'a', OWNER_ONLY);
   const guard = takeKernelGuard(fd);
   if (guard === 'held') return { release: () => closeSync(fd) };
   closeSync(fd);

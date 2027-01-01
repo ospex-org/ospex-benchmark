@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
+import { setTimeout as pause } from 'node:timers/promises';
 import { runAsk } from '../askMain.js';
-import { printError, printLine } from '../console.js';
+import { printError, printErrorsWhole, printLine } from '../console.js';
 import { ENTRANTS_FILE } from '../entrants.js';
 import { kernelLock } from '../kernelGuard.js';
 import { readPrices } from '../modelCost.js';
@@ -8,7 +9,7 @@ import { MODELS } from '../modelEntrants.js';
 import { PROMPTS } from './askBench.js';
 
 const HOUR_MS = 3_600_000;
-const [called = '', ...argv] = process.argv.slice(2);
+const [called = '', dayCap = '', ...argv] = process.argv.slice(2);
 
 /** Says in a file that a model was called, and never answers. */
 function neverAnswers(): Promise<never> {
@@ -18,9 +19,10 @@ function neverAnswers(): Promise<never> {
 
 const clock = (): number => Number(process.env.PICKS_CLOCK_MS);
 
-process.exitCode = await runAsk(argv, {
+const world = {
   out: printLine,
   err: printError,
+  tell: printErrorsWhole,
   clock,
   count: clock,
   models: MODELS,
@@ -29,4 +31,8 @@ process.exitCode = await runAsk(argv, {
   prices: readPrices(),
   call: neverAnswers,
   lock: kernelLock,
-});
+  pause,
+  dayCap,
+};
+
+process.exitCode = await runAsk(argv, world);

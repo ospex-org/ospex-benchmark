@@ -1,6 +1,7 @@
 # The public record of an ask
 
-[`ask`](ASK.md) keeps two records of each ask that reached a call. Its own record holds what was sent and what came back,
+[`ask`](ASK.md) keeps two records of each ask that reached a call, and of each that the cap on what a day's asks cost held
+back before its first one, until its game had started. Its own record holds what was sent and what came back,
 and stays where it was written. The public record, `public-ask-v2`, holds what anyone may read: who was asked about which
 market of which game, at which number, with which words, what the model searched, what came of it, whether its number
 still stood by then, and what it cost. An entry of a model names it: `asked.record` in [the entry](ENTRIES.md) is the
@@ -40,12 +41,12 @@ is in whole seconds since 1970, rounded down.
 | `game` | `id`, `league`, `away` and `home`, as the board names them |
 | `read` | `block`, `hash` and `time` of the block that the board was read at. The hash is `0x` and 64 small hex digits |
 | `markets` | one row, for the market that was asked: `market`; `line`, each team's for a spread and one for a total; `price` of both sides; `taken`, when the number was last fetched; `changed`, when it last moved |
-| `after` | the SHA-256 of the public record of the ask before this one for the same market, when the read after its last call ended in `moved`. So a record names the voided answer that it follows, also where a stop or the end of a run lies between the two. Null when there was no ask before this one, when that read had another end, and when that ask has no public record |
+| `after` | the SHA-256 of the public record of the ask before this one for the same market, when the read after its last call ended in `moved`, or when its `notAgain` is `cap`. So a record names the voided answer or the held call that it follows, also where a stop or the end of a run lies between the two. Null when there was no ask before this one, when that one ended in another way, and when it has no public record |
 | `prompt` | `file`, `version` and `sha256` of the prompt |
 | `settings` | `model`, `effort`, `mostOutput` and `mostSearches`: the model that was asked, and how |
 | `input` | `version`, and the whole `text` that stood after the prompt |
-| `tries` | one row for each call, one or two |
-| `notAgain` | why no second call was made where one was due: `started` for a game that had started, `secret` for a request that would have held a key, `failed` for a request that could not be made. Otherwise null, also where the one call did not reach the model: the second one is then left for a later run |
+| `tries` | one row for each call, one or two. None, with `cap` in `notAgain` and with it alone, for an ask that was held back until its game had started |
+| `notAgain` | why no second call was made where one was due: `started` for a game that had started, `secret` for a request that would have held a key, `failed` for a request that could not be made, `cap` where [the cap on what a day's asks cost](ASK.md) held the call back. Otherwise null, also where the one call did not reach the model: the second one is then left for a later run, and also where the number had become too old by the time that the call could go out: the market is then asked anew |
 | `stoppedBefore` | the time of each earlier call for this market that was stopped before its end. It may have been paid for |
 | `answer` | `version`, and `said`: the whole answer that passed the check, its facts with its pick, or null |
 | `cost` | `usd`: the sum of every try, or null when the cost of one is not known |
@@ -67,12 +68,16 @@ Each row of `tries` has:
 | `searched` | one row for each search, in their order, as [below](#what-the-model-searched) |
 | `again` | the read of the board after the call, as [below](#the-read-after-a-call) |
 
+**`cap` says what was so when the record was written.** A call that was held back can still go out later, once there is
+room and while the game has not started. The record of that ask then names this one in `after`. A record with no try is the
+last one of its market: its game had started by then. Its `said` is null and its `usd` is 0.
+
 **The dollars are our own sum.** `usd` is worked out here, from the counts and the published price beside it. It is not
 the provider's bill.
 
 ## The read after a call
 
-**An answer is a pick only where `again.end` of the last try is `stood`.** With any other end `answer.said` is no pick,
+**An answer is a pick only where `again.end` of the last try is `stood`.** With any other end, or with no try, `answer.said` is no pick,
 whoever reads it, and no entry can be made of it.
 
 | Field | What it holds |
