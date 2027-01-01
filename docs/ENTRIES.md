@@ -40,6 +40,9 @@ or of one address, never count at one block: such a list is refused whole, and n
 An entry's `author` is the address of the row that counts at the block of its read. An entrant with no such row gets no
 entry.
 
+Every entrant that this list has or gains is Ospex's own: the six baselines, each model's two entrants, and `vince`. This
+line holds for each of them: "Answered for by: Ospex's operator".
+
 ## The rules
 
 `yarn -s picks --game <id>` and `yarn -s picks --every-open-game` write the entries of the six rules: [`PICKS.md`](PICKS.md).
