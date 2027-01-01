@@ -14,7 +14,6 @@ import { hasAnswer, hasMoved, isEndOf, picksIn, publicName, publicRecords, readP
 import { timeUp } from './runClock.js';
 import {
   argvOf,
-  ask,
   CANADIENS,
   countFile,
   KEYS,
@@ -26,12 +25,13 @@ import {
   publicIn,
   scored,
   SEARCH,
+  startBy,
   streamOf,
   USED,
   type AskEnd,
   type Sent,
 } from './testFixtures/askBench.js';
-import { answerTo, faulted, NO_NUMBER, numberIn, Scene, type Board, type Turn } from './testFixtures/askScene.js';
+import { answerTo, faulted, NO_NUMBER, numberIn, Scene, STARTS, type Board, type Turn } from './testFixtures/askScene.js';
 import { Bench, CAPTURED_AT_MS, changeNumbers, ended, HOUR, MINUTE, SECOND, until } from './testFixtures/picksBench.js';
 import { failsAt, stoppedAt } from './testFixtures/stoppedAt.js';
 
@@ -112,7 +112,7 @@ const pausesOn = (scene: Scene) => async (ms: number): Promise<void> => {
   await new Promise((resolve) => setImmediate(resolve));
 };
 
-/** One run of `ask` on a scene, whose calls take no time unless `thinks` lets some pass. */
+/** One run on a scene, of `ask` with the flags of `extra` and with none one that is no trial. Its calls take no time unless `thinks` lets some pass. */
 async function run(scene: Scene, { entrant = SEARCH, game = PISTONS, extra = [], cap = STANDING_CAP, capText, costs, thinks, gives, over = {} }: Asked = {}): Promise<Run> {
   const { call, sent } = provider('');
   const world = {
@@ -131,7 +131,7 @@ async function run(scene: Scene, { entrant = SEARCH, game = PISTONS, extra = [],
     },
     ...over,
   };
-  return { ...(await ask(scene.bench, argvOf(game, entrant, ...extra), world)), sent };
+  return { ...(await startBy(extra)(scene.bench, argvOf(game, entrant, ...extra), world)), sent };
 }
 
 /** Runs a case on a board that has the total alone of each game that the cases ask about. */
@@ -1214,26 +1214,29 @@ const LATER_RUNS: Record<string, { then: (scene: Scene) => void; sent: number; w
   },
 };
 for (const [name, { then, sent, waits }] of Object.entries(LATER_RUNS)) {
-  test(`what is said of a trip and could not be written before midnight is said once by a later run that holds nothing, as past: ${name}`, () =>
-    useTotals(async (scene) => {
-      for (const game of [PISTONS, CANADIENS]) startsLater(scene, game, A_DAY);
-      await spends(scene, 19_930 * CENT);
-      const next = dollars(await firstReserve({}, (other) => startsLater(other, PISTONS, A_DAY)));
-      await run(scene, { over: NO_SCREEN });
-      scene.passes(TO_LATE_EVENING + OVER_MIDNIGHT);
-      then(scene);
-      const later = await run(scene, { entrant: PLAIN, costs: LITTLE });
-      const words = [
-        `The cap on what a day's asks cost was reached. On Sun 12/27, 1:32 PM ET the day stood at $199.30 of $200.00, and the next call could cost ${next}. Sun 12/27 stands at $199.30 of $200.00 now.`,
-        partsWords('$199.30', '$0.00', '0 calls'),
-        ...waits,
-        RESUMES,
-      ];
-      assert.deepEqual([later.sent.length, later.err.filter((line) => words.includes(line))], [sent, words]);
-      assert.equal(later.err.some((line) => line.includes('raise-day-cap')), false);
-      scene.blocked = null;
-      assert.deepEqual((await run(scene, { costs: LITTLE })).err.filter((line) => words.includes(line)), []);
-    }));
+  test(`what is said of a trip and could not be written before midnight is said once by a later run that holds nothing, as past: ${name}`, async () => {
+    for (const { folder, extra } of STARTS) {
+      await useTotals(async (scene) => {
+        for (const game of [PISTONS, CANADIENS]) startsLater(scene, game, A_DAY);
+        await spends(scene, 19_930 * CENT);
+        const next = dollars(await firstReserve({}, (other) => startsLater(other, PISTONS, A_DAY)));
+        await run(scene, { over: NO_SCREEN });
+        scene.passes(TO_LATE_EVENING + OVER_MIDNIGHT);
+        then(scene);
+        const later = await run(scene, { entrant: PLAIN, costs: LITTLE, extra });
+        const words = [
+          `The cap on what a day's asks cost was reached. On Sun 12/27, 1:32 PM ET the day stood at $199.30 of $200.00, and the next call could cost ${next}. Sun 12/27 stands at $199.30 of $200.00 now.`,
+          partsWords('$199.30', '$0.00', '0 calls'),
+          ...waits,
+          RESUMES,
+        ];
+        assert.deepEqual([later.sent.length, later.err.filter((line) => words.includes(line))], [sent, words], folder);
+        assert.equal(later.err.some((line) => line.includes('raise-day-cap')), false, folder);
+        scene.blocked = null;
+        assert.deepEqual((await run(scene, { costs: LITTLE })).err.filter((line) => words.includes(line)), [], folder);
+      });
+    }
+  });
 }
 
 test('an ask that was newly held and could not be said before midnight is said once by a later run that holds nothing', () =>

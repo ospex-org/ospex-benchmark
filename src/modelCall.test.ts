@@ -27,7 +27,7 @@ Object.assign(https, {
 });
 syncBuiltinESMExports();
 const { callProvider, callThrough } = await import('./modelCall.js');
-const { argvOf, askFirst, filesUnder, PISTONS, scored, SPREAD_ANSWER, streamOf } = await import('./testFixtures/askBench.js');
+const { argvOf, filesUnder, keepFirst, PISTONS, scored, SPREAD_ANSWER, streamOf } = await import('./testFixtures/askBench.js');
 const { Bench } = await import('./testFixtures/picksBench.js');
 
 interface Got {
@@ -259,7 +259,7 @@ test('never an ask with no record over a body that is too long: the try is kept 
     },
     (port, got) =>
       Bench.use(async (bench) => {
-        const { code, out, err } = await askFirst(bench, argvOf(PISTONS), { ...scored(bench), call: through(port) });
+        const { code, out, err } = await keepFirst(bench, argvOf(PISTONS), { ...scored(bench), call: through(port) });
         const why = `the call broke off: ${tooLong()}`;
         assert.deepEqual([code, err], [0, [`Try 1 on the spread gave no answer: ${why}.`]]);
         assert.deepEqual([got.length, got[1]?.body], [2, got[0]?.body]);

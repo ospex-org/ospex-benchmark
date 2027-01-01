@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { type Came } from '../modelCall.js';
 import { timeUp } from '../runClock.js';
 import { type MarketKey } from '../types.js';
-import { argvOf, ask, CANADIENS, CANADIENS_ANSWER, countFile, marketsAsked, PISTONS, PISTONS_ANSWER, provider, publicIn, readJson, scored, SEARCH, type AskEnd, type Sent } from './askBench.js';
+import { argvOf, CANADIENS, CANADIENS_ANSWER, countFile, filesUnder, marketsAsked, PISTONS, PISTONS_ANSWER, provider, publicIn, readJson, scored, SEARCH, startBy, type AskEnd, type Sent } from './askBench.js';
 import { Bench, CAPTURED_AT_MS, capturedBoard, changeNumbers, fetchGameAt, listedGame, MINUTE, numbersOf, SECOND, type Listing } from './picksBench.js';
 import { stoppedAt } from './stoppedAt.js';
 
@@ -157,10 +157,10 @@ export class Scene {
     return market === 'moneyline' ? { price } : { line: { away: number.awayLine, home: number.homeLine }, price };
   }
 
-  /** One run of `ask`, whose every call takes a minute. */
+  /** One run whose every call takes a minute: of `ask` with the flags that are given, and with none a run that is no trial. */
   async ask(game: string, { thinks, gives }: Model = {}, ...extra: string[]): Promise<Run> {
     const { call, sent } = provider('');
-    const end = await ask(this.bench, argvOf(game, SEARCH, ...extra), {
+    const end = await startBy(extra)(this.bench, argvOf(game, SEARCH, ...extra), {
       ...this.world,
       clock: () => this.bench.clock(),
       count: timeUp,
@@ -187,12 +187,21 @@ export class Scene {
     return text === undefined ? null : JSON.parse(text);
   }
 
+  /** The markets of the one game that was asked that have a kept answer in a folder. */
+  keptMarkets(folder: string): string[] {
+    const names = filesUnder(this.bench).filter((path) => dirname(path) === folder && path.endsWith('.json')).map((path) => basename(path));
+    return names.map((name) => name.split('.')[2] ?? assert.fail(name));
+  }
+
   /** The file of a market's calls while an answer in it has no end yet, or null. */
-  waiting(game: string, market: string): string | null {
-    const path = countFile(this.bench, market, { game });
+  waiting(game: string, market: string, folder = 'answers'): string | null {
+    const path = countFile(this.bench, market, { game, folder });
     return existsSync(path) && readJson(path)['came'] !== null ? readFileSync(path, 'utf8') : null;
   }
 }
+
+/** The two ways in which a run starts, by the flags of a case and the folder that the run keeps its files in: one that is no trial, and the command, whose run is one. */
+export const STARTS = [{ folder: 'answers', extra: [] }, { folder: 'trials', extra: ['--trial'] }] as const;
 
 export type Move = (number: Record<string, number>) => Fields;
 export const more = (name: string, by = 1): Move => ({ [name]: was = 0 }) => ({ [name]: was + by });
@@ -213,7 +222,7 @@ export const numberIn = ({ line, price }: Shown): Shown => ({ ...(line === undef
 export const callsOn = ({ sent }: Run, market: string): number => sent.filter((each) => marketsAsked(each).includes(market)).length;
 
 /** Stops a run at each step in turn, with a new bench for each, and hands on what the stopped run left. The first run that is not stopped ends it. */
-export async function atEachStop(model: (scene: Scene) => Model, then: (scene: Scene, stop: { place: string; calls: number }) => Promise<void>): Promise<number> {
+export async function atEachStop(model: (scene: Scene) => Model, then: (scene: Scene, stop: { place: string; calls: number }) => Promise<void>, extra: readonly string[] = []): Promise<number> {
   let isStopped = true;
   let steps = 0;
   while (isStopped) {
@@ -229,7 +238,7 @@ export async function atEachStop(model: (scene: Scene) => Model, then: (scene: S
         },
         ...(gives === undefined ? {} : { gives }),
       };
-      isStopped = await stoppedAt(steps, () => scene.ask(PISTONS, counted));
+      isStopped = await stoppedAt(steps, () => scene.ask(PISTONS, counted, ...extra));
       await then(scene, { place: `stopped at step ${steps}`, calls });
     });
   }

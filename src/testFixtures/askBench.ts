@@ -1,16 +1,29 @@
+import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runAsk, type AskWorld } from '../askMain.js';
+import { agentsHome, askFolder, HOME_NOT_THERE } from '../agentsHome.js';
+import { takeLock } from '../askLock.js';
+import { askWhileLeft, mend, runAsk, type AskWorld } from '../askMain.js';
+import { endEarlier, type AskedPlace, type MarketEnd } from '../askMarket.js';
 import { DAY_CAP_FILE } from '../dayCap.js';
+import { dayPurse } from '../dayPurse.js';
 import { ENTRANTS_FILE, type EntrantRow } from '../entrants.js';
+import { NotAsked } from '../gameInput.js';
 import type { FileLock } from '../kernelGuard.js';
-import { PROVIDER_KEY_VARS } from '../config.js';
+import { describeErrorWithStack, envValue, PROVIDER_KEY_VARS } from '../config.js';
 import type { ModelRequest } from '../ask.js';
+import { callsLeft } from '../marketFile.js';
 import { PROVIDER, type Call, type Came } from '../modelCall.js';
 import { readPrices } from '../modelCost.js';
 import { MODELS } from '../modelEntrants.js';
 import type { BodyRead } from '../modelTurn.js';
+import { marketsOf } from '../pickName.js';
+import { plannedGame, type Listed } from '../plannedGame.js';
+import { readPrompt } from '../promptFile.js';
+import { marketSchema } from '../publicBoard.js';
+import { runClock } from '../runClock.js';
+import type { MarketKey } from '../types.js';
 import { CAPTURED_AT_MS, changeNumbers, type Bench } from './picksBench.js';
 
 export const SEARCH = 'claude-opus-5-6-search';
@@ -243,18 +256,21 @@ export const countFile = (bench: Bench, market: string, { game = PISTONS, entran
 /** Takes away the files that have the counts of the trials, as one does by hand to start them over. */
 export const startOver = (bench: Bench): void => rmSync(join(bench.home, 'trials', 'locks'), { recursive: true, force: true });
 
-/** Takes away all that the scored asks left, for a case that asks anew. */
+/** Takes away all that the asks left that are no trial, for a case that asks anew. */
 export const forget = (bench: Bench): void => rmSync(join(bench.home, 'answers'), { recursive: true, force: true });
 
 /** The files that an ask in this process holds now. */
 const HELD = new Set<string>();
 
+/** One run on a bench's board, by the game and the entrant that its flags name: of `ask`, or of what keeps an answer as a pick. */
+export type Start = (bench: Bench, argv: string[], over?: Partial<AskWorld>) => Promise<AskEnd>;
+
 /**
- * One ask in this process, on a bench's board, with a made-up key. A call fails the case unless `over` gives a
+ * One run in this process, on a bench's board, with a made-up key. A call fails the case unless `over` gives a
  * stand-in, and its count goes with its clock unless `over` has another. Its end drops the locks that it took, as the
  * end of a process does.
  */
-export async function ask(bench: Bench, argv: string[], over: Partial<AskWorld> = {}): Promise<AskEnd> {
+async function started(run: (world: AskWorld) => Promise<number>, bench: Bench, over: Partial<AskWorld>): Promise<AskEnd> {
   const out: string[] = [];
   const err: string[] = [];
   const mine: string[] = [];
@@ -286,21 +302,97 @@ export async function ask(bench: Bench, argv: string[], over: Partial<AskWorld> 
   const { environment } = bench;
   bench.environment = { [PROVIDER.keyName]: KEYS[PROVIDER.keyName], ...environment };
   try {
-    return await bench.within(async () => ({ code: await runAsk(argv, world), out, err }));
+    return await bench.within(async () => ({ code: await run(world), out, err }));
   } finally {
     bench.environment = environment;
     for (const path of mine) HELD.delete(path);
   }
 }
 
-/** One ask of the first market of a game alone, its spread or its moneyline: the board has no number for its total. What is said of the total is left out. */
-export async function askFirst(bench: Bench, argv: string[], over: Partial<AskWorld> = {}): Promise<AskEnd> {
-  changeNumbers(bench, argv[argv.indexOf('--game') + 1] ?? '', ['total'], { overOddsAmerican: null });
-  const { code, out, err } = await ask(bench, argv, over);
-  return { code, out, err: err.filter((line) => !line.startsWith('The total is not asked: ')) };
+/** One run of the command `ask`, which is a trial. */
+export const ask: Start = (bench, argv, over = {}) => started((world) => runAsk(argv, world), bench, over);
+
+/** One run that is no trial. It enters the path that keeps an answer as a pick where the pass does. */
+export const keep: Start = (bench, argv, over = {}) => started((world) => keepMarkets(argv, world), bench, over);
+
+/** What runs with these flags: the command `ask` where there is one, and where there is none a run that is no trial. */
+export const startBy = (flags: readonly string[]): Start => (flags.length === 0 ? keep : ask);
+
+const flagIn = (argv: readonly string[], name: string): string => argv[argv.indexOf(name) + 1] ?? assert.fail(name);
+
+/**
+ * What stands for the pass in the cases, for one entrant and one game. It ends what an earlier run left, has `mend` make
+ * what is missing, and gives each market to `askWhileLeft`, with a plan that is no trial. Its exit code is 0 when each
+ * market that was asked got its kept answer and its entry.
+ */
+async function keepMarkets(argv: readonly string[], outside: AskWorld): Promise<number> {
+  const game = flagIn(argv, '--game');
+  const entrant = flagIn(argv, '--entrant');
+  const model = outside.models.find((each) => each.entrant === entrant) ?? assert.fail(entrant);
+  const plan = { game, entrant: model, prompt: readPrompt(outside.prompts, model.prompt), trial: false, show: false };
+  const home = agentsHome() ?? assert.fail(HOME_NOT_THERE);
+  const key = envValue(PROVIDER.keyName) ?? assert.fail(PROVIDER.keyName);
+  const timed = { ...outside, ...runClock(outside) };
+  const world = { ...timed, purse: dayPurse(home, timed) };
+  const ends = new Map<MarketKey, MarketEnd>();
+  const failed = new Set<MarketKey>();
+  const say = (error: unknown): void => world.err(error instanceof NotAsked ? error.message : describeErrorWithStack(error));
+  const endBy = async (market: MarketKey, step: () => Promise<MarketEnd | null>): Promise<void> => {
+    try {
+      const end = await step();
+      if (end !== null) ends.set(market, end);
+    } catch (error) {
+      say(error);
+      failed.add(market);
+    }
+  };
+
+  const askEach = async (placeOf: (market: MarketKey) => AskedPlace): Promise<void> => {
+    const listed = await world.read(game);
+    for (const market of marketSchema.options) await endBy(market, async () => endEarlier(placeOf(market), listed, world));
+    const planned = typeof listed === 'string' ? listed : plannedGame(listed.game, listed.block, world.clock());
+    if (typeof planned === 'string') throw new NotAsked(planned);
+    mend(home, entrant, planned, world);
+    let next: Listed | null = listed;
+    for (const market of marketsOf(planned.league).filter((each) => !failed.has(each))) {
+      const place = placeOf(market);
+      await endBy(market, async () => {
+        if (callsLeft(place.file.read()) === 0) return null;
+        const read = next ?? (await world.read(game));
+        next = null;
+        return askWhileLeft(plan, place, read, key, world);
+      });
+    }
+  };
+
+  try {
+    const lock = takeLock(home, askFolder(home, plan.trial), { entrant, game }, world);
+    try {
+      await askEach((market) => ({ home, trial: plan.trial, entrant, game, market, file: lock.fileOf(market) }));
+    } finally {
+      await world.purse.end().catch(say);
+    }
+  } catch (error) {
+    if (!(error instanceof NotAsked)) throw error;
+    world.err(error.message);
+    return 1;
+  }
+  return failed.size === 0 && ends.size > 0 && [...ends.values()].every(({ isKept }) => isKept) ? 0 : 1;
 }
 
-/** The models' entrants as they would be with a prompt that is no draft, a folder that holds it, and a list that they stand in. */
+/** A run of the first market of a game alone, its spread or its moneyline: the board has no number for its total. What is said of the total is left out. */
+const ofTheFirst = (start: Start): Start => async (bench, argv, over) => {
+  changeNumbers(bench, flagIn(argv, '--game'), ['total'], { overOddsAmerican: null });
+  const { code, out, err } = await start(bench, argv, over);
+  return { code, out, err: err.filter((line) => !line.startsWith('The total is not asked: ')) };
+};
+export const askFirst = ofTheFirst(ask);
+export const keepFirst = ofTheFirst(keep);
+
+/** The models' entrants with the last draft of each prompt, as they were before its version 1. */
+export const DRAFTED: Pick<AskWorld, 'models'> = { models: MODELS.map((model) => ({ ...model, prompt: model.prompt.replace('-v1.', '-draft-3.') })) };
+
+/** The models' entrants with a made-up prompt that is no draft, a folder that holds it, and a list that they stand in. */
 export function scored(bench: Bench, rows = MODEL_ROWS): Pick<AskWorld, 'models' | 'prompts' | 'entrants'> {
   const prompts = join(bench.root, 'prompts');
   mkdirSync(prompts, { recursive: true });

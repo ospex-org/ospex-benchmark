@@ -14,6 +14,7 @@ import {
   countFile,
   filesUnder,
   forget,
+  keep,
   KEYS,
   PISTONS,
   PISTONS_ANSWER,
@@ -44,7 +45,7 @@ const stoppedAt = (...times: number[]): unknown => times.map((at) => ({ at: new 
 
 /** An ask that is stopped while its model is asked, once for each market. */
 async function stop(bench: Bench, at: number): Promise<void> {
-  const { code, out, err } = await ask(bench, argvOf(PISTONS), { ...scored(bench), clock: () => at, call: () => Promise.reject(new Error('stopped here')) });
+  const { code, out, err } = await keep(bench, argvOf(PISTONS), { ...scored(bench), clock: () => at, call: () => Promise.reject(new Error('stopped here')) });
   assert.deepEqual([code, out, err.map((line) => line.includes('stopped here'))], [1, [], [true, true]]);
 }
 
@@ -54,10 +55,10 @@ test('never two asks of one entrant and one game at once: the second makes no ca
     const { call, sent } = provider(PISTONS_ANSWER);
     let answerNow = (): void => undefined;
     const waits = new Promise<void>((resolve) => (answerNow = resolve));
-    const first = ask(bench, argvOf(PISTONS), { ...over, call: (...args) => waits.then(() => call(...args)) });
-    assert.deepEqual(await ask(bench, argvOf(PISTONS), over), { code: 1, out: [], err: [RUNNING] });
-    assert.equal((await ask(bench, argvOf(PISTONS, PLAIN), { ...over, call: provider(PISTONS_ANSWER).call })).code, 0);
-    assert.equal((await ask(bench, argvOf(CANADIENS), { ...over, call: provider(CANADIENS_ANSWER).call })).code, 0);
+    const first = keep(bench, argvOf(PISTONS), { ...over, call: (...args) => waits.then(() => call(...args)) });
+    assert.deepEqual(await keep(bench, argvOf(PISTONS), over), { code: 1, out: [], err: [RUNNING] });
+    assert.equal((await keep(bench, argvOf(PISTONS, PLAIN), { ...over, call: provider(PISTONS_ANSWER).call })).code, 0);
+    assert.equal((await keep(bench, argvOf(CANADIENS), { ...over, call: provider(CANADIENS_ANSWER).call })).code, 0);
     answerNow();
     assert.deepEqual([(await first).code, sent.length], [0, 2]);
   }));
@@ -69,7 +70,7 @@ test('an ask that was stopped does not stop the next one, whose record tells of 
     assert.deepEqual(filesUnder(bench), []);
     const told = stoppedAt(CAPTURED_AT_MS);
     for (const at of [2000, 3000]) {
-      assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), call, clock: () => CAPTURED_AT_MS + at })).code, 1);
+      assert.equal((await keep(bench, argvOf(PISTONS), { ...scored(bench), call, clock: () => CAPTURED_AT_MS + at })).code, 1);
       assert.deepEqual([sent.length, toldIn(bench, 'answers')], [MARKETS.length, { spread: told, total: told }]);
     }
   }));
@@ -78,7 +79,7 @@ test('never a call after two that were stopped: each market is closed, a line sa
   Bench.use(async (bench) => {
     await stop(bench, CAPTURED_AT_MS);
     await stop(bench, CAPTURED_AT_MS + 1000);
-    const end = await ask(bench, argvOf(PISTONS), { ...scored(bench), clock: () => CAPTURED_AT_MS + 2000 });
+    const end = await keep(bench, argvOf(PISTONS), { ...scored(bench), clock: () => CAPTURED_AT_MS + 2000 });
     assert.deepEqual(end, { code: 1, out: [], err: MARKETS.map((market) => closing(market)) });
     assert.deepEqual(filesUnder(bench), []);
     const times = [CAPTURED_AT_MS, CAPTURED_AT_MS + 1000].map((at) => new Date(at).toISOString());
@@ -88,13 +89,13 @@ test('never a call after two that were stopped: each market is closed, a line sa
 test('an ask that is not made is told of by no record, and what was stopped before it still is', () =>
   Bench.use(async (bench) => {
     const isNotMade = async (): Promise<void> => {
-      const { code, out, err } = await ask(bench, argvOf(PISTONS), scored(bench, []));
-      assert.deepEqual([code, out, err.map((line) => line.includes('is not in the list of entrants'))], [1, [], [true]]);
+      const { code, out, err } = await keep(bench, argvOf(PISTONS), scored(bench, []));
+      assert.deepEqual([code, out, err.map((line) => line.includes('is not in the list of entrants'))], [1, [], [true, true]]);
     };
     await isNotMade();
     await stop(bench, CAPTURED_AT_MS);
     await isNotMade();
-    assert.equal((await ask(bench, argvOf(PISTONS), { ...scored(bench), call: provider(PISTONS_ANSWER).call })).code, 0);
+    assert.equal((await keep(bench, argvOf(PISTONS), { ...scored(bench), call: provider(PISTONS_ANSWER).call })).code, 0);
     assert.deepEqual(toldIn(bench, 'answers'), { spread: stoppedAt(CAPTURED_AT_MS), total: stoppedAt(CAPTURED_AT_MS) });
   }));
 
@@ -103,7 +104,7 @@ test('two asks at once after one that was stopped: one goes on and tells of it, 
     const { call, sent } = provider(PISTONS_ANSWER);
     const over = { ...scored(bench), call };
     await stop(bench, CAPTURED_AT_MS);
-    const ends = await Promise.all([ask(bench, argvOf(PISTONS), over), ask(bench, argvOf(PISTONS), over)]);
+    const ends = await Promise.all([keep(bench, argvOf(PISTONS), over), keep(bench, argvOf(PISTONS), over)]);
     assert.deepEqual([ends.map(({ code }) => code).sort(), ends.flatMap(({ err }) => err), sent.length], [[0, 1], [RUNNING], 2]);
     assert.deepEqual(toldIn(bench, 'answers'), { spread: stoppedAt(CAPTURED_AT_MS), total: stoppedAt(CAPTURED_AT_MS) });
   }));
@@ -129,7 +130,7 @@ test('never a call when the file of the calls cannot be read: it stays as it was
       for (const file of files) writeFileSync(file, text);
       const aside = files.map((file) => `${file}.${sha256Hex(text)}.aside`);
       const err = MARKETS.flatMap((market, index) => [closing(market, CLOSED_BY.notRead), `The file of the ${market} that cannot be used is kept as ${relative(bench.home, aside[index] ?? '')}.`]);
-      assert.deepEqual(await ask(bench, argvOf(PISTONS), scored(bench)), { code: 1, out: [], err }, text);
+      assert.deepEqual(await keep(bench, argvOf(PISTONS), scored(bench)), { code: 1, out: [], err }, text);
       for (const file of aside) assert.equal(readFileSync(file, 'utf8'), text);
       for (const file of files) assert.deepEqual(readJson(file)['closed'], { how: 'no pick', why: 'count not read' }, text);
     }
@@ -140,7 +141,7 @@ test('never a call where what has the name of that file cannot be opened: a line
     const files = MARKETS.map((market) => countFile(bench, market));
     for (const file of files) mkdirSync(file, { recursive: true });
     const err = files.map((file) => `The file ${relative(bench.home, file)} cannot be read.`);
-    assert.deepEqual(await ask(bench, argvOf(PISTONS), scored(bench)), { code: 1, out: [], err });
+    assert.deepEqual(await keep(bench, argvOf(PISTONS), scored(bench)), { code: 1, out: [], err });
     for (const file of files) assert.deepEqual(readdirSync(file), []);
   }));
 

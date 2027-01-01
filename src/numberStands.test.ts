@@ -41,6 +41,7 @@ import {
   faulted,
   NO_NUMBER,
   Scene,
+  STARTS,
   MOVES,
   lastRead,
   numberIn,
@@ -106,15 +107,19 @@ const TROUBLES: Record<string, (scene: Scene, market: MarketKey) => Model> = {
 for (const [name, trouble] of Object.entries(TROUBLES)) {
   test(`never a market held back by the other one of its game: ${name}`, async () => {
     for (const [market, other] of [['spread', 'total'], ['total', 'spread']] as const) {
-      await Scene.use(async (scene) => {
-        const { thinks, gives } = trouble(scene, market);
-        const isIts = ({ markets }: Turn): boolean => markets.includes(market);
-        const { code } = await scene.ask(PISTONS, {
-          thinks: (turn) => (isIts(turn) ? thinks?.(turn) : undefined),
-          gives: (turn) => (isIts(turn) ? gives?.(turn) : undefined),
+      for (const { folder, extra } of STARTS) {
+        await Scene.use(async (scene) => {
+          const { thinks, gives } = trouble(scene, market);
+          const isIts = ({ markets }: Turn): boolean => markets.includes(market);
+          const model: Model = {
+            thinks: (turn) => (isIts(turn) ? thinks?.(turn) : undefined),
+            gives: (turn) => (isIts(turn) ? gives?.(turn) : undefined),
+          };
+          const { code } = await scene.ask(PISTONS, model, ...extra);
+          const entries = folder === 'answers' ? [`${SEARCH}.${PISTONS}.${other}.entry`] : [];
+          assert.deepEqual([code, Object.keys(scene.bench.entries()), scene.keptMarkets(folder)], [1, entries, [other]], `${folder}, ${market}`);
         });
-        assert.deepEqual([code, Object.keys(scene.bench.entries())], [1, [`${SEARCH}.${PISTONS}.${other}.entry`]], market);
-      });
+      }
     }
   });
 }
@@ -459,27 +464,30 @@ const CLOCKS_OF_A_RUN: Record<string, readonly [number, number, number]> = {
   'a clock that is set back an hour between the read and the call': [0, -HOUR, -HOUR],
 };
 for (const [name, [atTheStart, afterTheRead, afterTheAnswer]] of Object.entries(CLOCKS_OF_A_RUN)) {
-  test(`never a moved number that passes by an old copy of the board, in this run or a later one: the answer waits until the board is read as it is: ${name}`, () =>
-    Scene.use(async (scene) => {
-      scene.skew = atTheStart;
-      scene.only(PISTONS, 'total');
-      let copy: Board | undefined;
-      scene.blocked = (board) => (copy ??= board);
-      scene.atRead = () => (scene.skew = afterTheRead);
-      const thinks = (): void => {
-        scene.atRead = () => undefined;
-        scene.skew = afterTheAnswer;
-        scene.passes(3 * MINUTE);
-        scene.moves(PISTONS, 'total');
-      };
-      const first = await scene.ask(PISTONS, { thinks });
-      const second = await scene.ask(PISTONS);
-      assert.deepEqual([first.code, first.sent.length, second.code, second.sent.length, scene.records(), scene.bench.entries()], [1, 1, 1, 0, [], {}]);
-      scene.blocked = null;
-      const { code, sent } = await scene.ask(PISTONS);
-      assert.deepEqual([code, sent.length, scene.records().map((record) => lastRead(record).end)], [0, 1, ['moved', 'stood']]);
-      assert.deepEqual(numberIn(scene.entry(PISTONS, 'total') ?? {}), scene.shown(PISTONS, 'total'));
-    }));
+  test(`never a moved number that passes by an old copy of the board, in this run or a later one: the answer waits until the board is read as it is: ${name}`, async () => {
+    for (const { folder, extra } of STARTS) {
+      await Scene.use(async (scene) => {
+        scene.skew = atTheStart;
+        scene.only(PISTONS, 'total');
+        let copy: Board | undefined;
+        scene.blocked = (board) => (copy ??= board);
+        scene.atRead = () => (scene.skew = afterTheRead);
+        const thinks = (): void => {
+          scene.atRead = () => undefined;
+          scene.skew = afterTheAnswer;
+          scene.passes(3 * MINUTE);
+          scene.moves(PISTONS, 'total');
+        };
+        const first = await scene.ask(PISTONS, { thinks }, ...extra);
+        const second = await scene.ask(PISTONS, {}, ...extra);
+        assert.deepEqual([first.code, first.sent.length, second.code, second.sent.length, scene.records(folder), scene.bench.entries()], [1, 1, 1, 0, [], {}], folder);
+        scene.blocked = null;
+        const { code, sent } = await scene.ask(PISTONS, {}, ...extra);
+        assert.deepEqual([code, sent.length, scene.records(folder).map((record) => lastRead(record).end), scene.keptMarkets(folder)], [0, 1, ['moved', 'stood'], ['total']], folder);
+        if (folder === 'answers') assert.deepEqual(numberIn(scene.entry(PISTONS, 'total') ?? {}), scene.shown(PISTONS, 'total'));
+      });
+    }
+  });
 }
 
 test("never a call on an old copy of the board for a game's second market, where the clock is set back while the model answers on the first", () =>

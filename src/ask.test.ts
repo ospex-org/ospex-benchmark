@@ -11,7 +11,27 @@ import { MODELS } from './modelEntrants.js';
 import { fairChances } from './odds.js';
 import { readPrompt } from './promptFile.js';
 import type { BoardBlock, BoardGame } from './publicBoard.js';
-import { ask, EACH_STRUCK_OUT, EVERY_KEY, KEYS, PART_OF_A_KEY, PLAIN, PROMPTS, scored, SEARCH, startEscaped, STRUCK_OUT, type AskEnd } from './testFixtures/askBench.js';
+import {
+  argvOf,
+  ask,
+  DRAFTED,
+  EACH_STRUCK_OUT,
+  EVERY_KEY,
+  forget,
+  keep,
+  KEYS,
+  marketsAsked,
+  PART_OF_A_KEY,
+  PISTONS_ANSWER,
+  PLAIN,
+  PROMPTS,
+  provider,
+  scored,
+  SEARCH,
+  startEscaped,
+  STRUCK_OUT,
+  type AskEnd,
+} from './testFixtures/askBench.js';
 import { pathsUsed } from './testFixtures/pathsUsed.js';
 import {
   Bench,
@@ -150,9 +170,14 @@ type Numbers = Record<string, unknown>;
 
 const secondsOf = (time: string): string => String(Date.parse(time) / 1000);
 
+const FULL_SHA256 = '9db67754a4bb941ae4c3f6e85113be4fadd54ca6bb4ca1be2a8294e0d673eb48';
+const PLAIN_SHA256 = '5df3f4c0057828cba56f7e6e9e4fe1670ddbe76e80f9a742fabbabce7ea961dc';
+/** Each prompt file by its SHA-256. Version 1 of each prompt has the bytes of its draft 3. */
 const SHA256 = {
-  'full-draft-3.txt': '9db67754a4bb941ae4c3f6e85113be4fadd54ca6bb4ca1be2a8294e0d673eb48',
-  'plain-draft-3.txt': '5df3f4c0057828cba56f7e6e9e4fe1670ddbe76e80f9a742fabbabce7ea961dc',
+  'full-draft-3.txt': FULL_SHA256,
+  'full-v1.txt': FULL_SHA256,
+  'plain-draft-3.txt': PLAIN_SHA256,
+  'plain-v1.txt': PLAIN_SHA256,
 };
 
 test('what is sent: the prompt by its name, version and SHA-256, the settings of the call, and the input of each market of an NBA game, whole', () =>
@@ -160,7 +185,7 @@ test('what is sent: the prompt by its name, version and SHA-256, the settings of
     const end = await show(bench, BLAZERS_AT_PISTONS);
     assert.deepEqual([end.code, end.err], [0, []]);
     assert.deepEqual(end.out, [
-      `prompt full-draft-3.txt, version draft-3, SHA-256 ${SHA256['full-draft-3.txt']}`,
+      `prompt full-v1.txt, version v1, SHA-256 ${SHA256['full-v1.txt']}`,
       'model claude-opus-5-6, effort medium, at most 32000 tokens out, search on, at most 5 times',
       ...Object.entries(PISTONS_INPUT.markets).map(([market, number]) => JSON.stringify({ ...PISTONS_INPUT, markets: { [market]: number } }, null, 2)),
     ]);
@@ -494,35 +519,37 @@ test("never another input from the same read: this machine's clock has no part i
 
 test('never a second ask for a market that has a kept answer: whatever that file holds, and only for its own entrant and game', () =>
   Bench.use(async (bench) => {
-    const over = scored(bench);
-    keepAnswer(bench, `${PLAIN}.769.spread`);
-    keepAnswer(bench, `${SEARCH}.770.spread`);
-    keepAnswer(bench, `${SEARCH}.769.moneyline`);
-    assert.deepEqual(marketsIn(await show(bench, BLAZERS_AT_PISTONS, SEARCH, over)), ['spread', 'total']);
-    keepAnswer(bench, `${SEARCH}.769.spread`, 'cut o');
-    const one = await show(bench, BLAZERS_AT_PISTONS, SEARCH, over);
-    assert.deepEqual([one.code, marketsIn(one), one.err], [0, ['total'], ['The spread is not asked: it has a kept answer.']]);
-    keepAnswer(bench, `${SEARCH}.769.total`);
-    const none = await show(bench, BLAZERS_AT_PISTONS, SEARCH, over);
-    assert.deepEqual([none.code, none.out, none.err.at(-1)], [1, [], 'No market of game 769 is left to ask.']);
+    const askedBeside = async (...names: [string, string?][]): Promise<[number, string[], string[]]> => {
+      forget(bench);
+      for (const [name, text] of names) keepAnswer(bench, name, text);
+      const { call, sent } = provider(PISTONS_ANSWER);
+      const { code, err } = await keep(bench, argvOf(BLAZERS_AT_PISTONS), { ...scored(bench), call });
+      return [code, sent.flatMap(marketsAsked), err];
+    };
+    const left = (market: string): string => `The ${market} is not asked: it has a kept answer.`;
+    const others: [string][] = [[`${PLAIN}.769.spread`], [`${SEARCH}.770.spread`], [`${SEARCH}.769.moneyline`]];
+    assert.deepEqual(await askedBeside(...others), [0, ['spread', 'total'], []]);
+    assert.deepEqual(await askedBeside(...others, [`${SEARCH}.769.spread`, 'cut o']), [0, ['total'], [left('spread')]]);
+    assert.deepEqual(await askedBeside(...others, [`${SEARCH}.769.spread`, 'cut o'], [`${SEARCH}.769.total`]), [1, [], [left('spread'), left('total')]]);
   }));
 
-test('a trial asks every market whose number is whole, and so does a draft: neither looks at the kept answers', () =>
+test('an ask that a person starts asks every market whose number is whole, with a version of its prompt or a draft, and with --trial or without: it never looks at the kept answers', () =>
   Bench.use(async (bench) => {
     for (const market of ['spread', 'total']) keepAnswer(bench, `${SEARCH}.769.${market}`);
     const argv = ['--game', BLAZERS_AT_PISTONS, '--entrant', SEARCH, '--show'];
-    const kept: Partial<AskWorld>[] = [scored(bench), {}];
-    for (const [over, extra] of [[kept[0], ['--trial']], [kept[1], []], [kept[1], ['--trial']]] as const) {
-      let end: AskEnd | undefined;
-      const used = await pathsUsed(bench.home, async () => {
-        end = await ask(bench, [...argv, ...extra], over);
-      });
-      assert.ok(end);
-      assert.deepEqual([end.code, marketsIn(end), used], [0, ['spread', 'total'], []]);
+    for (const over of [scored(bench), {}, DRAFTED]) {
+      for (const extra of [[], ['--trial']]) {
+        let end: AskEnd | undefined;
+        const used = await pathsUsed(bench.home, async () => {
+          end = await ask(bench, [...argv, ...extra], over);
+        });
+        assert.ok(end);
+        assert.deepEqual([end.code, marketsIn(end), used], [0, ['spread', 'total'], []]);
+      }
     }
   }));
 
-test("under the agents' home a run opens the folder of the kept answers and the entries alone, and writes nothing there or elsewhere", () =>
+test("under the agents' home --show opens nothing, and it writes nothing there or elsewhere. A run that keeps its answers as picks looks for the kept answers and the entries of its own markets, and opens no folder but those of the asks and the days", () =>
   Bench.use(async (bench) => {
     for (const folder of ['secrets', 'agents-keystores', `take-ospex-${SEARCH}`]) {
       mkdirSync(join(bench.home, folder));
@@ -532,18 +559,23 @@ test("under the agents' home a run opens the folder of the kept answers and the 
     const tree = (): string[] => readdirSync(bench.root, { recursive: true }).map(String).sort();
     const before = tree();
     const used = await pathsUsed(bench.home, () => show(bench, BLAZERS_AT_PISTONS, SEARCH, over));
-    assert.deepEqual(used, ['spread.entry', 'spread.json', 'total.entry', 'total.json'].map((name) => `answers/${SEARCH}.769.${name}`));
-    assert.deepEqual([tree(), bench.requests, bench.calls()], [before, ['nba'], []]);
+    assert.deepEqual([used, tree(), bench.requests, bench.calls()], [[], before, ['nba'], []]);
+    const stopped = { ...over, call: () => Promise.reject(new Error('stopped here')) };
+    const looked = await pathsUsed(bench.home, () => keep(bench, argvOf(BLAZERS_AT_PISTONS), stopped));
+    const ofPicks = ['spread.entry', 'spread.json', 'total.entry', 'total.json'].map((name) => `answers/${SEARCH}.769.${name}`);
+    assert.deepEqual(looked.filter((path) => /^answers\/[^/]+\.(entry|json)$/.test(path)), ofPicks);
+    assert.deepEqual(looked.filter((path) => !/^(answers|days|trials\/locks)(\/|$)/.test(path)), []);
   }));
 
-test('a prompt that is no draft needs the home folder, to know what is answered: without one it stops, and as a trial it does not', () =>
+test('--show needs no home folder, with a version of its prompt or a draft, and with --trial or without', () =>
   Bench.use(async (bench) => {
-    const over = scored(bench);
     bench.environment = { OSPEX_AGENTS_HOME: undefined };
-    const end = await show(bench, BLAZERS_AT_PISTONS, SEARCH, over);
-    assert.deepEqual(end, { code: 1, out: [], err: ['OSPEX_AGENTS_HOME must be the full path of a folder that is already there.'] });
-    assert.equal((await ask(bench, ['--game', BLAZERS_AT_PISTONS, '--entrant', SEARCH, '--show', '--trial'], over)).code, 0);
-    assert.equal((await show(bench, BLAZERS_AT_PISTONS)).code, 0);
+    for (const over of [scored(bench), {}, DRAFTED]) {
+      for (const extra of [[], ['--trial']]) {
+        const { code, err } = await ask(bench, ['--game', BLAZERS_AT_PISTONS, '--entrant', SEARCH, '--show', ...extra], over);
+        assert.deepEqual([code, err], [0, []]);
+      }
+    }
   }));
 
 test('a game that has started is not asked: not at its start, and still a second before it', () =>
@@ -660,19 +692,21 @@ test('never a prompt sent changed: its text is its bytes, its SHA-256 is of them
   }));
 
 test('the name of a prompt ends in its version: a draft says so, and any other name is refused before a file is opened', () => {
-  for (const { prompt } of MODELS) assert.deepEqual([readPrompt(PROMPTS, prompt).version, readPrompt(PROMPTS, prompt).isDraft], ['draft-3', true]);
+  for (const [models, expected] of [[MODELS, ['v1', false]], [DRAFTED.models, ['draft-3', true]]] as const) {
+    for (const { prompt } of models) assert.deepEqual([readPrompt(PROMPTS, prompt).version, readPrompt(PROMPTS, prompt).isDraft], expected, prompt);
+  }
   for (const name of ['full.txt', 'full-draft.txt', 'full-draft-1-v1.txt', 'full-v0.txt', 'full-v1.md', '../full-v1.txt', 'Draft-v1.txt\n']) {
     assert.throws(() => readPrompt(PROMPTS, name), /does not end in a version/, name);
   }
 });
 
-test("never a prompt file with other bytes: the folder holds the entrants' two drafts alone, each by its SHA-256", () => {
-  const files = MODELS.map(({ prompt }) => [prompt, createHash('sha256').update(readFileSync(join(PROMPTS, prompt))).digest('hex')]);
+test("never a prompt file with other bytes: the folder holds version 1 of the entrants' two prompts and the draft that each was made from, each by its SHA-256, and nothing else", () => {
+  const files = readdirSync(PROMPTS).map((name) => [name, createHash('sha256').update(readFileSync(join(PROMPTS, name))).digest('hex')]);
   assert.deepEqual(Object.fromEntries(files), SHA256);
-  assert.deepEqual(readdirSync(PROMPTS).sort(), Object.keys(SHA256));
+  assert.deepEqual(MODELS.map(({ prompt }) => prompt), ['full-v1.txt', 'plain-v1.txt']);
 });
 
-test('the two drafts: plain lines, the same words but for searching and the two places, and the limit that the entrant has', () => {
+test('the two prompts: plain lines, the same words but for searching and the two places, and the limit that the entrant has', () => {
   const [full, plain] = [SEARCH, PLAIN].map((name) => {
     const model = MODELS.find(({ entrant }) => entrant === name);
     assert.ok(model);
@@ -728,7 +762,7 @@ test('the command itself, with no setting but the board: it prints the prompt an
     const { code, out, err } = await ended(bench.askCommand(['--game', BLAZERS_AT_PISTONS, '--entrant', PLAIN, '--show']));
     assert.deepEqual([code, err], [0, '']);
     const [first, second] = out.split('\n');
-    assert.equal(first, `prompt plain-draft-3.txt, version draft-3, SHA-256 ${SHA256['plain-draft-3.txt']}`);
+    assert.equal(first, `prompt plain-v1.txt, version v1, SHA-256 ${SHA256['plain-v1.txt']}`);
     assert.equal(second, 'model claude-opus-5-6, effort medium, at most 32000 tokens out, search off');
     const start = 'Thursday, December 31, 2099, 7:00 PM Eastern';
     assert.deepEqual(joined(inputsIn(out)), { ...PISTONS_INPUT, start, startsIn: '26667 days 5 hours 27 minutes' });
