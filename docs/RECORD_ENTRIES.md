@@ -142,7 +142,7 @@ In `OSPEX_AGENTS_HOME`:
 
 | Path | What it holds | Who writes it |
 | --- | --- | --- |
-| `answers/` | the entries, and the signature of each beside it | `picks`, `ask` and `write-entry`, and this command for the signatures |
+| `answers/` | the entries, and the signature of each beside it | `picks`, `ask-open-games` and `write-entry`, and this command for the signatures |
 | `agents-keystores/` | the accounts' keystores: `ospex-<entrant>` for an entrant, and `entry-sender` for the wallet that sends | a person |
 | `secrets/<label>.password` | the password of one keystore | a person |
 | `send-entry-sender/` | what `send-entries` knows of its transactions | a person makes the folder, `send-entries` fills it |

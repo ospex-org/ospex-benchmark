@@ -1,0 +1,12 @@
+# Starts ask-open-games.service every minute. The interval is no deadline for a pass: while one runs, no second one is
+# started. To stop the asks, stop this timer and, if a pass is running, ask-open-games.service too.
+
+[Unit]
+Description=The models' asks for every open game, every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

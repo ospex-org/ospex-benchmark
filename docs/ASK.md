@@ -7,6 +7,9 @@ no model: the prompt's file, version and SHA-256, the settings of a call, then t
 **It is started by hand alone,** and no timer may start it yet. At most two calls ever go out for one entrant and one
 market, and one cap bounds what the calls of a day cost. Both are told below, and so is how far that cap holds.
 
+The pass is another command, [`ask-open-games`](ASK_OPEN_GAMES.md), which a timer may start. It asks about every open game,
+each market as this page says. What is said here of a run holds there for each look at the board.
+
 | Entrant | Prompt | Web search |
 | --- | --- | --- |
 | `claude-opus-5-6-search` | [`full-draft-3.txt`](../prompts/full-draft-3.txt) | at most 5 in one try |
@@ -47,7 +50,7 @@ An ask that is no trial needs a row in [the list of entrants](ENTRIES.md#the-lis
 the read. Without one no model is called.
 
 **The call** goes to `https://api.anthropic.com/v1/messages` with the key in `ANTHROPIC_API_KEY`, at effort `medium` and
-with at most 32,000 tokens out. The two markets of a game are asked one after the other. No call is made while another
+with at most 32,000 tokens out. `ask` asks the two markets of a game one after the other. No call is made while another
 `ask` of the same entrant and game runs, when a folder cannot be written, or when the request would hold a key of the
 program. `ask` needs `/usr/bin/flock`, so it runs on Linux; `--show` runs anywhere. No limit of time ends a call, but one
 on which nothing at all came for ten minutes is dead. A body of more than 16 MiB breaks the call off, and at most that

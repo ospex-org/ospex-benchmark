@@ -186,6 +186,10 @@ where the day stands, and `yarn -s raise-day-cap` raises the cap of that day alo
 and no timer may start it yet. With `--show` it prints what would be sent, and calls no model: [`docs/ASK.md`](docs/ASK.md).
 What a public record holds: [`docs/PUBLIC-RECORD.md`](docs/PUBLIC-RECORD.md).
 
+`yarn -s ask-open-games` asks each model about every market that is due, over every open game. It alone keeps an answer as a
+pick and writes its entry. Its calls cost money under the same cap. This runs on Linux only, every minute where
+`operations/ask-open-games.timer` is installed: [`docs/ASK_OPEN_GAMES.md`](docs/ASK_OPEN_GAMES.md).
+
 ## Scoring (reference-closing CLV)
 
 ```bash

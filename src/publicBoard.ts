@@ -102,15 +102,25 @@ export type OpenGameRead =
   | { kind: 'listed'; block: BoardBlock; game: BoardGame; startsAt: number }
   | { kind: 'not read'; why: string };
 
+/** A game's whole entry on the board, with the block of the page that gave it, and its start in milliseconds. */
+export interface EntryOfGame {
+  game: BoardGame;
+  block: BoardBlock;
+  startsAt: number;
+}
+
+/** What one read of whole listings gave of something: one for each game, soonest start first, each part that could not be read by name, and the pages that were read. */
+interface EveryGame<Kept> {
+  games: Kept[];
+  gaps: { what: string; why: string }[];
+  pages: number;
+}
+
 /**
  * What one read of whole listings gave: their games, soonest start first, and by name each part that could
  * not be read. With `pages` at 0 there was no board at all.
  */
-export interface OpenGames {
-  games: OpenGame[];
-  gaps: { what: string; why: string }[];
-  pages: number;
-}
+export type OpenGames = EveryGame<OpenGame>;
 
 /** A market that is offered, by its one line; or why it is not. */
 export type Offer = { offered: true; line: BoardLine } | { offered: false; reason: string };
@@ -139,17 +149,30 @@ export async function readGame(
  * is a gap and spoils no other. A game that is listed twice is the first of the two. A game that has started
  * is listed until its bets close.
  */
-export async function readOpenGames(apiUrl: string, leagues: readonly string[], get: HttpGet = getJson): Promise<OpenGames> {
-  const games = new Map<string, OpenGame>();
-  const gaps: OpenGames['gaps'] = [];
+export const readOpenGames = (apiUrl: string, leagues: readonly string[], get: HttpGet = getJson): Promise<OpenGames> =>
+  readEveryGame(apiUrl, leagues, get, plannedSchema, (entry) => ({ gameId: entry.gameId, league: entry.league, startsAt: startOf(entry) }));
+
+/** Reads the public board once in the same way, and gives each game's whole entry with its numbers. */
+export const readEveryEntry = (apiUrl: string, leagues: readonly string[], get: HttpGet = getJson): Promise<EveryGame<EntryOfGame>> =>
+  readEveryGame(apiUrl, leagues, get, openGameSchema, (game, block) => ({ game, block, startsAt: startOf(game) }));
+
+async function readEveryGame<Entry extends { gameId: string; league: string }, Kept extends { startsAt: number }>(
+  apiUrl: string,
+  leagues: readonly string[],
+  get: HttpGet,
+  schema: z.ZodType<Entry>,
+  keep: (entry: Entry, block: BoardBlock) => Kept,
+): Promise<EveryGame<Kept>> {
+  const games = new Map<string, Kept>();
+  const gaps: EveryGame<Kept>['gaps'] = [];
   let pages = 0;
   for (const league of leagues) {
-    const { gap } = await walkListing(apiUrl, league, get, ({ games: entries }) => {
+    const { gap } = await walkListing(apiUrl, league, get, ({ block, games: entries }) => {
       pages += 1;
       for (const entry of entries) {
-        const read = readEntry(plannedSchema, entry, league);
+        const read = readEntry(schema, entry, league);
         if (typeof read === 'string') gaps.push({ what: `${entryName(entry)} on the ${league} listing`, why: read });
-        else if (!games.has(read.gameId)) games.set(read.gameId, { gameId: read.gameId, league, startsAt: startOf(read) });
+        else if (!games.has(read.gameId)) games.set(read.gameId, keep(read, block));
       }
       return null;
     });

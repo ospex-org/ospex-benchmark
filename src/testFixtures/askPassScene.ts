@@ -3,16 +3,17 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'n
 import { basename, dirname, join } from 'node:path';
 import { setImmediate as aTurn } from 'node:timers/promises';
 import type { ModelRequest } from '../ask.js';
-import type { AskWorld } from '../askMain.js';
+import type { PassWorld } from '../askPass.js';
+import { runAskPass } from '../askPassMain.js';
 import { PROVIDER_KEY_VARS } from '../config.js';
 import type { FileLock } from '../kernelGuard.js';
 import { PROVIDER, type Call, type Came } from '../modelCall.js';
 import { readPrices } from '../modelCost.js';
 import { MODELS } from '../modelEntrants.js';
 import { timeUp } from '../runClock.js';
-import { CANADIENS, KEYS, marketsAsked, PISTONS, PLAIN, PROMPTS, provider, scored, SEARCH, type Sent } from './askBench.js';
+import { argvOf, ask, CANADIENS, KEYS, marketsAsked, PISTONS, PLAIN, PROMPTS, provider, scored, SEARCH, type AskEnd, type Sent } from './askBench.js';
 import { answerTo, Scene } from './askScene.js';
-import { capturedBoard, fetchGameAt, MINUTE, SECOND, type League, type ListedGame, type Listing, type PageAnswer } from './picksBench.js';
+import { capturedBoard, ENDPOINTS, fetchGameAt, MINUTE, SECOND, type League, type ListedGame, type Listing, type PageAnswer } from './picksBench.js';
 
 /** The lab that is called today, and a made-up second one. */
 export const LAB = PROVIDER.host;
@@ -20,13 +21,18 @@ export const OTHER_LAB = 'lab.example';
 export const OTHER_KEY = PROVIDER_KEY_VARS.find((name) => name !== PROVIDER.keyName) ?? assert.fail('there is one key alone');
 
 const LEAGUES = ['nba', 'nhl'] as const;
+/** The settings of the chain that the bench of the picks has, none of which the pass gets. */
+const OF_THE_CHAIN = Object.fromEntries([...Object.keys(ENDPOINTS), 'OSPEX_TAKE_MAIN'].map((name) => [name, undefined]));
 const PASS_LOCK = join('asking', 'pass.lock');
+/** A draft of this repo for each entrant, and a made-up prompt that is none. */
+const DRAFTS: Record<string, string> = { [SEARCH]: 'full-draft-3.txt', [PLAIN]: 'plain-draft-3.txt' };
+const OWN_PROMPTS: Record<string, string> = { [SEARCH]: 'search-v1.txt', [PLAIN]: 'plain-v1.txt' };
 
 /** How many turns of the event loop go by with no read of the board before a pass counts as waiting for time alone. */
 const QUIET_TURNS = 20;
 
 /** What comes back of a call, with the time that a refusal names, as its header has it. */
-export type Back = Partial<Came> & { retryAfter?: string };
+export type Back = Partial<Came>;
 
 /** What a lab does with a call: how long it takes, and what then comes back, which is a good answer where `gives` is left out. */
 export interface Answer {
@@ -47,22 +53,6 @@ export interface Asked {
   endsAt: number | null;
 }
 
-/** A lab as the pass gets it. */
-interface Lab {
-  host: string;
-  keyName: string;
-  entrants: readonly string[];
-  call: Call;
-}
-
-/** What the pass gets from outside: what an ask gets, with the labs in the place of its one call, and the file of how many calls each lab gets at once. */
-interface PassWorld extends Omit<AskWorld, 'call'> {
-  labs: readonly Lab[];
-  callsAtOnce: string;
-}
-
-type Program = (argv: readonly string[], world: PassWorld) => Promise<number>;
-
 /** One run of the pass. Its code is null until it ends. */
 export interface PassRun {
   code: number | null;
@@ -72,9 +62,9 @@ export interface PassRun {
 interface Event {
   at: number;
   does: () => void;
+  /** The run whose pause it ends, or null for the end of a call. */
+  run: PassRun | null;
 }
-
-const PROGRAM = new URL('../askPassMain.ts', import.meta.url).href;
 
 /** What a case has unless it says otherwise: the calls that each lab gets at once, the cap of a day in dollars, and a good answer after ten seconds. */
 const CALLS_AT_ONCE = 4;
@@ -116,11 +106,11 @@ export class PassScene {
   readonly does: Record<string, (asked: Asked) => Answer | null> = { [LAB]: () => GOOD, [OTHER_LAB]: () => GOOD };
   /** The entrants of each lab. */
   entrants: Record<string, readonly string[]> = { [LAB]: [SEARCH], [OTHER_LAB]: [PLAIN] };
-  /** Whether the entrants have their prompts of this repo, which are drafts. */
+  /** Whether the entrants have prompts that are drafts. */
   hasDrafts = false;
   /** How many runs were started. */
   started = 0;
-  /** What no case may ever see: two calls at once for one entrant and market, or a third one. */
+  /** What no case may ever see: two calls at once for one entrant and market, a third one, another lab's key, or a pause that outlives its run. */
   readonly faults: string[] = [];
   private readonly held = new Set<string>();
   private readonly running = new Set<PassRun>();
@@ -132,8 +122,8 @@ export class PassScene {
   private reads = 0;
   private crash: { error: unknown } | null = null;
 
-  private constructor(readonly scene: Scene, private readonly program: Program) {
-    this.world = scored(scene.bench);
+  private constructor(readonly scene: Scene) {
+    this.world = withOwnPrompts(scored(scene.bench));
     const { nba, nhl } = scene.bench.board;
     this.listings = { nba: listingOf(nba), nhl: listingOf(nhl) };
     this.games = { nba: [...this.listings.nba.games], nhl: [...this.listings.nhl.games] };
@@ -143,12 +133,11 @@ export class PassScene {
 
   /** Runs a case. Its environment has the settings of the pass and a made-up key for each lab, and what `environment` changes of that. */
   static async use(body: (pass: PassScene) => Promise<void>, environment: Record<string, string | undefined> = {}): Promise<void> {
-    const { runAskPass } = (await import(PROGRAM)) as { runAskPass: Program };
     await Scene.use(async (scene) => {
       const keys = Object.fromEntries([PROVIDER.keyName, OTHER_KEY].map((name) => [name, KEYS[name]]));
-      scene.bench.environment = { OSPEX_TAKE_MAIN: undefined, ...keys, ...environment };
+      scene.bench.environment = { ...OF_THE_CHAIN, ...keys, ...environment };
       scene.passes(MINUTE);
-      const pass = new PassScene(scene, runAskPass);
+      const pass = new PassScene(scene);
       const { fetch } = globalThis;
       globalThis.fetch = pass.counting(fetch);
       try {
@@ -197,6 +186,12 @@ export class PassScene {
   /** Has a game start at this time from now. */
   startsIn(game: string, ms: number): void {
     Object.assign(this.scene.listed(game), { start: String((this.now + ms) / SECOND) });
+  }
+
+  /** One run of the command `ask` for the searching entrant, as a person starts it with no flag. Its calls take no time, and no lab of the pass gets them. */
+  asksByHand(game: string): Promise<AskEnd> {
+    const call: Call = (text, key) => provider(answerTo(game, marketsAsked({ text, key, body: JSON.parse(text) as ModelRequest }))).call(text, key);
+    return ask(this.scene.bench, argvOf(game, SEARCH), { ...this.world, clock: () => this.scene.bench.clock(), count: timeUp, call });
   }
 
   /** Starts a run now, whether or not another one works. */
@@ -277,7 +272,16 @@ export class PassScene {
 
   /** The file in which the pass keeps what it knows of a lab. */
   fileOfLab(lab: string): string {
-    const path = join(this.scene.bench.home, dirname(PASS_LOCK), `${lab}.json`);
+    return this.fileOfPass(`${lab}.json`);
+  }
+
+  /** The file in which the pass keeps the time up to which it read the files of the markets. */
+  get fileOfReads(): string {
+    return this.fileOfPass('markets-read.json');
+  }
+
+  private fileOfPass(name: string): string {
+    const path = join(this.scene.bench.home, dirname(PASS_LOCK), name);
     mkdirSync(dirname(path), { recursive: true });
     return path;
   }
@@ -294,8 +298,21 @@ export class PassScene {
     if (time > this.now) this.scene.passes(time - this.now);
   }
 
-  private later(ms: number, does: () => void): void {
-    this.events.push({ at: this.now + Math.ceil(ms / SECOND) * SECOND, does });
+  private later(ms: number, does: () => void, run: PassRun | null = null): Event {
+    const event = { at: this.now + Math.ceil(ms / SECOND) * SECOND, does, run };
+    this.events.push(event);
+    return event;
+  }
+
+  private pausing(run: PassRun): PassWorld['pause'] {
+    return (ms, _, options) =>
+      new Promise((resolve, reject) => {
+        const event = this.later(ms, resolve, run);
+        options?.signal.addEventListener('abort', () => {
+          this.events = this.events.filter((each) => each !== event);
+          reject(new Error('the pause was ended'));
+        });
+      });
   }
 
   private async isQuiet(): Promise<void> {
@@ -321,11 +338,12 @@ export class PassScene {
   private async ending(run: PassRun): Promise<void> {
     const mine = new Set<string>();
     try {
-      run.code = await this.program([], this.worldOf(run, mine));
+      run.code = await runAskPass([], this.worldOf(run, mine));
     } catch (error) {
       if (!run.isStopped) this.crash = { error };
     }
     if (run.isStopped) return;
+    if (this.events.some((event) => event.run === run)) this.faults.push('a pause outlives its run');
     for (const path of mine) this.held.delete(path);
     this.running.delete(run);
   }
@@ -347,7 +365,7 @@ export class PassScene {
     };
     return {
       ...this.world,
-      ...(this.hasDrafts ? { models: MODELS, prompts: PROMPTS } : {}),
+      ...this.prompted,
       out: says,
       err: says,
       tell: async (lines) => lines.forEach(says),
@@ -357,7 +375,7 @@ export class PassScene {
       dayCap: this.path('day-cap.json'),
       callsAtOnce: this.path('calls-at-once.json'),
       lock,
-      pause: (ms) => new Promise((resolve) => this.later(ms, resolve)),
+      pause: this.pausing(run),
       labs: [
         { host: LAB, keyName: PROVIDER.keyName, entrants: this.entrants[LAB] ?? [], call: this.callOf(LAB) },
         { host: OTHER_LAB, keyName: OTHER_KEY, entrants: this.entrants[OTHER_LAB] ?? [], call: this.callOf(OTHER_LAB) },
@@ -383,11 +401,21 @@ export class PassScene {
     };
   }
 
+  /** The entrants with the prompts that a run has now, and the folder of these. */
+  private get prompted(): Pick<PassWorld, 'models' | 'prompts'> {
+    return this.hasDrafts ? { models: withPrompts(MODELS, DRAFTS), prompts: PROMPTS } : this.world;
+  }
+
+  private entrantOf(prompt: string | undefined): string {
+    const { models, prompts } = this.prompted;
+    return models.find((model) => readFileSync(join(prompts, model.prompt), 'utf8') === prompt)?.entrant ?? assert.fail('the prompt of a call is no entrant\'s');
+  }
+
   private noted(lab: string, request: Sent): Asked {
     const [message] = request.body.messages;
     const { away, home } = JSON.parse(message?.content.at(-1)?.text ?? '{}') as { away: string; home: string };
     const game = GAME_BY_TEAMS.get(`${away} at ${home}`) ?? assert.fail(`${away} at ${home} is no captured game`);
-    const entrant = 'tools' in request.body ? SEARCH : PLAIN;
+    const entrant = this.entrantOf(message?.content[0]?.text);
     const [market = ''] = marketsAsked(request);
     const before = this.asked.filter((each) => each.entrant === entrant && each.game === game && each.market === market);
     const asked: Asked = { lab, entrant, game, market, number: before.length + 1, startsAt: this.now, endsAt: null };
@@ -399,3 +427,13 @@ export class PassScene {
     return asked;
   }
 }
+
+/** The same with a made-up prompt of its own for each entrant, by which a call tells whose it is. */
+function withOwnPrompts(world: ReturnType<typeof scored>): ReturnType<typeof scored> {
+  const models = withPrompts(world.models, OWN_PROMPTS);
+  for (const { entrant, prompt } of models) writeFileSync(join(world.prompts, prompt), `A made-up prompt for ${entrant}.\n`);
+  return { ...world, models };
+}
+
+const withPrompts = (models: PassWorld['models'], prompts: Record<string, string>): PassWorld['models'] =>
+  models.map((model) => ({ ...model, prompt: prompts[model.entrant] ?? assert.fail(`${model.entrant} has no prompt`) }));

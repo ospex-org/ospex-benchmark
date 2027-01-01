@@ -35,9 +35,9 @@ export interface AskWorld extends Omit<MarketWorld, keyof RunClock | 'purse'>, P
 }
 
 /** The same with the clock of a run that has started, its reads of the board, and its purse. */
-type RunWorld = AskWorld & MarketWorld;
+export type RunWorld = AskWorld & MarketWorld;
 
-const PROMPTS = fileURLToPath(new URL('../prompts/', import.meta.url));
+export const PROMPTS = fileURLToPath(new URL('../prompts/', import.meta.url));
 const USAGE = 'usage: yarn -s ask --game <id> --entrant <entrant> [--trial] [--show]';
 const DONE = 0;
 const NOT_DONE = 1;
@@ -50,7 +50,7 @@ interface Arguments {
 }
 
 /** What is asked for, with the prompt read. With a draft of a prompt it is a trial. */
-interface Plan extends Arguments {
+export interface Plan extends Arguments {
   prompt: PromptFile;
 }
 
@@ -149,7 +149,7 @@ async function askMarkets(plan: Plan, { home, key, lock }: Held, world: RunWorld
 }
 
 /** Asks one market, and once more at the number that then stands where the answer's own did not. Null when it is not asked at all. */
-async function askWhileLeft(plan: Plan, place: AskedPlace, listed: Listed, key: string, world: RunWorld): Promise<MarketEnd | null> {
+export async function askWhileLeft(plan: Plan, place: AskedPlace, listed: Listed, key: string, world: RunWorld): Promise<MarketEnd | null> {
   const { home, market } = place;
   const uncounted = endUncounted(place, world);
   if (callsLeft(place.file.read()) === 0) return uncounted;
@@ -200,7 +200,7 @@ function planOf(args: Arguments, { prompts }: AskWorld): Plan {
 }
 
 /** @throws {NotAsked} when the board was not read, or gives the game in another form, as started, or with a team that is not sent to a model. */
-function plannedNow(listed: Listed, { clock }: AskWorld): PlannedGame {
+export function plannedNow(listed: Listed, { clock }: AskWorld): PlannedGame {
   const planned = typeof listed === 'string' ? listed : plannedGame(listed.game, listed.block, clock());
   if (typeof planned === 'string') throw new NotAsked(planned);
   checkTeams(planned);
@@ -224,14 +224,14 @@ function makeAsk({ entrant, prompt, trial }: Plan, market: MarketKey, listed: Li
 }
 
 /** Makes what an ask that was stopped left out, and says so. */
-function mend(home: string, entrant: string, { gameId, startsAt }: PlannedGame, world: AskWorld): void {
+export function mend(home: string, entrant: string, { gameId, startsAt }: PlannedGame, world: AskWorld): void {
   const { kept, notUsed } = mendStopped(home, entrant, gameId, startsAt, world.clock);
   for (const picks of kept) tellPicks(home, picks, world);
   for (const name of notUsed) world.err(`The public record ${name} is not used: its bytes are not those that its name says, or are no public record.`);
 }
 
 /** The address of the entrant's row that counts at the block of the read, or null for a trial, which needs none. */
-function authorOf({ entrant: { entrant }, trial }: Plan, { block }: PlannedGame, world: AskWorld): string | null {
+export function authorOf({ entrant: { entrant }, trial }: Plan, { block }: PlannedGame, world: AskWorld): string | null {
   if (trial) return null;
   const rows = readEntrants(world.entrants);
   if (typeof rows === 'string') throw new NotAsked(rows);
@@ -247,7 +247,7 @@ function homeFolder(): string {
 }
 
 /** The market's number, or why the market is not asked: the number is not whole, is too old or fits no entry, or the market has a kept answer or an entry under `home`. */
-function numberToAsk(
+export function numberToAsk(
   game: BoardGame,
   planned: PlannedGame,
   market: MarketKey,
@@ -265,9 +265,9 @@ function numberToAsk(
 
 const isThere = (path: string): boolean => statSync(path, { throwIfNoEntry: false }) !== undefined;
 
-const out = (line: string): void => printLine(redactSecretsInJson(line));
-const err = (line: string): void => printError(redactSecretsInJson(line));
-const tell = (lines: readonly string[]): Promise<void> => printErrorsWhole(lines.map(redactSecretsInJson));
+export const out = (line: string): void => printLine(redactSecretsInJson(line));
+export const err = (line: string): void => printError(redactSecretsInJson(line));
+export const tell = (lines: readonly string[]): Promise<void> => printErrorsWhole(lines.map(redactSecretsInJson));
 
 const entry = process.argv[1];
 if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {

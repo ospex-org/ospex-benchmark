@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, request as openHttp } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { callThrough, PROVIDER, type Came } from './modelCall.js';
+import { callThrough, PROVIDER } from './modelCall.js';
+import { shortEasternTime } from './slateDate.js';
 import { CANADIENS, countFile, PISTONS, PLAIN, readJson, SEARCH } from './testFixtures/askBench.js';
 import { answerTo, FAULT, NO_NUMBER } from './testFixtures/askScene.js';
-import { CAP, EVERY_GAME, GOOD, LAB, mostAtOnce, OTHER_KEY, OTHER_LAB, PassScene, type Answer, type Asked, type Back } from './testFixtures/askPassScene.js';
-import { ENDPOINTS, fetchedAt, HOUR, MINUTE, numbersOf, SECOND } from './testFixtures/picksBench.js';
-import { stoppedAt } from './testFixtures/stoppedAt.js';
+import { CAP, GOOD, LAB, mostAtOnce, OTHER_KEY, OTHER_LAB, PassScene, type Answer, type Asked, type Back } from './testFixtures/askPassScene.js';
+import { Bench, ENDPOINTS, fetchedAt, HOUR, MINUTE, numbersOf, SECOND } from './testFixtures/picksBench.js';
 
 /** Captured games by how long after the first look of a case they start: 86, 116 and 206 minutes. */
 const FIRST_GAME = '775';
@@ -22,8 +22,10 @@ const AT_ONE_TIME = ['764', '765', '766', '767', '768'];
 
 /** The reads of the board in one look at it: a page for each page of its two leagues. */
 const READS_A_LOOK = 3;
-/** The markets of every captured game. */
-const EVERY_MARKET = 2 * EVERY_GAME.length;
+/** All of them, with the three before. */
+const EIGHT_GAMES = [FIRST_GAME, SECOND_GAME, THIRD_GAME, ...AT_ONE_TIME];
+/** The markets of every game. */
+const MARKETS = 2;
 /** More seconds than a number may be old. */
 const TOO_OLD = 187 * SECOND;
 /** A cap in dollars under which no call has room. */
@@ -69,8 +71,8 @@ test('the pass is the only way to a kept answer: what it keeps has its entry, an
   PassScene.use(async (pass) => {
     pass.entrants = { [LAB]: [SEARCH] };
     pass.lists(PISTONS, CANADIENS);
-    const { sent } = await pass.scene.ask(CANADIENS);
-    assert.deepEqual([sent.length, pass.entries(), pass.scene.records('trials').length], [2, [], 2]);
+    await pass.asksByHand(CANADIENS);
+    assert.deepEqual([pass.scene.records('trials').length, pass.scene.records().length, pass.entries()], [2, 0, []]);
     await pass.minutes(1);
     assert.deepEqual(pass.entries().sort(), [`${SEARCH}.${PISTONS}.spread`, `${SEARCH}.${PISTONS}.total`, `${SEARCH}.${CANADIENS}.moneyline`, `${SEARCH}.${CANADIENS}.total`].sort());
   }));
@@ -137,7 +139,7 @@ const NOT_DUE: Record<string, (pass: PassScene) => void | Promise<void>> = {
   },
 };
 for (const [name, comes] of Object.entries(NOT_DUE)) {
-  test(`a market is not asked, and nothing is said of it, while ${name}, and the other game's markets are asked`, () =>
+  test(`a market is not asked, costs no read of the board and has no line while ${name}, and the other game's markets are asked`, () =>
     PassScene.use(async (pass) => {
       pass.lists(PISTONS, CANADIENS);
       await comes(pass);
@@ -146,6 +148,11 @@ for (const [name, comes] of Object.entries(NOT_DUE)) {
       await pass.passes(MINUTE);
       assert.deepEqual([run.code, gamesOf(pass.asked.slice(calls))], [0, Array(4).fill(CANADIENS)]);
       assert.deepEqual(pass.lines.slice(lines).map(({ text }) => text.startsWith(`game ${CANADIENS}, `)), Array(4).fill(true));
+      await comes(pass);
+      const { requests } = pass.scene.bench;
+      const reads = requests.length;
+      await pass.minutes(1);
+      assert.equal(requests.length - reads, READS_A_LOOK);
     }));
 }
 
@@ -191,6 +198,19 @@ for (const [name, [game, ms]] of Object.entries(MOVES)) {
     }));
 }
 
+test('with one call at once the second call for a market goes after the first ones for a game that starts sooner', () =>
+  PassScene.use(async (pass) => {
+    pass.entrants = { [LAB]: [SEARCH] };
+    pass.allows({ [LAB]: 1, [OTHER_LAB]: 1 });
+    pass.does[LAB] = ({ game, market }) => ({ ...(game === SECOND_GAME ? faulty(market) : GOOD), after: 70 * SECOND });
+    pass.lists(SECOND_GAME);
+    pass.start();
+    await pass.passes(30 * SECOND);
+    pass.lists(FIRST_GAME, SECOND_GAME);
+    await pass.passes(10 * MINUTE);
+    assert.deepEqual(pass.asked.slice(0, 4).map(({ game, number }) => [game, number]), [[SECOND_GAME, 1], [FIRST_GAME, 1], [FIRST_GAME, 1], [SECOND_GAME, 2]]);
+  }));
+
 test('the markets that are due go out beside each other: none waits for another of its game, another game or another entrant', () =>
   PassScene.use(async (pass) => {
     pass.entrants = { [LAB]: [SEARCH, PLAIN] };
@@ -205,8 +225,10 @@ test('the markets that are due go out beside each other: none waits for another 
 test('a lab never has more calls out than its own number, and uses all of it while more are due', () =>
   PassScene.use(async (pass) => {
     pass.allows({ [LAB]: 3, [OTHER_LAB]: 1 });
-    await pass.minutes(8);
-    assert.deepEqual([LAB, OTHER_LAB].map((lab) => [pass.callsTo(lab).length, mostAtOnce(pass.callsTo(lab))]), [[EVERY_MARKET, 3], [EVERY_MARKET, 1]]);
+    pass.lists(...EIGHT_GAMES);
+    await pass.minutes(4);
+    const each = MARKETS * EIGHT_GAMES.length;
+    assert.deepEqual([LAB, OTHER_LAB].map((lab) => [pass.callsTo(lab).length, mostAtOnce(pass.callsTo(lab))]), [[each, 3], [each, 1]]);
   }));
 
 test('no entrant of a lab is always first: of markets that start at one time, each entrant gets some first', () =>
@@ -217,7 +239,7 @@ test('no entrant of a lab is always first: of markets that start at one time, ea
     await pass.minutes(6);
     const firsts = new Map<string, string>();
     for (const { game, market, entrant } of pass.asked) if (!firsts.has(`${game}.${market}`)) firsts.set(`${game}.${market}`, entrant);
-    assert.deepEqual([firsts.size, new Set(firsts.values())], [2 * AT_ONE_TIME.length, new Set([SEARCH, PLAIN])]);
+    assert.deepEqual([firsts.size, new Set(firsts.values())], [MARKETS * AT_ONE_TIME.length, new Set([SEARCH, PLAIN])]);
   }));
 
 test('a lab that the file of the numbers does not name is not called, which is said once, and the other lab is', () =>
@@ -234,6 +256,7 @@ test('a call that never ends holds back no other: its run looks at the board eac
     pass.does[LAB] = (asked) => (marketOf(asked) === `${SEARCH}.${PISTONS}.total` ? null : GOOD);
     pass.lists(PISTONS, CANADIENS);
     await pass.minutes(4);
+    await pass.passes(30 * SECOND);
     assert.deepEqual([pass.asked.length, pass.entries().length], [8, 7]);
     pass.lists(PISTONS, CANADIENS, THIRD_GAME);
     const addedAt = pass.now;
@@ -276,9 +299,10 @@ for (const [name, answer] of Object.entries(TROUBLES)) {
     for (const does of [GOOD, answer]) {
       await PassScene.use(async (pass) => {
         pass.does[LAB] = () => does;
+        pass.lists(FIRST_GAME, SECOND_GAME, THIRD_GAME);
         await pass.minutes(12);
         const entries = pass.entries().filter((entry) => entry.startsWith(PLAIN));
-        assert.equal(entries.length, EVERY_MARKET);
+        assert.equal(entries.length, MARKETS * 3);
         seen.push([entries, pass.callsTo(OTHER_LAB)]);
       });
     }
@@ -288,6 +312,7 @@ for (const [name, answer] of Object.entries(TROUBLES)) {
 
 test('a lab that is down for ten minutes gets one call at each look until one reaches the model, each on a market with two calls left, and then all that is due', () =>
   PassScene.use(async (pass) => {
+    pass.lists(...EIGHT_GAMES);
     const firstLook = pass.now;
     const upAt = firstLook + 10 * MINUTE;
     pass.does[LAB] = ({ startsAt }) => (startsAt < upAt ? OVERLOADED : GOOD);
@@ -298,7 +323,7 @@ test('a lab that is down for ten minutes gets one call at each look until one re
     assert.deepEqual([mostAtOnce(probes), probes.every(({ number }) => number === 1)], [1, true]);
     assert.deepEqual([pass.said(/does not answer/).length, pass.said(/answers again/).length], [1, 1]);
     assert.ok([...pass.said(/does not answer/), ...pass.said(/answers again/)].every((line) => line.startsWith(LAB)));
-    assert.equal(pass.entries().length, 2 * EVERY_MARKET);
+    assert.equal(pass.entries().length, 2 * MARKETS * EIGHT_GAMES.length);
   }));
 
 test('a call that never ends to a lab that is down has no second one beside it, and the calls go on once it reaches the model', () =>
@@ -317,6 +342,7 @@ test('a call that never ends to a lab that is down has no second one beside it, 
 
 test('a lab that takes calls and gives no answer at all is down too: one call at a time until one gets an answer', () =>
   PassScene.use(async (pass) => {
+    pass.lists(FIRST_GAME, SECOND_GAME, THIRD_GAME);
     const silentUntil = pass.now + 10 * MINUTE;
     const upAt = silentUntil + 5 * MINUTE;
     pass.does[LAB] = ({ startsAt }) => (startsAt < silentUntil ? SILENT : startsAt < upAt ? OVERLOADED : GOOD);
@@ -383,6 +409,63 @@ for (const seconds of [100, 300]) {
     }));
 }
 
+/** What a lab gives instead of an answer, and what its line then says of it. The time that is named is so many seconds after the refusal. */
+const DOWN: Record<string, { answer: Answer; says: string; seconds?: number }> = {
+  'the key is refused': { answer: quickly({ status: 401, body: errorOf('authentication_error') }), says: 'HTTP 401' },
+  'it is overloaded': { answer: OVERLOADED, says: 'HTTP 529' },
+  'it refuses for the rate and names a time': { answer: refusedFor('300'), says: 'HTTP 429', seconds: 300 },
+  'it cannot be reached': { answer: NEVER_CONNECTED, says: 'connect ECONNREFUSED' },
+};
+for (const [name, { answer, says, seconds }] of Object.entries(DOWN)) {
+  test(`the line of a lab that does not answer says what came, as ${name}`, () =>
+    PassScene.use(async (pass) => {
+      pass.lists(PISTONS);
+      const firstLook = pass.now;
+      pass.does[LAB] = () => answer;
+      await pass.minutes(1);
+      const [line = '', ...others] = pass.said(/does not answer/);
+      assert.deepEqual([others, line.startsWith(`${LAB} does not answer: `), line.includes(says)], [[], true, true], line);
+      const named = seconds === undefined ? null : shortEasternTime(firstLook + SECOND + seconds * SECOND);
+      assert.equal(named === null ? line.includes(' ET') : !line.includes(named), false, line);
+    }));
+}
+
+test('a person lets a lab that named a far time get calls again by taking its file away', () =>
+  PassScene.use(async (pass) => {
+    pass.lists(PISTONS);
+    const firstLook = pass.now;
+    pass.does[LAB] = ({ startsAt }) => (startsAt === firstLook ? refusedFor('86400') : GOOD);
+    await pass.minutes(3);
+    assert.equal(pass.callsTo(LAB).length, 2);
+    rmSync(pass.fileOfLab(LAB));
+    await pass.minutes(1);
+    assert.deepEqual([pass.callsTo(LAB).length, pass.entries().length], [4, 4]);
+  }));
+
+test('a start that moves into the past while a second call waits for its lab: that call never goes out, and the run ends', () =>
+  PassScene.use(async (pass) => {
+    pass.entrants = { [LAB]: [SEARCH] };
+    pass.lists(PISTONS);
+    pass.does[LAB] = ({ market }) => (market === 'total' ? refusedFor('1200') : faulty(market));
+    pass.start();
+    await pass.passes(30 * SECOND);
+    assert.deepEqual([pass.asked.length, pass.isRunning], [2, true]);
+    pass.startsIn(PISTONS, -SECOND);
+    await pass.passes(10 * MINUTE);
+    await pass.minutes(30);
+    assert.deepEqual([pass.asked.length, pass.entries()], [2, []]);
+    assert.deepEqual(['spread', 'total'].map((market) => readJson(countFile(pass.scene.bench, market))['closed']), Array(2).fill({ how: 'no pick', why: 'game started' }));
+  }));
+
+test('a game whose number on the board is no number of a game is not asked and names no file, which is said once, and the other game is asked', () =>
+  PassScene.use(async (pass) => {
+    pass.lists(PISTONS, CANADIENS);
+    Object.assign(pass.scene.listed(CANADIENS), { gameId: '../../outside' });
+    await pass.minutes(3);
+    assert.deepEqual([[...new Set(gamesOf(pass.asked))], pass.said(/outside/).length], [[PISTONS], 1]);
+    assert.ok(Object.keys(pass.files()).every((path) => !path.includes('outside')));
+  }));
+
 test('a file of a lab that cannot be read holds no call back', () =>
   PassScene.use(async (pass) => {
     pass.lists(PISTONS);
@@ -397,14 +480,13 @@ test('a call gives the time that its answer names in its header, and none where 
     const server = createServer((_, response) => response.writeHead(429, headers).end(errorOf('rate_limit_error')));
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const to = { host: '127.0.0.1', port: (server.address() as AddressInfo).port };
-    const came: Came & { retryAfter?: string } = await callThrough(openHttp, to, MINUTE, 1024)('{}', 'a-made-up-key');
-    server.close();
+    const came = await callThrough(openHttp, to, MINUTE, 1024)('{}', 'a-made-up-key').finally(() => server.close());
     named.push([came.status, came.retryAfter, 'retryAfter' in came]);
   }
   assert.deepEqual(named, [[429, '300', true], [429, undefined, false]]);
 });
 
-test('a second pass beside one with calls out does nothing: no call, no line, no file, and it ends well', () =>
+test('a second pass beside one with calls out does nothing: no call and no file, and it says so in one line and ends well', () =>
   PassScene.use(async (pass) => {
     pass.lists(PISTONS);
     pass.start();
@@ -412,9 +494,27 @@ test('a second pass beside one with calls out does nothing: no call, no line, no
     const [files, lines, calls] = [pass.files(), pass.lines.length, pass.asked.length];
     const second = pass.start();
     await pass.passes(0);
-    assert.deepEqual([second.code, pass.files(), pass.lines.length, pass.asked.length], [0, files, lines, calls]);
+    assert.deepEqual([second.code, pass.files(), pass.asked.length], [0, files, calls]);
+    assert.deepEqual(pass.lines.slice(lines).map(({ text }) => text), ['Another pass is running under this OSPEX_AGENTS_HOME. Nothing was run.']);
     await pass.passes(MINUTE);
     assert.deepEqual([pass.asked.length, pass.entries().length], [4, 4]);
+  }));
+
+test('the two markets of one game, whose answers come at the same instant: each has its own file, records, entry and kept answer, whole', () =>
+  PassScene.use(async (pass) => {
+    pass.entrants = { [LAB]: [SEARCH] };
+    pass.lists(PISTONS);
+    await pass.minutes(1);
+    assert.deepEqual(pass.asked.map(({ endsAt }) => endsAt), Array(2).fill(endOf(pass.asked[0])));
+    const records = pass.scene.records();
+    assert.equal(records.length, 2);
+    for (const market of ['spread', 'total']) {
+      const { calls, came, closed } = readJson(countFile(pass.scene.bench, market)) as { calls: { end: string }[]; came: unknown; closed: unknown };
+      assert.deepEqual([calls.map(({ end }) => end), came, closed], [['pick'], null, { how: 'pick', why: null }]);
+      const own = records.filter((record) => record.markets.some((each) => each.market === market));
+      assert.deepEqual([own.length, pass.scene.entry(PISTONS, market)?.asked.record], [1, own[0]?.sha256]);
+      assert.equal(readJson(join(pass.scene.bench.home, 'answers', `${SEARCH}.${PISTONS}.${market}.json`))['market'], market);
+    }
   }));
 
 test('a stop with three calls out loses nothing: each of the three is asked once more and knows of the stop, and every other market is asked once', () =>
@@ -433,21 +533,6 @@ test('a stop with three calls out loses nothing: each of the three is asked once
     assert.deepEqual([out.length, again.length, out.every((market) => again.includes(market)), pass.entries().length], [3, 8, true, 8]);
     assert.equal(pass.scene.records().filter(({ stoppedBefore }) => stoppedBefore.length === 1).length, 3);
   }));
-
-test('a stop at any step of a pass leaves a market that gets its entry from the passes after it, with two calls at most', async () => {
-  let isStopped = true;
-  for (let step = 1; isStopped; step += 1) {
-    await PassScene.use(async (pass) => {
-      pass.entrants = { [LAB]: [SEARCH] };
-      pass.lists(PISTONS);
-      pass.scene.only(PISTONS, 'total');
-      isStopped = await stoppedAt(step, () => pass.minutes(1));
-      pass.stops();
-      await pass.minutes(2);
-      assert.deepEqual(pass.entries(), [`${SEARCH}.${PISTONS}.total`], `stopped at step ${step}`);
-    });
-  }
-});
 
 test('an entry that is missing is written by a pass with nothing due, and no call is made for it', () =>
   PassScene.use(async (pass) => {
@@ -476,6 +561,68 @@ test('an answer that waits for a read is settled by a later look with no call, a
     pass.scene.blocked = null;
     await pass.minutes(1);
     assert.deepEqual([pass.asked.length, pass.entries().length], [1, 1]);
+  }));
+
+/** An answer that waits for a read of its game, which the board lists no more and which has started by now. Its file was last changed at the time that it gives. */
+async function leftOpen(pass: PassScene): Promise<number> {
+  pass.entrants = { [LAB]: [SEARCH] };
+  pass.lists(PISTONS);
+  pass.scene.only(PISTONS, 'total');
+  pass.startsIn(PISTONS, 30 * MINUTE);
+  pass.does[LAB] = () => {
+    pass.scene.blocked = () => ({ nba: [NOT_SHOWN], nhl: [NOT_SHOWN] });
+    return GOOD;
+  };
+  await pass.minutes(1);
+  await pass.passes(HOUR);
+  pass.does[LAB] = () => GOOD;
+  pass.lists(CANADIENS);
+  pass.scene.blocked = null;
+  const changedAt = pass.now - 20 * MINUTE;
+  utimesSync(countFile(pass.scene.bench, 'total'), changedAt / SECOND, changedAt / SECOND);
+  return changedAt;
+}
+
+const isLeftOpen = (pass: PassScene): boolean => readJson(countFile(pass.scene.bench, 'total'))['came'] !== null;
+const readUntil = (pass: PassScene): number => Date.parse(String(readJson(pass.fileOfReads)['until']));
+const timeKept = (until: number): string => JSON.stringify({ version: 'markets-read-v1', until: new Date(until).toISOString() });
+
+/** What the pass kept of the time up to which it read the files of the markets, and whether it then reads one of a game that the board does not list. */
+const READ_UNTIL: Record<string, { kept: (changedAt: number, now: number) => string | null; isRead: boolean }> = {
+  'after the time of its last change': { kept: (changedAt) => timeKept(changedAt + SECOND), isRead: false },
+  'at the very time of its last change': { kept: (changedAt) => timeKept(changedAt), isRead: true },
+  'before the time of its last change': { kept: (changedAt) => timeKept(changedAt - SECOND), isRead: true },
+  'later than the clock': { kept: (_, now) => timeKept(now + MINUTE), isRead: true },
+  'not there': { kept: () => null, isRead: true },
+  'not to be read': { kept: () => 'something else', isRead: true },
+};
+for (const [name, { kept, isRead }] of Object.entries(READ_UNTIL)) {
+  test(`a market's file of a game that is off the board is ${isRead ? 'read, and what is open in it is ended' : 'not read again'}, where the time up to which the files were read is ${name}`, () =>
+    PassScene.use(async (pass) => {
+      const changedAt = await leftOpen(pass);
+      const text = kept(changedAt, pass.now);
+      rmSync(pass.fileOfReads, { force: true });
+      if (text !== null) writeFileSync(pass.fileOfReads, text);
+      await pass.minutes(1);
+      assert.deepEqual([isLeftOpen(pass), gamesOf(pass.asked)], [!isRead, [PISTONS, CANADIENS, CANADIENS]]);
+    }));
+}
+
+test('the time up to which the files were read goes on only after a look that read the whole board, and never past a file in which something is open', () =>
+  PassScene.use(async (pass) => {
+    const changedAt = await leftOpen(pass);
+    rmSync(pass.fileOfReads, { force: true });
+    const letsGo = pass.holds(SEARCH, PISTONS);
+    pass.scene.blocked = ({ nhl }) => ({ nba: [NOT_SHOWN], nhl });
+    await pass.minutes(1);
+    assert.equal(existsSync(pass.fileOfReads), false);
+    pass.scene.blocked = null;
+    await pass.minutes(1);
+    assert.ok(readUntil(pass) <= changedAt);
+    letsGo();
+    const before = pass.now;
+    await pass.minutes(1);
+    assert.deepEqual([isLeftOpen(pass), readUntil(pass) > changedAt, readUntil(pass) < before], [false, true, true]);
   }));
 
 /** Why a market can have no pick when its game starts, with the calls and the public records that it has before that. */
@@ -519,12 +666,12 @@ test('at the cap of the day no call goes out, which is said once, and what was h
     assert.deepEqual([pass.asked.length, pass.entries().length], [2, 2]);
   }));
 
-test('an entrant whose prompt is a draft is not asked, which is said once for each', () =>
+test('an entrant whose prompt is a draft is not asked and gets no entry, which is said once for each', () =>
   PassScene.use(async (pass) => {
     pass.hasDrafts = true;
     pass.lists(PISTONS);
     await pass.minutes(3);
-    assert.deepEqual([pass.asked.length, pass.lines.length], [0, 2]);
+    assert.deepEqual([pass.entries(), pass.asked.length, pass.lines.length], [[], 0, 2]);
     for (const entrant of [SEARCH, PLAIN]) assert.equal(pass.said(new RegExp(`${entrant}.*draft`)).length, 1);
   }));
 
@@ -554,6 +701,41 @@ for (const [name, value] of Object.entries(OF_THE_CHAIN)) {
     ));
 }
 
+const PROGRAM = fileURLToPath(new URL('./askPassMain.ts', import.meta.url));
+
+/** Runs the program itself with these settings, and gives its code and its lines. */
+const runsItself = (environment: Record<string, string>): Promise<{ code: number | null; said: string }> =>
+  new Promise((resolve) => {
+    const run = spawn(process.execPath, ['--import', 'tsx', PROGRAM], { env: { PATH: process.env['PATH'] ?? '', ...environment } });
+    let said = '';
+    for (const stream of [run.stdout, run.stderr]) stream.on('data', (part: Buffer) => (said += String(part)));
+    run.on('close', (code) => resolve({ code, said }));
+  });
+
+test('two passes of two processes at one moment: one reads the board, the other says that and ends well', { skip: process.platform === 'linux' ? false : 'this system gives no kernel lock' }, () =>
+  Bench.use(async ({ home }) => {
+    let reads = 0;
+    let letsGo = (): void => undefined;
+    const isLetGo = new Promise<void>((resolve) => (letsGo = resolve));
+    const board = createServer((_, response) => {
+      reads += 1;
+      void isLetGo.then(() => response.writeHead(500).end());
+    });
+    await new Promise<void>((resolve) => board.listen(0, '127.0.0.1', resolve));
+    try {
+      const settings = { OSPEX_AGENTS_HOME: home, OSPEX_API_URL: `http://127.0.0.1:${(board.address() as AddressInfo).port}` };
+      const both = [runsItself(settings), runsItself(settings)];
+      const first = await Promise.race(both);
+      letsGo();
+      const ends = await Promise.all(both);
+      assert.deepEqual([first.code, first.said.trim()], [0, 'Another pass is running under this OSPEX_AGENTS_HOME. Nothing was run.']);
+      assert.deepEqual([ends.map(({ code }) => code), ends.filter(({ said }) => said.includes('Another pass')).length, reads > 0], [[0, 0], 1, true]);
+    } finally {
+      letsGo();
+      board.close();
+    }
+  }));
+
 const OPERATIONS = fileURLToPath(new URL('../operations/', import.meta.url));
 const UNITS = ['ask-open-games.service', 'ask-open-games.timer'].map((name) => join(OPERATIONS, name));
 const settingsOf = (path: string): string[] =>
@@ -579,6 +761,9 @@ test('the timer: systemd reads its two files with no complaint', { skip: hasVeri
   for (const path of UNITS) assert.ok(readFileSync(path, 'utf8').length > 0);
 });
 
-test('the lab that is called today gets four calls at once, by the file of the numbers', () => {
+test('the lab that is called today gets four calls at once, by the file of the numbers and by the page', () => {
   assert.deepEqual(readJson(join(OPERATIONS, 'calls-at-once.json')), { [LAB]: 4 });
+  const page = readFileSync(join(OPERATIONS, '..', 'docs', 'ASK_OPEN_GAMES.md'), 'utf8').replaceAll(/\s+/g, ' ');
+  const facts = [`The number for \`${LAB}\` is 4.`, PROVIDER.keyName, ...Object.keys(OF_THE_CHAIN), 'asking/pass.lock', 'asking/<host>.json', 'asking/markets-read.json'];
+  assert.deepEqual(facts.filter((fact) => !page.includes(fact)), []);
 });

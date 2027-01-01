@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { BASELINE_RULES_LEAGUES } from './baselineRules.js';
 import { DEFAULT_OSPEX_API_URL, envValue } from './config.js';
 import { faultsOf } from './marketNumber.js';
-import { MS_PER_SECOND, readGame, shown, startSchema, type BoardBlock, type BoardGame } from './publicBoard.js';
+import { MS_PER_SECOND, readEveryEntry, readGame, shown, startSchema, type BoardBlock, type BoardGame, type EntryOfGame } from './publicBoard.js';
 
 /** A game that has not started, as one read of the board gave it. */
 export interface PlannedGame {
@@ -56,8 +56,27 @@ export type Listed = { game: BoardGame; block: BoardBlock } | string;
 
 /** Reads the public board now for one game. */
 export async function readListed(gameId: string): Promise<Listed> {
-  const read = await readGame(envValue('OSPEX_API_URL') ?? DEFAULT_OSPEX_API_URL, gameId, BASELINE_RULES_LEAGUES);
+  const read = await readGame(boardUrl(), gameId, BASELINE_RULES_LEAGUES);
   if (read.kind === 'listed') return read;
-  if (read.kind === 'not read') return `The board was not read: ${read.why}.`;
-  return `Game ${gameId} is not on the board, which was read to its end for ${BASELINE_RULES_LEAGUES.join(' and ')}.`;
+  return read.kind === 'not read' ? notReadWords(read.why) : notThereWords(gameId);
 }
+
+/** Every game that one read of the public board gave, soonest start first, and what could not be read of it, a line for each part. */
+export interface WholeBoard {
+  games: readonly EntryOfGame[];
+  gaps: readonly string[];
+  /** One game as this read lists it, or why there is none. */
+  listed: (game: string) => Listed;
+}
+
+/** Reads the public board now, whole. */
+export async function readWholeBoard(): Promise<WholeBoard> {
+  const { games, gaps } = await readEveryEntry(boardUrl(), BASELINE_RULES_LEAGUES);
+  const byNumber = new Map(games.map((entry) => [entry.game.gameId, entry]));
+  const lines = gaps.map(({ what, why }) => `${what}: ${why}`);
+  return { games, gaps: lines, listed: (game) => byNumber.get(game) ?? (lines.length === 0 ? notThereWords(game) : notReadWords(lines.join('; '))) };
+}
+
+const boardUrl = (): string => envValue('OSPEX_API_URL') ?? DEFAULT_OSPEX_API_URL;
+const notReadWords = (why: string): string => `The board was not read: ${why}.`;
+const notThereWords = (game: string): string => `Game ${game} is not on the board, which was read to its end for ${BASELINE_RULES_LEAGUES.join(' and ')}.`;

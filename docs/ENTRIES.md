@@ -49,8 +49,8 @@ and fresh.
 
 ## A model
 
-[`yarn -s ask`](ASK.md) writes an entry for each answer that it keeps, where the number that the model was shown still
-stood when the answer came. The entry is made from the ask's [public record](PUBLIC-RECORD.md) and from nothing else, and
+[`yarn -s ask-open-games`](ASK_OPEN_GAMES.md) writes an entry for each answer that it keeps, where the number that the
+model was shown still stood when the answer came. The entry is made from the ask's [public record](PUBLIC-RECORD.md) and from nothing else, and
 `asked.record` is that file's SHA-256. A trial has no entry.
 
 ## A person

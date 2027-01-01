@@ -28,6 +28,9 @@ export const answersFolder = (home: string): string => join(home, 'answers');
 /** The folder of what became of the entries, one file for each. */
 export const RECORDING_FOLDER = 'recording';
 
+/** The folder of what the pass that asks every open game knows from one look to the next. */
+export const ASKING_FOLDER = 'asking';
+
 /** The folder of what models answered in trials. No bet is made from it. */
 export const trialsFolder = (home: string): string => join(home, 'trials');
 
