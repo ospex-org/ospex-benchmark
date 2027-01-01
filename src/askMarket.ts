@@ -4,7 +4,7 @@ import { callsTold, keepAsk, keepHeld, keepStopped, openAskOf, type KeptFiles, t
 import { askTwice, hasReached, isAnotherDue, MOST_TRIES, TOO_OLD, type NotSent, type Try, type TryWorld } from './askTries.js';
 import { HELD, type Purse } from './dayPurse.js';
 import { orInstead } from './failedStep.js';
-import { callsLeft, callsNotMade, endOfAnswer, UNTOUCHED, withCall, withHeld, withLastEnd, type CallEnd, type Closed, type ClosedBy, type CountedCall, type MarketFile, type MarketState } from './marketFile.js';
+import { callsLeft, callsNotMade, endOfAnswer, UNTOUCHED, withCall, withEnd, withHeld, type CallEnd, type Closed, type ClosedBy, type CountedCall, type MarketFile, type MarketState } from './marketFile.js';
 import { hasStarted, type Listed } from './plannedGame.js';
 import { hasAnswer, HELD_BY_CAP, isFollowed, NOT_READ_YET, picksIn, publicRecords, STOOD, isEndOf, type Again, type KeptPublic } from './publicRecord.js';
 import type { RunClock } from './runClock.js';
@@ -89,7 +89,7 @@ export async function askMarket(ask: Ask, place: AskedPlace, key: string, world:
         cost: came.cost,
         ends: () => {
           const state = file.read();
-          file.write({ ...state, calls: withLastEnd(state.calls, came), stopped: [], came: open });
+          file.write({ ...state, calls: withEnd(state.calls, last.at, came), stopped: [], came: open });
         },
       });
       const listed = await world.read(ask.game);

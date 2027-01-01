@@ -82,9 +82,11 @@ export function withCall(state: MarketState, at: number, reserve: number): Marke
 /** A market whose next call the cap of the day holds back. Of an ask that it held before, the first one stays. */
 export const withHeld = (state: MarketState, held: HeldAsk): MarketState => ({ ...state, held: state.held === null ? held : { ...state.held, start: held.start } });
 
-/** The calls of a market with what came of the last one, and what that cost. */
-export const withLastEnd = (calls: readonly CountedCall[], came: Pick<CountedCall, 'end' | 'cost'>): CountedCall[] =>
-  calls.map((call, index) => (index === calls.length - 1 ? { ...call, ...came } : call));
+/** The calls of a market with what came of the one that went out at a time in milliseconds, and what that cost. Of more than one it is the last. */
+export function withEnd(calls: readonly CountedCall[], at: number, came: Pick<CountedCall, 'end' | 'cost'>): CountedCall[] {
+  const last = calls.map((call) => Date.parse(call.at)).lastIndexOf(at);
+  return calls.map((call, index) => (index === last ? { ...call, ...came } : call));
+}
 
 /** What came of a call, by the faults of its answer, or by null where it gave none. */
 export function endOfAnswer(faults: readonly unknown[] | null): CallEnd {

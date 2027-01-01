@@ -4,7 +4,7 @@ import { z } from 'zod/v4';
 import { askFolder, daysFolder, locksFolder, namesIn } from './agentsHome.js';
 import { textOf } from './askKeep.js';
 import type { MostOfCalls } from './dayMost.js';
-import { bytesAt, replaceFile, setAside } from './durableFile.js';
+import { bytesAt, nextTextOf, replaceFile, setAside } from './durableFile.js';
 import { NotAsked } from './gameInput.js';
 import { callsNotMade, marketFile, type CountedCall, type MarketState } from './marketFile.js';
 import { hasStarted } from './plannedGame.js';
@@ -130,8 +130,19 @@ function marketAt(home: string, path: string): MarketState | null {
   }
 }
 
-/** The names in a folder of locks that are of no market's file: a lock, a file that is being written, and one that only tries the folder. */
-const OF_NO_MARKET = /\.(lock|new|probe)$/;
+/** What the names end in of the files in a folder of locks that can be of no market: a lock, a file that is being written, and one that only tries the folder. */
+const NO_MARKETS_NAME = /\.(lock|new|probe)$/;
+
+/**
+ * The names in a folder of locks, without those of files that are of no market. A person can have given a market's file a name
+ * that ends as theirs do. So one of them is left out only with nothing in it, or as the next text of a file that is there too.
+ */
+function marketNamesIn(folder: string): string[] {
+  const names = namesIn(folder);
+  const isEmpty = (name: string): boolean => (statSync(join(folder, name), { throwIfNoEntry: false })?.size ?? 0) === 0;
+  const isNextText = (name: string): boolean => names.some((each) => name === nextTextOf(each));
+  return names.filter((name) => !(NO_MARKETS_NAME.test(name) && (isEmpty(name) || isNextText(name))));
+}
 
 /** What a file has of the name of its market's: all up to `.open.json`, or the whole of a name that a person gave it. */
 const MARKET_NAME = /^(?:.+?\.open\.json|.+)/;
@@ -148,7 +159,7 @@ const everyMarket = (home: string): MarketFiles[] =>
   [false, true].flatMap((trial) => {
     const folder = locksFolder(askFolder(home, trial));
     const byFile = new Map<string, string[]>();
-    for (const name of namesIn(folder).filter((each) => !OF_NO_MARKET.test(each))) {
+    for (const name of marketNamesIn(folder)) {
       const file = MARKET_NAME.exec(name)?.[0];
       if (file !== undefined) byFile.set(file, [...(byFile.get(file) ?? []), join(folder, name)]);
     }

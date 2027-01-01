@@ -644,21 +644,28 @@ test('two calls of one market that went out in the same millisecond both count, 
     const { sent } = await run(scene, { gives });
     const times = marketIn(scene)?.calls?.map(({ at }) => at) ?? [];
     assert.deepEqual([sent.length, times.length, new Set(times).size], [2, 2, 1]);
-    assert.ok((await dayCost(scene)).text.includes('stands at $160.00 of $200.00'));
+    const { text } = await dayCost(scene);
+    assert.ok(text.includes('stands at $160.00 of $200.00'), text);
   }));
 
 const ofRepo = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+
+/** What the page has a person add to the name of a closed trial's file, to start the trial over. */
+const SET_ASIDE = '.closed';
 
 test('the standing cap is $200, in one file of the repo', () => {
   assert.deepEqual(JSON.parse(ofRepo('operations/day-cap.json')), { usd: 200 });
 });
 
-test('the pages say what the code does: the cap of its file, the room for a search, the two commands of the day, and that no timer may start ask yet', () => {
+test('the pages say what the code does: the cap of its file, the room for a search, the two commands of the day, how a closed trial is set aside, and that no timer may start ask yet', () => {
   const { usd } = JSON.parse(ofRepo('operations/day-cap.json')) as { usd: number };
   const { scripts } = JSON.parse(ofRepo('package.json')) as { scripts: Record<string, string> };
   assert.deepEqual([scripts['raise-day-cap'], scripts['day-cost']], ['tsx src/raiseDayCapMain.ts', 'tsx src/dayCostMain.ts']);
   const facts = [`$${usd}`, '`yarn -s raise-day-cap', '`yarn -s day-cost`', 'no timer may start it yet'];
-  const pages = { 'docs/ASK.md': [...facts, `one cap: $${usd}`, `${SEARCH_ROOM.toLocaleString('en-US')} tokens`], 'README.md': facts };
+  const pages = {
+    'docs/ASK.md': [...facts, `one cap: $${usd}`, `${SEARCH_ROOM.toLocaleString('en-US')} tokens`, `add \`${SET_ASIDE}\` to the end of its name`],
+    'README.md': facts,
+  };
   for (const [page, said] of Object.entries(pages)) {
     const text = ofRepo(page).replaceAll(/\s+/g, ' ');
     assert.deepEqual(said.filter((fact) => !text.includes(fact)), [], page);
@@ -765,7 +772,7 @@ test('no time alone skips an ask: a run waits for the lock of the day as long as
       if (lines === 0) return;
       assert.equal(said[0], "This run has waited since Sun 12/27, 1:32 PM ET for the lock of the day's sum, which another run holds. It waits on.");
       const [, seconds] = /^It has the lock now, after (\d+) seconds\.$/.exec(said[1] ?? '') ?? [];
-      assert.ok(Math.abs(Number(seconds) - ms / SECOND) <= 2, said[1]);
+      assert.ok(Math.abs(Number(seconds) - ms / SECOND) <= 2, said[1] ?? 'no line says how long the wait was');
     });
   }
 });
@@ -945,20 +952,101 @@ for (const [name, path] of Object.entries(OF_THE_SUM)) {
   });
 }
 
+/**
+ * Runs one entrant twice for one game at the same time, each time with one call: the second call goes out while the first is
+ * out. `isFirstBack` says which one comes back first. This acts out a lock whose file was lost under the first run: the second
+ * run is given a free one. No file is removed here, since a file that a run holds open does not go in the same way on Windows
+ * and on Linux.
+ */
+async function runsBeside(scene: Scene, { first, second, isFirstBack }: { first: number; second: number; isFirstBack: boolean }): Promise<void> {
+  let comesBack = (): void => undefined;
+  let isOut = (): void => undefined;
+  const back = new Promise<void>((resolve) => (comesBack = resolve));
+  const out = new Promise<void>((resolve) => (isOut = resolve));
+  const thinks = (): Promise<void> => {
+    isOut();
+    return back;
+  };
+  const one = run(scene, { cap: NO_LIMIT, costs: first, thinks });
+  await out;
+  scene.passes(MINUTE);
+  const firstEnds = async (): Promise<void> => {
+    comesBack();
+    await one;
+  };
+  const other = await run(scene, { cap: NO_LIMIT, costs: second, thinks: () => (isFirstBack ? firstEnds() : undefined), over: { lock: () => FREE } });
+  await firstEnds();
+  assert.deepEqual([other.sent.length, marketIn(scene)?.calls?.length], [1, 2], 'there were not two calls at once');
+}
+
+for (const isFirstBack of [true, false]) {
+  test(`two calls of one market that were out at once, since the lock's file was lost, each count at their own cost: the ${isFirstBack ? 'first' : 'second'} one is back first`, async () => {
+    const next = await firstReserve(OTHER);
+    const spent = LITTLE + FAR_ABOVE;
+    const sent: number[] = [];
+    for (const cap of [spent + next, spent + next - LEAST]) {
+      await useTotals(async (scene) => {
+        await runsBeside(scene, { first: LITTLE, second: FAR_ABOVE, isFirstBack });
+        sent.push((await run(scene, { ...OTHER, cap })).sent.length);
+      });
+    }
+    assert.deepEqual(sent, [1, 0]);
+  });
+}
+
+const TRIAL = { ...OTHER, extra: ['--trial'] } as const;
+/** The most that the calls of the day come to by its file. */
+const mostIn = (scene: Scene): number => sumOf(readIfThere<DayFile>(dayFile(scene))?.calls.map(({ most }) => most) ?? []);
+
 /** Names that a person can give the file of a closed trial to start it over. */
-const BY_HAND = ['old.open.json', 'first try.json', '.open.json.old', '.open.json.1.aside'];
+const BY_HAND = [`.open.json${SET_ASIDE}`, 'old.open.json', 'first try.json', '.open.json.old', '.open.json.1.aside', 'first try.lock', 'first try.new', 'first try.probe', '.open.json.lock', '.open.json.probe'];
 for (const name of BY_HAND) {
   test(`the call of a trial whose file got another name by hand is found when its day is made anew: ${name}`, () =>
     useTotals(async (scene) => {
-      const trial = { ...OTHER, extra: ['--trial'] };
-      await spends(scene, STANDING_CAP, trial);
-      const path = marketFile(scene, trial);
+      await spends(scene, STANDING_CAP, TRIAL);
+      const path = marketFile(scene, TRIAL);
       renameSync(path, name.startsWith('.') ? path.replace('.open.json', name) : join(dirname(path), name));
       rmSync(dayFile(scene));
-      assert.equal((await run(scene)).sent.length, 0);
-      assert.ok(sumOf(readIfThere<DayFile>(dayFile(scene))?.calls.map(({ most }) => most) ?? []) >= STANDING_CAP);
+      assert.deepEqual([(await run(scene)).sent.length, mostIn(scene)], [0, STANDING_CAP]);
     }));
 }
+
+test('each call of a trial that was set aside twice as the page says is found when its day is made anew', () =>
+  useTotals(async (scene) => {
+    const path = marketFile(scene, TRIAL);
+    for (const name of [`${path}${SET_ASIDE}`, `${path}${SET_ASIDE}${SET_ASIDE}`]) {
+      await spends(scene, STANDING_CAP / 2, TRIAL);
+      renameSync(path, name);
+      scene.passes(MINUTE);
+    }
+    rmSync(dayFile(scene));
+    assert.deepEqual([(await run(scene)).sent.length, mostIn(scene)], [0, STANDING_CAP]);
+  }));
+
+test('a lock, a file that was begun and one that only tried the folder are no market when a day is made anew', async () => {
+  const cap = await firstReserve();
+  await useTotals(async (scene) => {
+    const path = marketFile(scene);
+    mkdirSync(dirname(path), { recursive: true });
+    for (const name of [path.replace(/\.total\.open\.json$/, '.lock'), `${path}.new`, join(dirname(path), '1.probe')]) writeFileSync(name, '');
+    assert.equal((await run(scene, { cap })).sent.length, 1);
+  });
+});
+
+test('the file of a market that another run writes anew while a day begins adds no call to that day', async () => {
+  const toNextDay = (scene: Scene): void => {
+    for (const game of [PISTONS, CANADIENS]) startsLater(scene, game, A_DAY);
+    scene.passes(TO_LATE_EVENING + OVER_MIDNIGHT);
+  };
+  const cap = await firstReserve({}, toNextDay);
+  await useTotals(async (scene) => {
+    await spends(scene, LITTLE);
+    const path = marketFile(scene, OTHER);
+    writeFileSync(`${path}.new`, readFileSync(path));
+    toNextDay(scene);
+    assert.equal((await run(scene, { cap })).sent.length, 1);
+  });
+});
 
 /** Ways in which a day reaches its cap while there is room under it for a further call, or comes to have some. */
 const REACHED: Record<string, (scene: Scene) => Promise<Asked>> = {

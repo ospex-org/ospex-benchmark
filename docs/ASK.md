@@ -164,11 +164,17 @@ again. No run and no timer raises it.
 wait. It calls nothing and writes nothing.
 
 **What the cap is held to.** The cap is built to stay right through any one fault on a day: one of its files lost or
-damaged, one write that fails, or the program stopped at any step. After such a fault it still has the right sum, or it
-holds the day's asks until the operator raises the cap. It is not built for two or more such faults on the same day. The
-day's sum can then come out too low, by at most what the lost records held, and calls can go out that the cap would have
-held. The cap does not see a file that was changed and still reads as its form: a number changed by hand, or a file put
-back from an older copy.
+damaged while no run is going, one write that fails, or the program stopped at any step. After such a fault it still has
+the right sum, or it holds the day's asks until the operator raises the cap or, where one of its files cannot be used, puts
+that file right. It is not built for two or more such faults on the same day, and not for a person or another program that
+removes, renames or changes one of its files while a run is going. The day's sum can then come out too low, by at most what
+the lost records held, and calls can go out that the cap would have held. The cases of that kind that are known are listed
+under this paragraph.
+- When the whole folder `days` is removed while a run is in its step on the day's sum, a second run can lock the new
+  folder, and on a day with no call yet the calls of the two can then count as one.
+
+The cap does not see a file that was changed and still reads as its form: a number changed by hand, or a file put back from
+an older copy.
 
 Where the file of a day is damaged or gone, it is made anew from the files of all markets. A raise that was in it is
 lost, and the standing cap holds. The file can have said that the day had reached its cap. The day is taken to have
@@ -216,9 +222,10 @@ A market gets no further call either when anything of it is from before its call
 a file is still settled, and is a pick where its number stands.
 
 **A trial** has a count of its own, with the same limit and the same ends. It is not held against the records, but a file
-of the version `open-ask-v1` closes it too. To ask a closed one again, set its file aside by hand: give
-`trials/locks/<entrant>.<game>.<market>.open.json` another name in that folder. The line that refuses the trial names that
-file. Leave it there: its calls are looked for in that folder when the file of their day is lost.
+of the version `open-ask-v1` closes it too. To ask a closed one again, set its file
+`trials/locks/<entrant>.<game>.<market>.open.json` aside by hand: add `.closed` to the end of its name. Where a file of that
+name is there already, add `.closed` once more. The line that refuses the trial names the file. Leave it in that folder: its
+calls are looked for there when the file of their day is lost.
 
 **A step that fails after a call** does not end the ask, and its try is in the record with the same fields as any other.
 When the reading of what came fails, nothing was read of it. When the check of the answer fails, the turn is kept as it

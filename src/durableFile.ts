@@ -20,12 +20,15 @@ export function syncDir(dir: string): void {
   }
 }
 
+/** Where the next text of a file is written, before it gets the file's own name. */
+export const nextTextOf = (path: string): string => `${path}.new`;
+
 /**
  * Writes a file whole or not at all: a new file beside it, flushed, and renamed over it. One process at
  * a time may write a path: the new file's name is the same each time.
  */
 export function replaceFile(path: string, text: string): void {
-  const beside = `${path}.new`;
+  const beside = nextTextOf(path);
   writeFlushed(beside, text);
   renameSync(beside, path);
   syncDir(dirname(path));
