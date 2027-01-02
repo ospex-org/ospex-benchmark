@@ -31,6 +31,7 @@ import {
   type SignAnswer,
 } from './testFixtures/recordBench.js';
 import { isFileModule, namesIt, outsideModulesOf, reachedFrom, unnamedIn, unreadIn, type SourceRead } from './testFixtures/sourceReader.js';
+import { startLine } from './testFixtures/unitLine.js';
 
 const SOURCE = dirname(fileURLToPath(import.meta.url));
 const [MODEL_MONEYLINE, MODEL_TOTAL] = MODEL_ENTRIES as [string, string];
@@ -1083,7 +1084,7 @@ test('the timer: it starts the pass every minute, and the service names the sett
   const linesOf = (name: string): string[] => readFileSync(join(operations, name), 'utf8').split(/\r?\n/).filter((line) => line !== '' && !line.startsWith('#'));
   const service = linesOf('record-entries.service');
   const linesWith = (words: string): string[] => service.filter((line) => line.includes(words));
-  assert.deepEqual(linesWith('Environment'), ['PassEnvironment=OSPEX_AGENTS_HOME OSPEX_TAKE_MAIN POLYGON_RPC_URL OSPEX_ENTRY_COST_CAP']);
-  assert.deepEqual(linesWith('Exec'), ['ExecStart=/usr/bin/env yarn -s record-entries']);
+  assert.deepEqual(linesWith('Environment'), ['PassEnvironment=OSPEX_NODEJS_HOME OSPEX_AGENTS_HOME OSPEX_TAKE_MAIN POLYGON_RPC_URL OSPEX_ENTRY_COST_CAP']);
+  assert.deepEqual(linesWith('Exec'), [startLine('src/recordEntriesMain.ts')]);
   assert.deepEqual(linesOf('record-entries.timer').filter((line) => line.startsWith('On')), ['OnCalendar=minutely']);
 });

@@ -10,11 +10,13 @@
 # The interval of ask-open-games.timer is no deadline for a pass. One lives while a call of its own is out, which
 # can be hours, and looks at the board each minute meanwhile. To stop the asks, stop the timer and, if a pass
 # is running, this service too. A call that is out by then counts as one of the two for its market.
+#
+# OSPEX_NODEJS_HOME is the folder that holds the Node that .node-version names. Without that Node nothing is run.
 
 [Unit]
 Description=One pass that asks the models about every open game
 
 [Service]
 Type=oneshot
-PassEnvironment=OSPEX_AGENTS_HOME OSPEX_API_URL ANTHROPIC_API_KEY
-ExecStart=/usr/bin/env yarn -s ask-open-games
+PassEnvironment=OSPEX_NODEJS_HOME OSPEX_AGENTS_HOME OSPEX_API_URL ANTHROPIC_API_KEY
+ExecStart=/bin/sh -c 'exec "$${OSPEX_NODEJS_HOME}/node-v$$(cat .node-version)-linux-x64/bin/node" --import tsx src/askPassMain.ts'

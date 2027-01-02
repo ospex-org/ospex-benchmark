@@ -19,6 +19,7 @@ import {
   type PageAnswer,
   type StandInAnswer,
 } from './testFixtures/picksBench.js';
+import { startLine } from './testFixtures/unitLine.js';
 
 const EVERY = ['--every-open-game'];
 const PISTONS = '769';
@@ -704,8 +705,8 @@ test('the timer: its two files start one pass every minute, and name each settin
   const [service = '', timer = ''] = UNITS;
   assert.deepEqual(settingsOf(service), [
     'Type=oneshot',
-    'PassEnvironment=OSPEX_AGENTS_HOME OSPEX_API_URL',
-    'ExecStart=/usr/bin/env yarn -s picks --every-open-game',
+    'PassEnvironment=OSPEX_NODEJS_HOME OSPEX_AGENTS_HOME OSPEX_API_URL',
+    startLine('src/picksMain.ts --every-open-game'),
   ]);
   assert.deepEqual(settingsOf(timer), ['OnCalendar=minutely', 'AccuracySec=1s', 'WantedBy=timers.target']);
 });

@@ -13,6 +13,7 @@ import { CANADIENS, countFile, PISTONS, PLAIN, readJson, SEARCH } from './testFi
 import { answerTo, FAULT, NO_NUMBER } from './testFixtures/askScene.js';
 import { CAP, GOOD, LAB, mostAtOnce, OTHER_KEY, OTHER_LAB, PassScene, type Answer, type Asked, type Back } from './testFixtures/askPassScene.js';
 import { Bench, ENDPOINTS, fetchedAt, HOUR, MINUTE, numbersOf, SECOND } from './testFixtures/picksBench.js';
+import { startLine } from './testFixtures/unitLine.js';
 
 /** Captured games by how long after the first look of a case they start: 86, 116 and 206 minutes. */
 const FIRST_GAME = '775';
@@ -783,8 +784,8 @@ test('the timer: its two files start the pass every minute, with no limit of tim
   const [service = '', timer = ''] = UNITS;
   assert.deepEqual(settingsOf(service), [
     'Type=oneshot',
-    `PassEnvironment=OSPEX_AGENTS_HOME OSPEX_API_URL ${PROVIDER.keyName}`,
-    'ExecStart=/usr/bin/env yarn -s ask-open-games',
+    `PassEnvironment=OSPEX_NODEJS_HOME OSPEX_AGENTS_HOME OSPEX_API_URL ${PROVIDER.keyName}`,
+    startLine('src/askPassMain.ts'),
   ]);
   assert.deepEqual(settingsOf(timer), ['OnCalendar=minutely', 'AccuracySec=1s', 'WantedBy=timers.target']);
   const { scripts } = JSON.parse(readFileSync(join(OPERATIONS, '..', 'package.json'), 'utf8')) as { scripts: Record<string, string> };
