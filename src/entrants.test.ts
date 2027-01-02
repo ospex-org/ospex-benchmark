@@ -23,10 +23,20 @@ function readText(text: string): EntrantRow[] | string {
 }
 const readRows = (...rows: unknown[]): EntrantRow[] | string => readText(JSON.stringify(rows));
 
+/** The address that signs the operator's entries, with the capitals of its checksum. */
+const OPERATORS_ADDRESS = '0xa5FE2d1dd5Ed1F8E651E579C20B776c1aEd23305';
+
+/** The block in which the recorder was made. */
+const RECORDERS_BLOCK = 100086254;
+
 test("the list of this repo can be used, and holds no published test address", () => {
   const rows = readEntrants(ENTRANTS_FILE);
   assert.ok(typeof rows !== 'string', String(rows));
   assert.equal(rows.some(({ address }) => address === TEST_AUTHOR), false);
+});
+
+test("the list of this repo holds the operator's row and no other: the address is its checksum's in small letters, and it counts from the recorder's block on", () => {
+  assert.deepEqual(readEntrants(ENTRANTS_FILE), [{ entrant: 'vince', address: OPERATORS_ADDRESS.toLowerCase(), first: RECORDERS_BLOCK, last: null }]);
 });
 
 test('a row counts from its first block to its last one, both included, and one that has ended stays in the list', () => {

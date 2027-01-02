@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
+import { ENTRANTS_FILE, isPerson, readEntrants } from './entrants.js';
 import {
   Bench,
   boardFetchedAt,
@@ -9,10 +10,12 @@ import {
   changed,
   ended,
   EVERY_ROW,
+  fetchGameAt,
   gameOf,
   numbersOf,
   page,
   PERSON,
+  SECOND,
   TEST_AUTHOR,
 } from './testFixtures/picksBench.js';
 import { runWriteEntry, typedLines } from './writeEntryMain.js';
@@ -357,10 +360,30 @@ test('what is typed is given line by line, also when it came at once, and its en
   assert.equal(String(output.read(output.readableLength)).startsWith('One: Two: Three: Four: '), true);
 });
 
-test('the command itself: with the list of this repo, which has no person yet, it says so and ends', () =>
+test("the command itself, with the list of this repo: before its person's first block it says that nobody is in the list, and from that block on it keeps the entry under that person's name and address", () =>
   Bench.use(async (bench) => {
-    bench.board.nhl[0] = page(changed('nhl', (listing) => (gameOf(listing, CANADIENS).start = '9999999999')));
-    const { code, out, err } = await ended(bench.writeEntryCommand(['--game', CANADIENS], '6\n3\n\nwrite\n'));
-    assert.deepEqual([code, out.trimEnd(), err], [1, NO_PERSON, '']);
+    const rows = readEntrants(ENTRANTS_FILE);
+    assert.ok(typeof rows !== 'string', String(rows));
+    const [person, ...others] = rows.filter(isPerson);
+    assert.ok(person !== undefined && others.length === 0, 'the list of this repo has one person');
+    const writeAt = (block: number): ReturnType<typeof ended> => {
+      const seconds = Math.floor(Date.now() / SECOND);
+      const listing = changed('nhl', (board) => {
+        Object.assign(board.block, { number: String(block), time: String(seconds) });
+        const game = gameOf(board, CANADIENS);
+        game.start = '9999999999';
+        fetchGameAt(game, seconds * SECOND);
+      });
+      bench.board.nhl[0] = page(listing);
+      return ended(bench.writeEntryCommand(['--game', CANADIENS], '6\n3\n\nwrite\n'));
+    };
+
+    const before = await writeAt(person.first - 1);
+    assert.deepEqual([before.code, before.out.trimEnd(), before.err], [1, NO_PERSON, '']);
     assert.deepEqual(bench.entries(), {});
+
+    const { code, err } = await writeAt(person.first);
+    assert.deepEqual([code, err], [0, '']);
+    const kept = Object.entries(bench.entries()).map(([name, text]) => [name, (JSON.parse(text) as { author: string }).author]);
+    assert.deepEqual(kept, [[`${person.entrant}.${CANADIENS}.total.entry`, person.address]]);
   }));
