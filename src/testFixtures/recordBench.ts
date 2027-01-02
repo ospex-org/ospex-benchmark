@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256Hex } from '../canonical.js';
@@ -255,7 +255,7 @@ export class RecordBench {
     mkdirSync(join(this.answersFolder, 'public'), { recursive: true });
     for (const file of readdirSync(OLD_ASKS).filter((each) => games.some((game) => each.startsWith(`${ASKED}.${game}.`)))) {
       const folder = file.endsWith('.entry') ? this.answersFolder : join(this.answersFolder, 'public');
-      copyFileSync(join(OLD_ASKS, file), join(folder, file.replace(ASKED, MODEL)));
+      writeFileSync(join(folder, file.replace(ASKED, MODEL)), readFileSync(join(OLD_ASKS, file)));
     }
     for (const name of Object.keys(this.entries()).filter((each) => !names.includes(each))) this.remove(`${name}.entry`);
     assert.deepEqual(Object.keys(this.entries()).sort(), [...names].sort());

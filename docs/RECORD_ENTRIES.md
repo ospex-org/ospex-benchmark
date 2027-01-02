@@ -148,6 +148,8 @@ In `OSPEX_AGENTS_HOME`:
 | `send-entry-sender/` | what `send-entries` knows of its transactions | a person makes the folder, `send-entries` fills it |
 | `recording/` | one file for each entry that has no proved end, the lock, and the others in `ended/` | this command |
 
+Make the home folder, and each folder here that a person makes, with `mkdir -m 700`. Give a password's file `chmod 600`.
+
 It needs a system with `/usr/bin/flock`, so it runs on Linux. Elsewhere it says so and runs nothing.
 
 ## Every minute
