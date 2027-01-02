@@ -3897,6 +3897,10 @@ MUTANTS = [
      'if (argv.length > 0) throw',
      'if (argv.length < 0) throw',
      ['src/askPass.test.ts']),
+    ('M909-a-place-holds-once-the-lab-left-another-call-without-an-answer', 'src/labs.ts',
+     'return place === this.#unanswered;',
+     'return true;',
+     ['src/askPass.test.ts']),
 ]
 
 

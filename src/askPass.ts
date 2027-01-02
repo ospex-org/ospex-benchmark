@@ -271,7 +271,7 @@ export class AskPass {
         const plan: Plan = { ...asked, game, trial: false, show: false };
         const pick: PickName = { entrant: asked.entrant.entrant, game, market };
         const left = this.#callsDue(plan, pick, { entry, planned });
-        return left === 0 ? [] : [{ start, callsLeft: left, goes: () => this.#works(this.#ask(gate, plan, pick, key)) }];
+        return left === 0 ? [] : [{ start, callsLeft: left, goes: (place) => this.#works(this.#ask(new Passage(gate, place), plan, pick, key)) }];
       }),
     );
   }
@@ -329,8 +329,7 @@ export class AskPass {
   }
 
   /** Asks one market, whose ask has a place at its lab, with a read of the board of its own. What goes wrong with it is said, and ends nothing else. */
-  async #ask(gate: LabGate, plan: Plan, pick: PickName, key: string): Promise<void> {
-    const passage = new Passage(gate);
+  async #ask(passage: Passage, plan: Plan, pick: PickName, key: string): Promise<void> {
     let held: Held | null = null;
     try {
       held = this.#takes(pick);

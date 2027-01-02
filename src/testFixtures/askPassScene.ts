@@ -108,6 +108,8 @@ export class PassScene {
   entrants: Record<string, readonly string[]> = { [LAB]: [SEARCH], [OTHER_LAB]: [PLAIN] };
   /** Whether the entrants have prompts that are drafts. */
   hasDrafts = false;
+  /** How long a read of a page of the board takes that begins now, in milliseconds. */
+  readTakes: () => number = () => 0;
   /** How many runs were started. */
   started = 0;
   /** What no case may ever see: two calls at once for one entrant and market, a third one, another lab's key, or a pause that outlives its run. */
@@ -243,9 +245,12 @@ export class PassScene {
 
   /** Takes the lock of an entrant and a game, as an ask by hand does, and gives back what lets it go. */
   holds(entrant: string, game: string): () => void {
-    const path = join(this.scene.bench.home, 'answers', 'locks', `${entrant}.${game}.lock`);
-    this.held.add(path);
-    return () => this.held.delete(path);
+    return this.locksAt(join('answers', 'locks', `${entrant}.${game}.lock`));
+  }
+
+  /** Takes the lock of the day's sum, as another run does that has a call to count, and gives back what lets it go. */
+  holdsTheSum(): () => void {
+    return this.locksAt('days');
   }
 
   /** The calls that a lab got. */
@@ -278,6 +283,12 @@ export class PassScene {
   /** The file in which the pass keeps the time up to which it read the files of the markets. */
   get fileOfReads(): string {
     return this.fileOfPass('markets-read.json');
+  }
+
+  private locksAt(name: string): () => void {
+    const path = join(this.scene.bench.home, name);
+    this.held.add(path);
+    return () => this.held.delete(path);
   }
 
   private fileOfPass(name: string): string {
@@ -325,6 +336,8 @@ export class PassScene {
 
   private counting(get: typeof fetch): typeof fetch {
     return async (...request) => {
+      const ms = this.readTakes();
+      if (ms > 0) await new Promise<void>((resolve) => this.later(ms, resolve));
       this.reads += 1;
       try {
         const response = await get(...request);

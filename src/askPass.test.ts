@@ -393,6 +393,49 @@ test('the time that a refusal names holds, also once a call that was out before 
     assert.equal(pass.entries().length, 8);
   }));
 
+/** What a lab gives to a call while another ask, which has its place, still reads the board, and how long after that call went out the next one may go. */
+const MEANWHILE: Record<string, { answer: Answer; waits: number }> = {
+  'refuses for its rate and names a time': { answer: refusedFor('300'), waits: SECOND + 300 * SECOND },
+  'does not answer and names none': { answer: OVERLOADED, waits: MINUTE },
+};
+for (const [name, { answer, waits }] of Object.entries(MEANWHILE)) {
+  test(`an ask that still reads the board when its lab ${name} makes no call then, and none of its two is used up`, () =>
+    PassScene.use(async (pass) => {
+      pass.entrants = { [LAB]: [SEARCH] };
+      pass.lists(PISTONS);
+      const firstLook = pass.now;
+      pass.does[LAB] = ({ startsAt }) => (startsAt === firstLook ? answer : GOOD);
+      const readOfTheSecondAsk = READS_A_LOOK + MARKETS;
+      let reads = 0;
+      pass.readTakes = () => ((reads += 1) === readOfTheSecondAsk ? 30 * SECOND : 0);
+      await pass.minutes(10);
+      const [first, ...later] = pass.asked;
+      assert.deepEqual([first?.startsAt, later.length, later.filter(({ startsAt }) => startsAt < firstLook + waits)], [firstLook, 2, []]);
+      const counted = ['spread', 'total'].map((market) => (readJson(countFile(pass.scene.bench, market))['calls'] as unknown[]).length);
+      assert.deepEqual([pass.entries().length, counted.sort()], [2, [1, 2]]);
+    }));
+}
+
+test('a second call that has its place and waits for the lock of the day when its lab names a time does not go out before that time, and its market still gets its pick', () =>
+  PassScene.use(async (pass) => {
+    pass.entrants = { [LAB]: [SEARCH] };
+    pass.lists(PISTONS);
+    const firstLook = pass.now;
+    const refusedAfter = 15 * SECOND;
+    pass.does[LAB] = ({ market, startsAt }) => {
+      if (startsAt > firstLook) return GOOD;
+      return market === 'total' ? { ...refusedFor('300'), after: refusedAfter } : faulty(market);
+    };
+    pass.start();
+    await pass.passes(5 * SECOND);
+    const letsGo = pass.holdsTheSum();
+    await pass.passes(20 * SECOND);
+    letsGo();
+    await pass.minutes(10);
+    const early = pass.asked.filter(({ startsAt }) => startsAt > firstLook && startsAt < firstLook + refusedAfter + 300 * SECOND);
+    assert.deepEqual([early, pass.asked.length, pass.entries().length], [[], 4, 2]);
+  }));
+
 for (const seconds of [100, 300]) {
   test(`the second call for a market waits too where its lab named ${seconds} seconds, and the market still gets its pick`, () =>
     PassScene.use(async (pass) => {
