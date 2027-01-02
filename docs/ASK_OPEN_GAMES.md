@@ -50,9 +50,10 @@ The soonest start goes first. Of markets that start at the same time the entrant
 game's number and by market.
 
 A lab gets no more calls at once than [`operations/calls-at-once.json`](../operations/calls-at-once.json) says for its host.
-A host with no number there gets no call. A place is a call that is out: an ask that reads the board after its call, or
-waits for a second one, holds none. A call that takes long holds back only calls to its own lab, and only while every place
-there is taken.
+A host with no number there gets no call. A place is a call that is out, or one that is about to go out: an ask has it while
+it reads the board before its call, and gives it back once the call has come back or does not go out. An ask that reads the
+board after its call, or waits for a second one, holds none. A call that takes long holds back only calls to its own lab, and
+only while every place there is taken.
 
 **The number for `api.anthropic.com` is 4.** An ask with search of Monday, December 28, 2026 had 70,337 tokens in and took 13
 seconds. One place that is always taken so sends about 325,000 tokens a minute, and four send about 1.3 million. Before the
