@@ -12,11 +12,12 @@ provisional version.
 **Parameter artifact:** [`data/totals-dispersion-TOTALS_V1_PROVISIONAL.json`](../data/totals-dispersion-TOTALS_V1_PROVISIONAL.json)
 — the machine-readable source of truth (full-precision values; this page
 quotes rounded figures). The artifact is regenerated, never hand-edited: a
-unit test recomputes every published number from the committed input datasets
-with exact equality, re-derives the provenance fields (seasons, confidence
-histogram, lock-time range) from the records, and pins every
-method/description field to its published constant — only `generatedAt`
-floats between regenerations.
+unit test recomputes every published number from the committed input datasets,
+and holds it to the same value: the push probabilities and the table's `model`
+column, which come from a power, to 12 digits, and all else exactly. It
+re-derives the provenance fields (seasons, confidence histogram, lock-time
+range) from the records, and pins every method/description field to its
+published constant — only `generatedAt` floats between regenerations.
 
 ## Model
 

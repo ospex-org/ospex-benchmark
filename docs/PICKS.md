@@ -83,6 +83,8 @@ In `OSPEX_AGENTS_HOME`, for an entrant whose label is `ospex-<entrant>`:
 | `picks/` | one file for each pick, the lock, and what failed in the last pass over every open game | this command |
 | `answers/` | the kept answers of the models' entrants, and the entries | `ask-open-games`, `write-entry`, and a pass without `--bet` |
 
+Make the home folder, and each folder here that a person makes, with `mkdir -m 700`. Give a password's file `chmod 600`.
+
 A pass that bets makes none of these folders. Without `picks/` it says so and runs nothing. Without an account's
 folder, `take` refuses.
 

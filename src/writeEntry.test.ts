@@ -357,7 +357,7 @@ test('what is typed is given line by line, also when it came at once, and its en
   const given = [await ask('One: '), await ask('Two: '), await ask('Three: '), await ask('Four: '), await ask('Five: '), await ask('Six: ')];
   close();
   assert.deepEqual(given, ['6', '', ' Déjà vu 🏀 ', 'write', null, null]);
-  assert.equal(String(output.read()).startsWith('One: Two: Three: Four: '), true);
+  assert.equal(String(output.read(output.readableLength)).startsWith('One: Two: Three: Four: '), true);
 });
 
 test("the command itself, with the list of this repo: before its person's first block it says that nobody is in the list, and from that block on it keeps the entry under that person's name and address", () =>
