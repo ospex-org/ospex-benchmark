@@ -63,7 +63,8 @@ export function waitingWords(waits: readonly Wait[]): string[] {
   return [`${wait}, and the first of their games starts ${shortEasternTime(first.start)}:`, ...waits.map(({ file }) => `- ${askWords(file)}`)];
 }
 
-const countOf = (count: number, thing: string): string => `${count} ${thing}${count === 1 ? '' : 's'}`;
+/** So many things of a kind: "1 call" or "2 calls". */
+export const countOf = (count: number, thing: string): string => `${count} ${thing}${count === 1 ? '' : 's'}`;
 
 /** A market's file by its path under the home folder: whether it is a trial's, its entrant, its game and its market. */
 const ASK_FILE = /^(trials)?.*\/([^/]+)\.(\d+)\.([a-z]+)\.open\.json$/;

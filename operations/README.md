@@ -136,3 +136,18 @@ and relevant schema/compatibility gates; exact installed-byte and service-argume
 readback; and an explicitly authorized native first-run/publication acceptance
 with real artifact/served-coverage parity. No push, PR, merge, install, runtime
 repoint, service/timer operation or live test is authorized by this README.
+
+# The asks for every open game: authoring only
+
+Nothing here installs, enables or starts these files. [`docs/ASK_OPEN_GAMES.md`](../docs/ASK_OPEN_GAMES.md) says what the
+pass does and which settings it takes.
+
+- `ask-open-games.service` runs one pass, and `ask-open-games.timer` starts it every minute. The interval is no deadline: a
+  pass can live for hours while a call is out, and no second one starts meanwhile.
+- `calls-at-once.json` says how many calls each lab gets at once, by the host that they go to. A host that is not in it gets
+  no call. A running pass reads it at each look at the board.
+- `day-cap.json` is the cap on what the calls of a day cost, for this pass and for every ask by hand together.
+
+The labs' keys are in one private file, which the install names for this unit alone. The units of `picks` and
+`record-entries` do not get that file, and nothing of the chain is in it: no node, no keystore and no password file. Each of
+the three programs refuses to run with what belongs to the other side.

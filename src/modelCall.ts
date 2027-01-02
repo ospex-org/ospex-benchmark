@@ -28,6 +28,8 @@ export interface Came {
   broken: string | null;
   /** Whether its connection ever stood, by https the secured one. Where that cannot be told it is true. */
   isConnected: boolean;
+  /** The time that the provider named for the next call, as its header has it. It is there only where the header is. */
+  retryAfter?: string;
 }
 
 /** Sends the body of a request to a model's provider with its key, and gives what came back, also of a call that failed. */
@@ -59,6 +61,8 @@ export const callThrough =
         came.isConnected = true;
         came.status = response.statusCode ?? null;
         came.id = [response.headers['request-id'] ?? []].flat()[0] ?? null;
+        const named = response.headers['retry-after'];
+        if (named !== undefined) came.retryAfter = named;
         response.on('data', (part: Buffer) => {
           bytes += part.length;
           if (bytes > mostBytes) return breakOff(`its body is longer than ${mostBytes} bytes`);

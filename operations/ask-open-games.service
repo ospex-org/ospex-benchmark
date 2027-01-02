@@ -1,0 +1,20 @@
+# One pass that asks the models about every open game: docs/ASK_OPEN_GAMES.md says what it does. It places no bet,
+# signs nothing and sends nothing but its requests to the labs.
+#
+# The settings below are named and not given. Their values reach this unit from a private file of its own, which
+# the install names in a drop-in beside the folder of the checkout (EnvironmentFile=, WorkingDirectory=). What
+# a shell exports does not reach a unit that starts at boot. That file holds the labs' keys: no other unit gets
+# it, and nothing of the chain is in it, for the pass does not run beside that. OSPEX_API_URL is the one that
+# may be missing.
+#
+# The interval of ask-open-games.timer is no deadline for a pass. One lives while a call of its own is out, which
+# can be hours, and looks at the board each minute meanwhile. To stop the asks, stop the timer and, if a pass
+# is running, this service too. A call that is out by then counts as one of the two for its market.
+
+[Unit]
+Description=One pass that asks the models about every open game
+
+[Service]
+Type=oneshot
+PassEnvironment=OSPEX_AGENTS_HOME OSPEX_API_URL ANTHROPIC_API_KEY
+ExecStart=/usr/bin/env yarn -s ask-open-games

@@ -52,9 +52,10 @@ and fresh.
 
 ## A model
 
-No command writes a model's entry yet: [`yarn -s ask`](ASK.md) writes a trial, and a trial has no entry. An entry of a
-model is for an answer where the number that the model was shown still stood when the answer came. It is made from the
-[public record](PUBLIC-RECORD.md) of its ask and from nothing else, and `asked.record` is that file's SHA-256.
+[`yarn -s ask-open-games`](ASK_OPEN_GAMES.md) writes an entry for each answer that it keeps, where the number that the
+model was shown still stood when the answer came. The entry is made from the [public record](PUBLIC-RECORD.md) of its ask and
+from nothing else, and `asked.record` is that file's SHA-256. [`yarn -s ask`](ASK.md) writes a trial, and a trial has no
+entry.
 
 ## A person
 
