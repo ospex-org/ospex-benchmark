@@ -33,15 +33,17 @@ clock or by the time of the read. The clock is read once more for each entry, wh
 | `first` | the first block at which the row counts |
 | `last` | the last one, or null while the address is in use |
 
-A row counts at a block from `first` to `last`, both included. An entry belongs to the row that counted at the block where
-it was recorded. An entrant with a new address gets a second row, and a row that has ended stays. Two rows of one entrant,
-or of one address, never count at one block: such a list is refused whole, and nothing is written.
+A row counts at a block from `first` to `last`, both included. An entry belongs to the row that counted at the block of its
+read, which the entry holds under `read`. It stays that row's entry where the row has ended before the entry is written or
+recorded. An entrant with a new address gets a second row, and a row that has ended stays. Two rows of one entrant, or of
+one address, never count at one block: such a list is refused whole, and nothing is written.
 
 An entry's `author` is the address of the row that counts at the block of its read. An entrant with no such row gets no
 entry.
 
-Every entrant on this list is Ospex's own: the six baselines, each model's two entrants, and `vince`, who is the operator
-of Ospex. This line holds for each of them: "Answered for by: Ospex's operator".
+Every entrant that this list can name is Ospex's own: the six baselines, each model's two entrants, and `vince`, who is the
+operator of Ospex. Which of them has a row, and from which block, is what the list itself says. This line holds for each of
+them: "Answered for by: Ospex's operator".
 
 ## The rules
 

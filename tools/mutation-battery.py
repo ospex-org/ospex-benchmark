@@ -3936,6 +3936,22 @@ MUTANTS = [
      "    if os.name == 'nt':\n",
      "    if True:\n",
      ['src/mutationBattery.test.ts']),
+    ('M908-the-pass-runs-with-an-argument', 'src/askPassMain.ts',
+     'if (argv.length > 0) throw',
+     'if (argv.length < 0) throw',
+     ['src/askPass.test.ts']),
+    ('M909-a-place-holds-once-the-lab-left-another-call-without-an-answer', 'src/labs.ts',
+     'return place === this.#unanswered;',
+     'return true;',
+     ['src/askPass.test.ts']),
+    ('M910-a-missing-entry-is-made-again-for-an-entrant-with-no-row-that-counts', 'src/askPass.ts',
+     'if (this.#authorOf(this.#planOf(place), planned) === null) return;',
+     '',
+     ['src/askPass.test.ts']),
+    ('M911-an-answer-that-waits-is-settled-only-where-a-row-counts-at-the-read-that-settles-it', 'src/askPass.ts',
+     'endEarlier(place, board.listed(game), this.#worldOf(noCall, this.#purse, lines));',
+     'if (open === null || this.#authorOf(this.#planOf(place), plannedNow(open, this.#quiet)) !== null) endEarlier(place, board.listed(game), this.#worldOf(noCall, this.#purse, lines));',
+     ['src/askPass.test.ts']),
 ]
 
 

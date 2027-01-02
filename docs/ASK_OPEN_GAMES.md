@@ -32,7 +32,8 @@ its game, no other game and no other entrant.
 
 Each look first does what needs no call, also for a game with nothing due:
 - an answer that waits is settled by this read of the board;
-- a pick whose entry or kept answer is not there gets it from its public record, while the game has not started;
+- a pick whose entry or kept answer is not there gets it from its public record, while the game has not started and its
+  entrant has a row that counts;
 - a market whose game has started, or whose calls are used up, is closed. One with no pick then has its public record.
 
 Two closed markets have no public record: one whose every call was stopped before its end, and one whose count could not be
@@ -49,9 +50,10 @@ The soonest start goes first. Of markets that start at the same time the entrant
 game's number and by market.
 
 A lab gets no more calls at once than [`operations/calls-at-once.json`](../operations/calls-at-once.json) says for its host.
-A host with no number there gets no call. A place is a call that is out: an ask that reads the board after its call, or
-waits for a second one, holds none. A call that takes long holds back only calls to its own lab, and only while every place
-there is taken.
+A host with no number there gets no call. A place is a call that is out, or one that is about to go out: an ask has it while
+it reads the board before its call, and gives it back once the call has come back or does not go out. An ask that reads the
+board after its call, or waits for a second one, holds none. A call that takes long holds back only calls to its own lab, and
+only while every place there is taken.
 
 **The number for `api.anthropic.com` is 4.** An ask with search of Monday, December 28, 2026 had 70,337 tokens in and took 13
 seconds. One place that is always taken so sends about 325,000 tokens a minute, and four send about 1.3 million. Before the
@@ -91,8 +93,10 @@ A pass with nothing to ask ends after one look. One that has an ask at work goes
 again each minute meanwhile. So one call that takes hours holds back nothing: what becomes due is asked beside it. A look that
 comes late is one look, and none is made up for.
 
-The clock of a pass goes on from its start, and from the newest block that it has read, also where this machine's clock is set
-back meanwhile. So no look takes a game for open that had started, or a number for fresh that was too old.
+While a pass runs, its clock goes on from its start and from the newest block that it has read, also where this machine's clock
+is set back meanwhile. So no later look of that pass takes a game for open whose start its clock has reached, or a number for
+fresh that its clock has made too old. A new pass starts a new clock, from this machine's clock and from the blocks that it
+reads: nothing of the pass before is kept.
 
 No time of this program ends, skips or refuses an ask. A call ends by its own limits alone: ten minutes in which nothing came,
 and its most tokens, searches and bytes. An answer that comes after the start of its game is no pick.

@@ -217,9 +217,18 @@ export class AskPass {
   #mends(place: AskedPlace, entry: EntryOfGame): void {
     const lines: Lines = { out: [], err: [] };
     const world = this.#worldOf(noCall, this.#purse, lines);
-    mend(this.home, place.entrant, plannedNow(entry, world), world);
+    const planned = plannedNow(entry, world);
+    if (this.#authorOf(this.#planOf(place), planned) === null) return;
+    mend(this.home, place.entrant, planned, world);
     if (lines.out.length > 0) this.world.out(asLine(`${nameOf(place)}: what was not there of its pick is made again from its public record: ${lines.out.join('; ')}.`));
     for (const line of lines.err) this.#lasts(`${nameOf(place)}: ${line}`);
+  }
+
+  /** @throws {NotAsked} for an entrant that is none of the models'. */
+  #planOf({ entrant: name, game }: PickName): Plan {
+    const entrant = this.world.models.find((model) => model.entrant === name);
+    if (entrant === undefined) throw new NotAsked(`${name} is no entrant whose picks a model decides.`);
+    return { entrant, prompt: readPrompt(this.world.prompts, entrant.prompt), game, trial: false, show: false };
   }
 
   #letsGo(board: WholeBoard): void {
@@ -271,7 +280,7 @@ export class AskPass {
         const plan: Plan = { ...asked, game, trial: false, show: false };
         const pick: PickName = { entrant: asked.entrant.entrant, game, market };
         const left = this.#callsDue(plan, pick, { entry, planned });
-        return left === 0 ? [] : [{ start, callsLeft: left, goes: () => this.#works(this.#ask(gate, plan, pick, key)) }];
+        return left === 0 ? [] : [{ start, callsLeft: left, goes: (place) => this.#works(this.#ask(new Passage(gate, place), plan, pick, key)) }];
       }),
     );
   }
@@ -329,8 +338,7 @@ export class AskPass {
   }
 
   /** Asks one market, whose ask has a place at its lab, with a read of the board of its own. What goes wrong with it is said, and ends nothing else. */
-  async #ask(gate: LabGate, plan: Plan, pick: PickName, key: string): Promise<void> {
-    const passage = new Passage(gate);
+  async #ask(passage: Passage, plan: Plan, pick: PickName, key: string): Promise<void> {
     let held: Held | null = null;
     try {
       held = this.#takes(pick);

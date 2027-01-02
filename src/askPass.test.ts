@@ -6,12 +6,13 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import type { EntrantRow } from './entrants.js';
 import { callThrough, PROVIDER } from './modelCall.js';
 import { shortEasternTime } from './slateDate.js';
-import { CANADIENS, countFile, PISTONS, PLAIN, readJson, SEARCH } from './testFixtures/askBench.js';
+import { CANADIENS, countFile, MODEL_ADDRESSES, PISTONS, PLAIN, readJson, SEARCH } from './testFixtures/askBench.js';
 import { answerTo, FAULT, NO_NUMBER } from './testFixtures/askScene.js';
 import { CAP, GOOD, LAB, mostAtOnce, OTHER_KEY, OTHER_LAB, PassScene, type Answer, type Asked, type Back } from './testFixtures/askPassScene.js';
-import { Bench, ENDPOINTS, fetchedAt, HOUR, MINUTE, numbersOf, SECOND } from './testFixtures/picksBench.js';
+import { Bench, ENDPOINTS, fetchedAt, HOUR, MINUTE, numbersOf, SECOND, TEST_AUTHOR } from './testFixtures/picksBench.js';
 import { complaintsOf, startLine, withSystemd } from './testFixtures/units.js';
 
 /** Captured games by how long after the first look of a case they start: 86, 116 and 206 minutes. */
@@ -394,6 +395,49 @@ test('the time that a refusal names holds, also once a call that was out before 
     assert.equal(pass.entries().length, 8);
   }));
 
+/** What a lab gives to a call while another ask, which has its place, still reads the board, and how long after that call went out the next one may go. */
+const MEANWHILE: Record<string, { answer: Answer; waits: number }> = {
+  'refuses for its rate and names a time': { answer: refusedFor('300'), waits: SECOND + 300 * SECOND },
+  'does not answer and names none': { answer: OVERLOADED, waits: MINUTE },
+};
+for (const [name, { answer, waits }] of Object.entries(MEANWHILE)) {
+  test(`an ask that still reads the board when its lab ${name} makes no call then, and none of its two is used up`, () =>
+    PassScene.use(async (pass) => {
+      pass.entrants = { [LAB]: [SEARCH] };
+      pass.lists(PISTONS);
+      const firstLook = pass.now;
+      pass.does[LAB] = ({ startsAt }) => (startsAt === firstLook ? answer : GOOD);
+      const readOfTheSecondAsk = READS_A_LOOK + MARKETS;
+      let reads = 0;
+      pass.readTakes = () => ((reads += 1) === readOfTheSecondAsk ? 30 * SECOND : 0);
+      await pass.minutes(10);
+      const [first, ...later] = pass.asked;
+      assert.deepEqual([first?.startsAt, later.length, later.filter(({ startsAt }) => startsAt < firstLook + waits)], [firstLook, 2, []]);
+      const counted = ['spread', 'total'].map((market) => (readJson(countFile(pass.scene.bench, market))['calls'] as unknown[]).length);
+      assert.deepEqual([pass.entries().length, counted.sort()], [2, [1, 2]]);
+    }));
+}
+
+test('a second call that has its place and waits for the lock of the day when its lab names a time does not go out before that time, and its market still gets its pick', () =>
+  PassScene.use(async (pass) => {
+    pass.entrants = { [LAB]: [SEARCH] };
+    pass.lists(PISTONS);
+    const firstLook = pass.now;
+    const refusedAfter = 15 * SECOND;
+    pass.does[LAB] = ({ market, startsAt }) => {
+      if (startsAt > firstLook) return GOOD;
+      return market === 'total' ? { ...refusedFor('300'), after: refusedAfter } : faulty(market);
+    };
+    pass.start();
+    await pass.passes(5 * SECOND);
+    const letsGo = pass.holdsTheSum();
+    await pass.passes(20 * SECOND);
+    letsGo();
+    await pass.minutes(10);
+    const early = pass.asked.filter(({ startsAt }) => startsAt > firstLook && startsAt < firstLook + refusedAfter + 300 * SECOND);
+    assert.deepEqual([early, pass.asked.length, pass.entries().length], [[], 4, 2]);
+  }));
+
 for (const seconds of [100, 300]) {
   test(`the second call for a market waits too where its lab named ${seconds} seconds, and the market still gets its pick`, () =>
     PassScene.use(async (pass) => {
@@ -546,6 +590,30 @@ test('an entry that is missing is written by a pass with nothing due, and no cal
     assert.deepEqual([pass.scene.bench.entries(), pass.asked.length], [before, 4]);
   }));
 
+/** What the list of entrants has of an entrant with no row that counts now. */
+const NO_ROW_NOW: Record<string, Partial<EntrantRow> | null> = {
+  'no row': null,
+  'a row that has ended': { last: 1 },
+  'a row that begins later': { first: Number.MAX_SAFE_INTEGER },
+};
+for (const [name, row] of Object.entries(NO_ROW_NOW)) {
+  test(`an entry that is missing is not written while its entrant has ${name}, which is said once, and the other entrant's is: it is written once a row counts`, () =>
+    PassScene.use(async (pass) => {
+      pass.lists(PISTONS);
+      await pass.minutes(1);
+      const before = pass.scene.bench.entries();
+      const [missing, other] = [SEARCH, PLAIN].map((entrant) => `${entrant}.${PISTONS}.total.entry`);
+      for (const file of [missing, other]) rmSync(join(pass.scene.bench.home, 'answers', String(file)));
+      pass.hasRow(SEARCH, row);
+      await pass.minutes(3);
+      const withoutIt = Object.fromEntries(Object.entries(before).filter(([file]) => file !== missing));
+      assert.deepEqual([pass.scene.bench.entries(), pass.said(/is not in the list of entrants/).length], [withoutIt, 1]);
+      pass.hasRow(SEARCH, {});
+      await pass.minutes(1);
+      assert.deepEqual([pass.scene.bench.entries(), pass.asked.length], [before, 4]);
+    }));
+}
+
 test('an answer that waits for a read is settled by a later look with no call, and is said once however many looks it waits', () =>
   PassScene.use(async (pass) => {
     pass.entrants = { [LAB]: [SEARCH] };
@@ -563,6 +631,33 @@ test('an answer that waits for a read is settled by a later look with no call, a
     await pass.minutes(1);
     assert.deepEqual([pass.asked.length, pass.entries().length], [1, 1]);
   }));
+
+/** What the list of entrants has of an entrant whose row ended at a block: that row alone, or a second one beside it that counts from the next block on. */
+const ENDED_AT: Record<string, (block: number) => [Partial<EntrantRow>, Partial<EntrantRow> | null]> = {
+  'has ended': (block) => [{ last: block }, null],
+  'has ended and a second one with another address counts': (block) => [{ last: block }, { address: TEST_AUTHOR, first: block + 1 }],
+};
+for (const [name, endedAt] of Object.entries(ENDED_AT)) {
+  test(`an answer that waits gets its entry, with the address of the row that counted at the block of its read, also where that row ${name} by the look that settles it`, () =>
+    PassScene.use(async (pass) => {
+      pass.entrants = { [LAB]: [SEARCH] };
+      pass.lists(PISTONS);
+      pass.scene.only(PISTONS, 'total');
+      pass.does[LAB] = () => {
+        pass.scene.blocked = () => ({ nba: [NOT_SHOWN], nhl: [NOT_SHOWN] });
+        return GOOD;
+      };
+      const { block } = pass;
+      await pass.minutes(2);
+      assert.deepEqual([pass.said(/waits for a read/).length, pass.entries()], [1, []]);
+      pass.hasRow(SEARCH, ...endedAt(block));
+      pass.scene.blocked = null;
+      await pass.minutes(1);
+      assert.deepEqual([pass.entries(), pass.asked.length], [[`${SEARCH}.${PISTONS}.total`], 1]);
+      const { author } = pass.scene.entry(PISTONS, 'total') ?? assert.fail('there is no entry');
+      assert.deepEqual([author, pass.scene.records().map(({ read }) => read?.block)], [MODEL_ADDRESSES[SEARCH], [block]]);
+    }));
+}
 
 test('a clock that is set back and an old copy of the board make no pick of an answer that waits once its game has started, while another call keeps the run at work', () =>
   PassScene.use(async (pass) => {
@@ -722,6 +817,31 @@ test('a lab with no key is not called, which is said once, and the other lab is'
     },
     { [OTHER_KEY]: undefined },
   ));
+
+/** What a person could start the pass with, by what it would pick. */
+const ARGUMENTS: Record<string, readonly string[]> = {
+  'a game': ['--game', PISTONS],
+  'an entrant': ['--entrant', SEARCH],
+  'a market': ['--market', 'total'],
+  'a side': ['--side', 'under'],
+  'a game with no flag': [PISTONS],
+  'none of these': ['--show'],
+  'nothing, as it is empty': [''],
+};
+for (const [name, argv] of Object.entries(ARGUMENTS)) {
+  test(`the pass takes no argument: with one that picks ${name} it asks nothing, reads no board, writes no file and says its usage, and without it all that is due is asked`, () =>
+    PassScene.use(async (pass) => {
+      pass.lists(PISTONS);
+      const files = pass.files();
+      const run = pass.start(argv);
+      await pass.passes(MINUTE);
+      assert.deepEqual(pass.asked, []);
+      assert.deepEqual([run.code, pass.said(/./), pass.files(), pass.scene.bench.requests], [1, ['usage: yarn -s ask-open-games\nNothing was run.'], files, []]);
+      pass.start();
+      await pass.passes(MINUTE);
+      assert.equal(pass.asked.length, 4);
+    }));
+}
 
 /** The settings of the chain and of the courier, each with a made-up value. */
 const OF_THE_CHAIN = { ...ENDPOINTS, OSPEX_TAKE_MAIN: '/a-made-up-folder/main.js', OSPEX_ENTRY_COST_CAP: 'a-made-up-cost' };

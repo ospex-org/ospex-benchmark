@@ -6,12 +6,13 @@ import type { ModelRequest } from '../ask.js';
 import type { PassWorld } from '../askPass.js';
 import { runAskPass } from '../askPassMain.js';
 import { PROVIDER_KEY_VARS } from '../config.js';
+import type { EntrantRow } from '../entrants.js';
 import type { FileLock } from '../kernelGuard.js';
 import { PROVIDER, type Call, type Came } from '../modelCall.js';
 import { readPrices } from '../modelCost.js';
 import { MODELS } from '../modelEntrants.js';
 import { timeUp } from '../runClock.js';
-import { argvOf, ask, CANADIENS, KEYS, marketsAsked, PISTONS, PLAIN, PROMPTS, provider, scored, SEARCH, type AskEnd, type Sent } from './askBench.js';
+import { argvOf, ask, CANADIENS, KEYS, marketsAsked, MODEL_ROWS, PISTONS, PLAIN, PROMPTS, provider, scored, SEARCH, type AskEnd, type Sent } from './askBench.js';
 import { answerTo, Scene } from './askScene.js';
 import { capturedBoard, ENDPOINTS, fetchGameAt, MINUTE, SECOND, type League, type ListedGame, type Listing, type PageAnswer } from './picksBench.js';
 
@@ -108,6 +109,8 @@ export class PassScene {
   entrants: Record<string, readonly string[]> = { [LAB]: [SEARCH], [OTHER_LAB]: [PLAIN] };
   /** Whether the entrants have prompts that are drafts. */
   hasDrafts = false;
+  /** How long a read of a page of the board takes that begins now, in milliseconds. */
+  readTakes: () => number = () => 0;
   /** How many runs were started. */
   started = 0;
   /** What no case may ever see: two calls at once for one entrant and market, a third one, another lab's key, or a pause that outlives its run. */
@@ -154,6 +157,11 @@ export class PassScene {
     return this.scene.now;
   }
 
+  /** The number of the block that the board has now. */
+  get block(): number {
+    return Number(this.listings.nba.block.number);
+  }
+
   /** The names of the locks that are held now. */
   get locks(): string[] {
     return [...this.held].map((path) => basename(path)).sort();
@@ -172,6 +180,13 @@ export class PassScene {
   /** Writes the cap of a day, in dollars. */
   caps(usd: number): void {
     writeFileSync(this.path('day-cap.json'), JSON.stringify({ usd }));
+  }
+
+  /** Changes an entrant's row in the list of entrants from one that counts at every block, or takes it away. A second row may stand beside it. */
+  hasRow(entrant: string, row: Partial<EntrantRow> | null, second: Partial<EntrantRow> | null = null): void {
+    const changes = [row, second].filter((change) => change !== null);
+    const rows = MODEL_ROWS.flatMap((each) => (each.entrant !== entrant ? [each] : changes.map((change) => ({ ...each, ...change }))));
+    writeFileSync(this.world.entrants, JSON.stringify(rows));
   }
 
   /** Has the board list these games alone, each with its numbers fetched now. */
@@ -194,12 +209,12 @@ export class PassScene {
     return ask(this.scene.bench, argvOf(game, SEARCH), { ...this.world, clock: () => this.scene.bench.clock(), count: timeUp, call });
   }
 
-  /** Starts a run now, whether or not another one works. */
-  start(): PassRun {
+  /** Starts a run now, whether or not another one works. The timer gives it no argument. */
+  start(argv: readonly string[] = []): PassRun {
     const run: PassRun = { code: null, isStopped: false };
     this.started += 1;
     this.running.add(run);
-    void this.ending(run);
+    void this.ending(run, argv);
     return run;
   }
 
@@ -243,9 +258,12 @@ export class PassScene {
 
   /** Takes the lock of an entrant and a game, as an ask by hand does, and gives back what lets it go. */
   holds(entrant: string, game: string): () => void {
-    const path = join(this.scene.bench.home, 'answers', 'locks', `${entrant}.${game}.lock`);
-    this.held.add(path);
-    return () => this.held.delete(path);
+    return this.locksAt(join('answers', 'locks', `${entrant}.${game}.lock`));
+  }
+
+  /** Takes the lock of the day's sum, as another run does that has a call to count, and gives back what lets it go. */
+  holdsTheSum(): () => void {
+    return this.locksAt('days');
   }
 
   /** The calls that a lab got. */
@@ -278,6 +296,12 @@ export class PassScene {
   /** The file in which the pass keeps the time up to which it read the files of the markets. */
   get fileOfReads(): string {
     return this.fileOfPass('markets-read.json');
+  }
+
+  private locksAt(name: string): () => void {
+    const path = join(this.scene.bench.home, name);
+    this.held.add(path);
+    return () => this.held.delete(path);
   }
 
   private fileOfPass(name: string): string {
@@ -325,6 +349,8 @@ export class PassScene {
 
   private counting(get: typeof fetch): typeof fetch {
     return async (...request) => {
+      const ms = this.readTakes();
+      if (ms > 0) await new Promise<void>((resolve) => this.later(ms, resolve));
       this.reads += 1;
       try {
         const response = await get(...request);
@@ -335,10 +361,10 @@ export class PassScene {
     };
   }
 
-  private async ending(run: PassRun): Promise<void> {
+  private async ending(run: PassRun, argv: readonly string[]): Promise<void> {
     const mine = new Set<string>();
     try {
-      run.code = await runAskPass([], this.worldOf(run, mine));
+      run.code = await runAskPass(argv, this.worldOf(run, mine));
     } catch (error) {
       if (!run.isStopped) this.crash = { error };
     }

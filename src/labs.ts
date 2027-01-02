@@ -79,11 +79,14 @@ function standingIn(path: string): Standing {
   }
 }
 
+/** A place at a lab: how many of its calls the lab had not answered when the place was given. */
+type Place = number;
+
 /** An ask whose next call goes out once it has a place at its lab: the start of its game in milliseconds, the calls that are left for its market, and what it does with the place. */
 export interface InLine {
   start: number;
   callsLeft: number;
-  goes: () => void;
+  goes: (place: Place) => void;
 }
 
 /** A second call of an ask that is at work, with what ends its wait where it may not go out any more. */
@@ -111,6 +114,7 @@ export class LabGate {
   #standing: Standing;
   #most = 0;
   #taken = 0;
+  #unanswered = 0;
   #mayTry = false;
   #due: InLine[] = [];
   #waiting: Waiting[] = [];
@@ -133,19 +137,24 @@ export class LabGate {
     this.#letsGo();
   }
 
-  /** Takes a place now for an ask, or says that there is none. */
-  takes(): boolean {
-    if (!this.#hasPlace()) return false;
+  /** Takes a place now for an ask. Null says that there is none. */
+  takes(): Place | null {
+    if (!this.#hasPlace()) return null;
     this.#taken += 1;
-    return true;
+    return this.#unanswered;
   }
 
-  /** Waits for a place for the second call of an ask. It gives null once there is one, and otherwise why the call may not go out any more. */
-  waits(ready: Ready, callsLeft: number): Promise<NotSent | typeof TOO_OLD | null> {
+  /** Waits for a place for the second call of an ask. It gives the place once there is one, and otherwise why the call may not go out any more. */
+  waits(ready: Ready, callsLeft: number): Promise<NotSent | typeof TOO_OLD | Place> {
     return new Promise((resolve) => {
-      this.#waiting.push({ start: ready.start, callsLeft, ready, goes: () => resolve(null), ends: resolve });
+      this.#waiting.push({ start: ready.start, callsLeft, ready, goes: resolve, ends: resolve });
       this.#letsGo();
     });
+  }
+
+  /** Whether a call may go out by a place that it got: not once the lab has left another call without an answer since. */
+  stands(place: Place): boolean {
+    return place === this.#unanswered;
   }
 
   /** Gives a place back, for the next ask in line. */
@@ -176,7 +185,7 @@ export class LabGate {
       this.#due = this.#due.filter((each) => each !== next);
       this.#waiting = this.#waiting.filter((each) => each !== next);
       this.#taken += 1;
-      next.goes();
+      next.goes(this.#unanswered);
     }
   }
 
@@ -204,6 +213,7 @@ export class LabGate {
       return this.#keeps({ downSince: null, notBefore });
     }
     this.#mayTry = false;
+    this.#unanswered += 1;
     const named = timeNamed(came, now);
     if (downSince === null) this.world.says(`${this.lab.host} does not answer: ${whyDown(came)}. ${whatFollows(named)}`);
     if (downSince === null || named !== null) this.#keeps({ downSince: downSince ?? now, notBefore: named === null ? notBefore : Math.max(named, notBefore ?? named) });
@@ -226,29 +236,41 @@ const whatFollows = (named: number | null): string =>
 
 /** What one ask that was let go calls its lab through. It has its place already: no call of it goes out without a place, and the place is given back once the call has come back or does not go out. */
 export class Passage {
-  #hasPlace = true;
+  #place: Place | null;
 
-  constructor(private readonly gate: LabGate) {}
+  constructor(
+    private readonly gate: LabGate,
+    place: Place,
+  ) {
+    this.#place = place;
+  }
 
   /**
    * Gives leave to a call as the purse does, once there is a place for it. The second call of an ask, whose market has an
-   * answer on the disk by then, waits for its place. The first call of an ask does not.
+   * answer on the disk by then, waits for its place. The first call of an ask does not. A place that is gone by the time
+   * at which the purse counts the call is no place: the call is not counted, and it needs another one.
    *
    * @throws {NoPlace}
    */
-  async leave(wanted: Wanted, purse: Pick<Purse, 'leave'>, { came, calls }: MarketState): Promise<Leave> {
-    if (!this.#hasPlace) {
-      if (came !== null) {
-        const why = await this.gate.waits(wanted.ready, callsNotMade(calls));
-        if (why !== null) return why;
-      } else if (!this.gate.takes()) {
-        throw new NoPlace(`There is no place for a call to ${this.gate.lab.host}.`);
-      }
-      this.#hasPlace = true;
-    }
-    const leave = await purse.leave(wanted);
+  async leave(wanted: Wanted, purse: Pick<Purse, 'leave'>, market: MarketState): Promise<Leave> {
+    const place = this.#place ?? (await this.#another(wanted.ready, market));
+    if (typeof place !== 'number') return place;
+    this.#place = place;
+    let isGone = false;
+    const whyNot: Ready['whyNot'] = (at) => {
+      isGone = !this.gate.stands(place);
+      return isGone ? TOO_OLD : wanted.ready.whyNot(at);
+    };
+    const leave = await purse.leave({ ...wanted, ready: { ...wanted.ready, whyNot } });
     if (leave === TOO_OLD || 'why' in leave) this.ends();
-    return leave;
+    return isGone ? this.leave(wanted, purse, market) : leave;
+  }
+
+  async #another(ready: Ready, { came, calls }: MarketState): Promise<NotSent | typeof TOO_OLD | Place> {
+    if (came !== null) return this.gate.waits(ready, callsNotMade(calls));
+    const place = this.gate.takes();
+    if (place === null) throw new NoPlace(`There is no place for a call to ${this.gate.lab.host}.`);
+    return place;
   }
 
   /** Makes a call that got leave. */
@@ -262,8 +284,8 @@ export class Passage {
 
   /** Gives back the place, where the ask still has one. */
   ends(): void {
-    if (!this.#hasPlace) return;
-    this.#hasPlace = false;
+    if (this.#place === null) return;
+    this.#place = null;
     this.gate.givesBack();
   }
 }
