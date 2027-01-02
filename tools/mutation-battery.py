@@ -48,6 +48,11 @@ ROW_LIMIT = 600
 CONTROL_LIMIT = 1200
 
 # (id, file, needle, replacement, [test files whose failure counts as a kill])
+#
+# A row whose id goes on with `with-` can be KILLED only on a system that has what
+# the id then names, and SURVIVED is no gap elsewhere. On Linux, with the umask
+# 0002 from before the checkout, each of these was seen KILLED: M836, M837, M905,
+# M906 and M907.
 MUTANTS = [
     # --- participantConfiguration.ts: the add-only merge -------------------
     ('M01-merge-overwrites', 'src/participantConfiguration.ts',

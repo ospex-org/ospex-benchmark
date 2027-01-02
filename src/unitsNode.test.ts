@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { startLine } from './testFixtures/unitLine.js';
+import { startLine } from './testFixtures/units.js';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const OPERATIONS = join(ROOT, 'operations');

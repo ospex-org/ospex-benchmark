@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
@@ -19,7 +18,7 @@ import {
   type PageAnswer,
   type StandInAnswer,
 } from './testFixtures/picksBench.js';
-import { startLine } from './testFixtures/unitLine.js';
+import { complaintsOf, startLine, withSystemd } from './testFixtures/units.js';
 
 const EVERY = ['--every-open-game'];
 const PISTONS = '769';
@@ -711,20 +710,7 @@ test('the timer: its two files start one pass every minute, and name each settin
   assert.deepEqual(settingsOf(timer), ['OnCalendar=minutely', 'AccuracySec=1s', 'WantedBy=timers.target']);
 });
 
-const hasVerifier = spawnSync('systemd-analyze', ['--version']).status === 0;
-
-test('the timer: systemd reads its two files with no complaint', { skip: hasVerifier ? false : 'this system has no systemd-analyze' }, () =>
-  onBench(async (bench) => {
-    const complaints = (units: string[]): string[] => {
-      const { stdout, stderr } = spawnSync('systemd-analyze', ['verify', ...units], { encoding: 'utf8' });
-      return `${stdout}${stderr}`.split('\n').filter((line) => line.includes('picks.'));
-    };
-    const written = (change: (text: string) => string): string[] =>
-      UNITS.map((path) => {
-        const copy = join(bench.root, basename(path));
-        writeFileSync(copy, change(readFileSync(path, 'utf8')));
-        return copy;
-      });
-    assert.deepEqual(complaints(written((text) => text)), []);
-    assert.notDeepEqual(complaints(written((text) => text.replace('Type=oneshot', 'Type=once').replace('=minutely', '=sometimes'))), []);
-  }));
+test('the timer: systemd reads its two files with no complaint', withSystemd, () => {
+  assert.deepEqual(complaintsOf(UNITS), []);
+  assert.notDeepEqual(complaintsOf(UNITS, (text) => text.replace('Type=oneshot', 'Type=once').replace('=minutely', '=sometimes')), []);
+});

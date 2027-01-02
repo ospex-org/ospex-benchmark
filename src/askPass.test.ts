@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, request as openHttp } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { callThrough, PROVIDER } from './modelCall.js';
@@ -13,7 +12,7 @@ import { CANADIENS, countFile, PISTONS, PLAIN, readJson, SEARCH } from './testFi
 import { answerTo, FAULT, NO_NUMBER } from './testFixtures/askScene.js';
 import { CAP, GOOD, LAB, mostAtOnce, OTHER_KEY, OTHER_LAB, PassScene, type Answer, type Asked, type Back } from './testFixtures/askPassScene.js';
 import { Bench, ENDPOINTS, fetchedAt, HOUR, MINUTE, numbersOf, SECOND } from './testFixtures/picksBench.js';
-import { startLine } from './testFixtures/unitLine.js';
+import { complaintsOf, startLine, withSystemd } from './testFixtures/units.js';
 
 /** Captured games by how long after the first look of a case they start: 86, 116 and 206 minutes. */
 const FIRST_GAME = '775';
@@ -792,18 +791,8 @@ test('the timer: its two files start the pass every minute, with no limit of tim
   assert.equal(scripts['ask-open-games'], 'tsx src/askPassMain.ts');
 });
 
-const hasVerifier = spawnSync('systemd-analyze', ['--version']).status === 0;
-
-test('the timer: systemd reads its two files with no complaint', { skip: hasVerifier ? false : 'this system has no systemd-analyze' }, () => {
-  const folder = mkdtempSync(join(tmpdir(), 'units-'));
-  try {
-    const copies = UNITS.map((path) => join(folder, basename(path)));
-    for (const [at, copy] of copies.entries()) writeFileSync(copy, readFileSync(UNITS[at] as string), { mode: 0o644 });
-    const { stdout, stderr } = spawnSync('systemd-analyze', ['verify', ...copies], { encoding: 'utf8' });
-    assert.deepEqual(`${stdout}${stderr}`.split('\n').filter((line) => line.includes('ask-open-games')), []);
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-  }
+test('the timer: systemd reads its two files with no complaint', withSystemd, () => {
+  assert.deepEqual(complaintsOf(UNITS), []);
 });
 
 test('the lab that is called today gets four calls at once, by the file of the numbers and by the page', () => {

@@ -31,7 +31,7 @@ import {
   type SignAnswer,
 } from './testFixtures/recordBench.js';
 import { isFileModule, namesIt, outsideModulesOf, reachedFrom, unnamedIn, unreadIn, type SourceRead } from './testFixtures/sourceReader.js';
-import { startLine } from './testFixtures/unitLine.js';
+import { startLine } from './testFixtures/units.js';
 
 const SOURCE = dirname(fileURLToPath(import.meta.url));
 const [MODEL_MONEYLINE, MODEL_TOTAL] = MODEL_ENTRIES as [string, string];
