@@ -138,6 +138,8 @@ The command reads the environment only, and no `.env` file. It does not run whil
 
 In `OSPEX_AGENTS_HOME` it writes `answers/` and `days/` as [`ask`](ASK.md) does, and the folder `asking/` for itself.
 
+Make the home folder, and each folder here that a person makes, with `mkdir -m 700`.
+
 It needs a system with `/usr/bin/flock`, so it runs on Linux. Elsewhere it says so and asks nothing.
 
 ## Every minute

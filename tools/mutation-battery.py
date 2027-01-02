@@ -29,7 +29,8 @@ Windows specifics, all learned the hard way and all load-bearing here:
     call kills `cmd.exe` and leaves the `node` grandchild holding the stdout
     pipe, so the parent then blocks forever reading a pipe nobody will close --
     reporting nothing, scoring nothing, and orphaning test runners.
-  * `taskkill /F /T` kills the process TREE, not just its root.
+  * a run that passes its limit is ended as a TREE, not just its root: with
+    `taskkill /F /T` here, and as a process group on a system that has those.
   * every verdict is flushed, so a wedged battery is distinguishable from a
     slow one.
   * the tree is restored in a `finally`, so a hang cannot stack the next mutant
@@ -38,13 +39,23 @@ Windows specifics, all learned the hard way and all load-bearing here:
 import hashlib
 import io
 import os
+import signal
 import subprocess
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TIMEOUT = 240
+ROW_LIMIT = 600
+CONTROL_LIMIT = 1200
+
+with io.open(os.path.join(REPO, '.node-version'), encoding='utf-8') as named:
+    UNITS_NODE = named.read().strip()
 
 # (id, file, needle, replacement, [test files whose failure counts as a kill])
+#
+# A row whose id goes on with `with-` can be KILLED only on a system that has what
+# the id then names, and SURVIVED is no gap elsewhere. On Linux, with the umask
+# 0002 from before the checkout, each of these was seen KILLED: M836, M837, M905,
+# M906 and M907.
 MUTANTS = [
     # --- participantConfiguration.ts: the add-only merge -------------------
     ('M01-merge-overwrites', 'src/participantConfiguration.ts',
@@ -2304,8 +2315,8 @@ MUTANTS = [
      '      await writeEntries(games, world);',
      ['src/ruleEntries.test.ts']),
     ('M423-the-timer-names-the-switch', 'operations/picks.service',
-     'picks --every-open-game',
-     'picks --bet --every-open-game',
+     'picksMain.ts --every-open-game',
+     'picksMain.ts --bet --every-open-game',
      ['src/ruleEntries.test.ts']),
     ('M424-the-favorite-by-the-other-teams-price', 'src/ruleEntries.ts',
      'homeDecimal: americanToDecimal(home.price), awayDecimal: americanToDecimal(away.price)',
@@ -3858,8 +3869,8 @@ MUTANTS = [
      '    this.#said.note(redactSecretsInJson(asLine(key)));\n    this.world.err(asLine(line));\n',
      ['src/askPass.test.ts']),
     ('M891-the-unit-of-the-asks-runs-another-command', 'operations/ask-open-games.service',
-     'yarn -s ask-open-games',
-     'yarn -s ask',
+     'src/askPassMain.ts',
+     'src/askMain.ts',
      ['src/askPass.test.ts']),
     ('M892-the-page-gives-another-number-of-calls-at-once', 'docs/ASK_OPEN_GAMES.md',
      'is 4.**',
@@ -3893,6 +3904,38 @@ MUTANTS = [
      'const board = await this.#time.readBoard();',
      'const board = await (this.#time = runClock(this.world)).readBoard();',
      ['src/askPass.test.ts']),
+    ('M900-a-unit-takes-the-node-that-a-shell-finds', 'operations/picks.service',
+     'exec "$${OSPEX_NODEJS_HOME}/node-v$$(cat .node-version)-linux-x64/bin/node"',
+     'exec node',
+     ['src/unitsNode.test.ts']),
+    ('M901-a-unit-goes-on-to-another-node-when-its-own-is-not-there', 'operations/record-entries.service',
+     ('exec "$${', 'src/recordEntriesMain.ts'),
+     ('"$${', 'src/recordEntriesMain.ts || exec node --import tsx src/recordEntriesMain.ts'),
+     ['src/unitsNode.test.ts']),
+    ('M902-a-unit-names-a-version-of-its-own', 'operations/ask-open-games.service',
+     '$$(cat .node-version)',
+     UNITS_NODE,
+     ['src/unitsNode.test.ts']),
+    ('M903-a-published-probability-is-off-in-its-twelfth-digit', 'data/totals-dispersion-TOTALS_V1_PROVISIONAL.json',
+     '0.10861571052475079',
+     '0.10861571052575079',
+     ['src/dispersion.artifact.test.ts']),
+    ('M904-a-number-of-the-table-that-no-power-gives-is-off-in-its-last-digit', 'data/totals-dispersion-TOTALS_V1_PROVISIONAL.json',
+     '"empirical": 0.04699738903394256',
+     '"empirical": 0.04699738903394257',
+     ['src/dispersion.artifact.test.ts']),
+    ('M905-with-a-checkout-that-the-group-can-write-a-bench-copies-the-mode', 'src/testFixtures/recordBench.ts',
+     ("import { existsSync, lstatSync,", 'writeFileSync(join(folder, file.replace(ASKED, MODEL)), readFileSync(join(OLD_ASKS, file)));'),
+     ("import { copyFileSync, existsSync, lstatSync,", 'copyFileSync(join(OLD_ASKS, file), join(folder, file.replace(ASKED, MODEL)));'),
+     ['src/entryCheck.test.ts']),
+    ('M906-with-process-groups-only-the-first-process-of-a-run-is-ended', 'tools/mutation-battery.py',
+     '        os.killpg(proc.pid, signal.SIGKILL)\n',
+     '        os.kill(proc.pid, signal.SIGKILL)\n',
+     ['src/mutationBattery.test.ts']),
+    ('M907-with-process-groups-the-program-that-ends-a-run-is-the-one-of-windows', 'tools/mutation-battery.py',
+     "    if os.name == 'nt':\n",
+     "    if True:\n",
+     ['src/mutationBattery.test.ts']),
     ('M908-the-pass-runs-with-an-argument', 'src/askPassMain.ts',
      'if (argv.length > 0) throw',
      'if (argv.length < 0) throw',
@@ -3915,22 +3958,34 @@ def sha(path):
         return hashlib.sha256(handle.read()).hexdigest()
 
 
-def run(files):
-    """Run a test subset. Returns 'PASS' | 'FAIL' | 'HUNG'."""
-    cmd = 'npx tsx --test ' + ' '.join(files)
-    proc = subprocess.Popen(
-        cmd, cwd=REPO, shell=True,
+def start(files):
+    """Start a test subset, as a process that `end_tree` can end."""
+    return subprocess.Popen(
+        'npx tsx --test ' + ' '.join(files), cwd=REPO, shell=True, start_new_session=True,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
-    try:
-        return 'PASS' if proc.wait(timeout=TIMEOUT) == 0 else 'FAIL'
-    except subprocess.TimeoutExpired:
+
+
+def end_tree(proc):
+    """End a process that `start` gave, and all that it started itself."""
+    if os.name == 'nt':
         subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            proc.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            pass
+    else:
+        os.killpg(proc.pid, signal.SIGKILL)
+    try:
+        proc.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def run(files, limit):
+    """Run a test subset for at most `limit` seconds. Returns 'PASS' | 'FAIL' | 'HUNG'."""
+    proc = start(files)
+    try:
+        return 'PASS' if proc.wait(timeout=limit) == 0 else 'FAIL'
+    except subprocess.TimeoutExpired:
+        end_tree(proc)
         return 'HUNG'
 
 
@@ -3947,7 +4002,7 @@ def main():
     # every "killed" verdict below is meaningless.
     control_files = sorted({f for m in MUTANTS for f in m[4]})
     print('M00-control (no mutation): ', end='', flush=True)
-    control = run(control_files)
+    control = run(control_files, CONTROL_LIMIT)
     print(control, flush=True)
     if control != 'PASS':
         sys.exit('REFUSING: the unmutated suite is not green; no verdict is trustworthy')
@@ -3991,7 +4046,7 @@ def main():
                 print('%-42s INVALID (file unchanged)' % mid, flush=True)
                 results.append((mid, 'INVALID'))
                 continue
-            outcome = run(files)
+            outcome = run(files, ROW_LIMIT)
             verdict = {'FAIL': 'KILLED', 'PASS': 'SURVIVED', 'HUNG': 'HUNG'}[outcome]
             print('%-42s %s' % (mid, verdict), flush=True)
             results.append((mid, verdict))

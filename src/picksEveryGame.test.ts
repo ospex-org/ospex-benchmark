@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
@@ -19,6 +18,7 @@ import {
   type PageAnswer,
   type StandInAnswer,
 } from './testFixtures/picksBench.js';
+import { complaintsOf, startLine, withSystemd } from './testFixtures/units.js';
 
 const EVERY = ['--every-open-game'];
 const PISTONS = '769';
@@ -704,25 +704,13 @@ test('the timer: its two files start one pass every minute, and name each settin
   const [service = '', timer = ''] = UNITS;
   assert.deepEqual(settingsOf(service), [
     'Type=oneshot',
-    'PassEnvironment=OSPEX_AGENTS_HOME OSPEX_API_URL',
-    'ExecStart=/usr/bin/env yarn -s picks --every-open-game',
+    'PassEnvironment=OSPEX_NODEJS_HOME OSPEX_AGENTS_HOME OSPEX_API_URL',
+    startLine('src/picksMain.ts --every-open-game'),
   ]);
   assert.deepEqual(settingsOf(timer), ['OnCalendar=minutely', 'AccuracySec=1s', 'WantedBy=timers.target']);
 });
 
-const hasVerifier = spawnSync('systemd-analyze', ['--version']).status === 0;
-
-test('the timer: systemd reads its two files with no complaint', { skip: hasVerifier ? false : 'this system has no systemd-analyze' }, () =>
-  onBench(async (bench) => {
-    const complaints = (units: string[]): string[] => {
-      const { stdout, stderr } = spawnSync('systemd-analyze', ['verify', ...units], { encoding: 'utf8' });
-      return `${stdout}${stderr}`.split('\n').filter((line) => line.includes('picks.'));
-    };
-    assert.deepEqual(complaints(UNITS), []);
-    const spoilt = UNITS.map((path) => {
-      const copy = join(bench.root, basename(path));
-      writeFileSync(copy, readFileSync(path, 'utf8').replace('Type=oneshot', 'Type=once').replace('=minutely', '=sometimes'));
-      return copy;
-    });
-    assert.notDeepEqual(complaints(spoilt), []);
-  }));
+test('the timer: systemd reads its two files with no complaint', withSystemd, () => {
+  assert.deepEqual(complaintsOf(UNITS), []);
+  assert.notDeepEqual(complaintsOf(UNITS, (text) => text.replace('Type=oneshot', 'Type=once').replace('=minutely', '=sometimes')), []);
+});

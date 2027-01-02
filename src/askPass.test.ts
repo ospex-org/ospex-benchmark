@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, request as openHttp } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -13,6 +13,7 @@ import { CANADIENS, countFile, PISTONS, PLAIN, readJson, SEARCH } from './testFi
 import { answerTo, FAULT, NO_NUMBER } from './testFixtures/askScene.js';
 import { CAP, GOOD, LAB, mostAtOnce, OTHER_KEY, OTHER_LAB, PassScene, type Answer, type Asked, type Back } from './testFixtures/askPassScene.js';
 import { Bench, ENDPOINTS, fetchedAt, HOUR, MINUTE, numbersOf, SECOND } from './testFixtures/picksBench.js';
+import { complaintsOf, startLine, withSystemd } from './testFixtures/units.js';
 
 /** Captured games by how long after the first look of a case they start: 86, 116 and 206 minutes. */
 const FIRST_GAME = '775';
@@ -875,20 +876,16 @@ test('the timer: its two files start the pass every minute, with no limit of tim
   const [service = '', timer = ''] = UNITS;
   assert.deepEqual(settingsOf(service), [
     'Type=oneshot',
-    `PassEnvironment=OSPEX_AGENTS_HOME OSPEX_API_URL ${PROVIDER.keyName}`,
-    'ExecStart=/usr/bin/env yarn -s ask-open-games',
+    `PassEnvironment=OSPEX_NODEJS_HOME OSPEX_AGENTS_HOME OSPEX_API_URL ${PROVIDER.keyName}`,
+    startLine('src/askPassMain.ts'),
   ]);
   assert.deepEqual(settingsOf(timer), ['OnCalendar=minutely', 'AccuracySec=1s', 'WantedBy=timers.target']);
   const { scripts } = JSON.parse(readFileSync(join(OPERATIONS, '..', 'package.json'), 'utf8')) as { scripts: Record<string, string> };
   assert.equal(scripts['ask-open-games'], 'tsx src/askPassMain.ts');
 });
 
-const hasVerifier = spawnSync('systemd-analyze', ['--version']).status === 0;
-
-test('the timer: systemd reads its two files with no complaint', { skip: hasVerifier ? false : 'this system has no systemd-analyze' }, () => {
-  const { stdout, stderr } = spawnSync('systemd-analyze', ['verify', ...UNITS], { encoding: 'utf8' });
-  assert.deepEqual(`${stdout}${stderr}`.split('\n').filter((line) => line.includes('ask-open-games')), []);
-  for (const path of UNITS) assert.ok(readFileSync(path, 'utf8').length > 0);
+test('the timer: systemd reads its two files with no complaint', withSystemd, () => {
+  assert.deepEqual(complaintsOf(UNITS), []);
 });
 
 test('the lab that is called today gets four calls at once, by the file of the numbers and by the page', () => {

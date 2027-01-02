@@ -7,11 +7,13 @@
 #
 # The interval of picks.timer is no deadline for a pass. To stop the picks, stop the timer and, if a pass
 # is running, this service too.
+#
+# OSPEX_NODEJS_HOME is the folder that holds the Node that .node-version names. Without that Node nothing is run.
 
 [Unit]
 Description=One pass over every open game that writes the rules' entries
 
 [Service]
 Type=oneshot
-PassEnvironment=OSPEX_AGENTS_HOME OSPEX_API_URL
-ExecStart=/usr/bin/env yarn -s picks --every-open-game
+PassEnvironment=OSPEX_NODEJS_HOME OSPEX_AGENTS_HOME OSPEX_API_URL
+ExecStart=/bin/sh -c 'exec "$${OSPEX_NODEJS_HOME}/node-v$$(cat .node-version)-linux-x64/bin/node" --import tsx src/picksMain.ts --every-open-game'

@@ -151,3 +151,9 @@ pass does and which settings it takes.
 The labs' keys are in one private file, which the install names for this unit alone. The units of `picks` and
 `record-entries` do not get that file, and nothing of the chain is in it: no node, no keystore and no password file. Each of
 the three programs refuses to run with what belongs to the other side.
+
+# The Node that runs the units
+
+Each service starts its program with the Node that `.node-version` names, from the folder `OSPEX_NODEJS_HOME`: there it
+is `node-v<version>-linux-x64`, as its publisher's archive unpacks. Where it is not there, the service fails and runs
+nothing. It takes no other `node`.

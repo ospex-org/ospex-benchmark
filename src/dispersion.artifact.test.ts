@@ -38,6 +38,20 @@ import { classifyOuts, parseRetrosheetDataset } from './retrosheet.js';
 
 const ARTIFACT_PATH = 'data/totals-dispersion-TOTALS_V1_PROVISIONAL.json';
 
+/** A probability that comes from a power, to twelve digits: the language leaves the last digits of a power to each engine. */
+const toTwelveDigits = (value: number): string => value.toPrecision(12);
+
+const anchorToTwelveDigits = <T extends { pushProbability: number }>(anchor: T) => ({
+  ...anchor,
+  pushProbability: toTwelveDigits(anchor.pushProbability),
+});
+
+/** The goodness-of-fit table with the column of the model's own probabilities to twelve digits, and all else as it is. */
+const tableToTwelveDigits = <T extends { rows: readonly { model: number }[] }>(table: T) => ({
+  ...table,
+  rows: table.rows.map((row) => ({ ...row, model: toTwelveDigits(row.model) })),
+});
+
 test('the committed artifact is exactly reproducible from the committed datasets', () => {
   const artifact = totalsDispersionArtifactSchema.parse(
     JSON.parse(readFileSync(ARTIFACT_PATH, 'utf8')),
@@ -155,8 +169,8 @@ test('the committed artifact is exactly reproducible from the committed datasets
 
   // Anchors and the published goodness-of-fit table.
   assert.deepEqual(
-    artifact.anchors.pushProbabilityAtLineEqualMean,
-    primary.pushAnchors,
+    artifact.anchors.pushProbabilityAtLineEqualMean.map(anchorToTwelveDigits),
+    primary.pushAnchors.map(anchorToTwelveDigits),
     'push anchors',
   );
   assert.deepEqual(
@@ -168,8 +182,8 @@ test('the committed artifact is exactly reproducible from the committed datasets
   // constants, never a range read back from the artifact under test —
   // trimming awkward rows out of the committed table fails here.
   assert.deepEqual(
-    artifact.anchors.marginalPmfCheck,
-    marginalPmfCheck(fullTotals, closeLines, primary.k, PMF_CHECK_T_MIN, PMF_CHECK_T_MAX),
+    tableToTwelveDigits(artifact.anchors.marginalPmfCheck),
+    tableToTwelveDigits(marginalPmfCheck(fullTotals, closeLines, primary.k, PMF_CHECK_T_MIN, PMF_CHECK_T_MAX)),
     'marginal pmf check',
   );
 
