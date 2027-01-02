@@ -91,8 +91,10 @@ A pass with nothing to ask ends after one look. One that has an ask at work goes
 again each minute meanwhile. So one call that takes hours holds back nothing: what becomes due is asked beside it. A look that
 comes late is one look, and none is made up for.
 
-The clock of a pass goes on from its start, and from the newest block that it has read, also where this machine's clock is set
-back meanwhile. So no look takes a game for open that had started, or a number for fresh that was too old.
+While a pass runs, its clock goes on from its start and from the newest block that it has read, also where this machine's clock
+is set back meanwhile. So no later look of that pass takes a game for open whose start its clock has reached, or a number for
+fresh that its clock has made too old. A new pass starts a new clock, from this machine's clock and from the blocks that it
+reads: nothing of the pass before is kept.
 
 No time of this program ends, skips or refuses an ask. A call ends by its own limits alone: ten minutes in which nothing came,
 and its most tokens, searches and bytes. An answer that comes after the start of its game is no pick.
