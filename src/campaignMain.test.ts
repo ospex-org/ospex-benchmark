@@ -2742,11 +2742,14 @@ const PROBE_ENV = {
   XAI_API_KEY: 'synthetic-test-credential',
 };
 
+/** The next midnight in UTC: a start that the command takes on any day. Its window of a day comes after it, so a run that goes over that midnight can still arm. */
+const NEXT_MIDNIGHT = new Date(new Date().setUTCHours(24, 0, 0, 0)).toISOString();
+
 test('spawned CLI: a piped EMPTY LINE is Enter and ACCEPTS — then the manifest installs BEFORE any authority', () => {
   const emitPath = join(mkdtempSync(join(tmpdir(), 'campaign-cli-enter-')), 'campaign-manifest.json');
   const artifactsDir = mkdtempSync(join(tmpdir(), 'campaign-cli-enter-artifacts-'));
   const { status, signal, out } = runCli(
-    ['arm', '--calls', '8', '--days', '1', '--start', '2027-01-01T00:00:00Z', '--artifacts', artifactsDir, '--emit', emitPath],
+    ['arm', '--calls', '8', '--days', '1', '--start', NEXT_MIDNIGHT, '--artifacts', artifactsDir, '--emit', emitPath],
     PROBE_ENV,
     '\n',
   );
@@ -2768,7 +2771,7 @@ test('spawned CLI: true EOF (stream closes without a line) REFUSES with nothing 
   const emitPath = join(mkdtempSync(join(tmpdir(), 'campaign-cli-eof-')), 'campaign-manifest.json');
   const artifactsDir = mkdtempSync(join(tmpdir(), 'campaign-cli-eof-artifacts-'));
   const { status, out } = runCli(
-    ['arm', '--calls', '8', '--days', '1', '--start', '2027-01-01T00:00:00Z', '--artifacts', artifactsDir, '--emit', emitPath],
+    ['arm', '--calls', '8', '--days', '1', '--start', NEXT_MIDNIGHT, '--artifacts', artifactsDir, '--emit', emitPath],
     PROBE_ENV,
     '',
   );
@@ -2782,7 +2785,7 @@ test("spawned CLI: an explicit 'n' REFUSES with nothing durable", () => {
   const emitPath = join(mkdtempSync(join(tmpdir(), 'campaign-cli-n-')), 'campaign-manifest.json');
   const artifactsDir = mkdtempSync(join(tmpdir(), 'campaign-cli-n-artifacts-'));
   const { status, out } = runCli(
-    ['arm', '--calls', '8', '--days', '1', '--start', '2027-01-01T00:00:00Z', '--artifacts', artifactsDir, '--emit', emitPath],
+    ['arm', '--calls', '8', '--days', '1', '--start', NEXT_MIDNIGHT, '--artifacts', artifactsDir, '--emit', emitPath],
     PROBE_ENV,
     'n\n',
   );
