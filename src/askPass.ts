@@ -217,9 +217,18 @@ export class AskPass {
   #mends(place: AskedPlace, entry: EntryOfGame): void {
     const lines: Lines = { out: [], err: [] };
     const world = this.#worldOf(noCall, this.#purse, lines);
-    mend(this.home, place.entrant, plannedNow(entry, world), world);
+    const planned = plannedNow(entry, world);
+    if (this.#authorOf(this.#planOf(place), planned) === null) return;
+    mend(this.home, place.entrant, planned, world);
     if (lines.out.length > 0) this.world.out(asLine(`${nameOf(place)}: what was not there of its pick is made again from its public record: ${lines.out.join('; ')}.`));
     for (const line of lines.err) this.#lasts(`${nameOf(place)}: ${line}`);
+  }
+
+  /** @throws {NotAsked} for an entrant that is none of the models'. */
+  #planOf({ entrant: name, game }: PickName): Plan {
+    const entrant = this.world.models.find((model) => model.entrant === name);
+    if (entrant === undefined) throw new NotAsked(`${name} is no entrant whose picks a model decides.`);
+    return { entrant, prompt: readPrompt(this.world.prompts, entrant.prompt), game, trial: false, show: false };
   }
 
   #letsGo(board: WholeBoard): void {

@@ -3901,6 +3901,10 @@ MUTANTS = [
      'return place === this.#unanswered;',
      'return true;',
      ['src/askPass.test.ts']),
+    ('M910-a-missing-entry-is-made-again-for-an-entrant-with-no-row-that-counts', 'src/askPass.ts',
+     'if (this.#authorOf(this.#planOf(place), planned) === null) return;',
+     '',
+     ['src/askPass.test.ts']),
 ]
 
 

@@ -32,7 +32,8 @@ its game, no other game and no other entrant.
 
 Each look first does what needs no call, also for a game with nothing due:
 - an answer that waits is settled by this read of the board;
-- a pick whose entry or kept answer is not there gets it from its public record, while the game has not started;
+- a pick whose entry or kept answer is not there gets it from its public record, while the game has not started and its
+  entrant has a row that counts;
 - a market whose game has started, or whose calls are used up, is closed. One with no pick then has its public record.
 
 Two closed markets have no public record: one whose every call was stopped before its end, and one whose count could not be

@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import type { EntrantRow } from './entrants.js';
 import { callThrough, PROVIDER } from './modelCall.js';
 import { shortEasternTime } from './slateDate.js';
 import { CANADIENS, countFile, PISTONS, PLAIN, readJson, SEARCH } from './testFixtures/askBench.js';
@@ -587,6 +588,30 @@ test('an entry that is missing is written by a pass with nothing due, and no cal
     await pass.minutes(1);
     assert.deepEqual([pass.scene.bench.entries(), pass.asked.length], [before, 4]);
   }));
+
+/** What the list of entrants has of an entrant with no row that counts now. */
+const NO_ROW_NOW: Record<string, Partial<EntrantRow> | null> = {
+  'no row': null,
+  'a row that has ended': { last: 1 },
+  'a row that begins later': { first: Number.MAX_SAFE_INTEGER },
+};
+for (const [name, row] of Object.entries(NO_ROW_NOW)) {
+  test(`an entry that is missing is not written while its entrant has ${name}, which is said once, and the other entrant's is: it is written once a row counts`, () =>
+    PassScene.use(async (pass) => {
+      pass.lists(PISTONS);
+      await pass.minutes(1);
+      const before = pass.scene.bench.entries();
+      const [missing, other] = [SEARCH, PLAIN].map((entrant) => `${entrant}.${PISTONS}.total.entry`);
+      for (const file of [missing, other]) rmSync(join(pass.scene.bench.home, 'answers', String(file)));
+      pass.hasRow(SEARCH, row);
+      await pass.minutes(3);
+      const withoutIt = Object.fromEntries(Object.entries(before).filter(([file]) => file !== missing));
+      assert.deepEqual([pass.scene.bench.entries(), pass.said(/is not in the list of entrants/).length], [withoutIt, 1]);
+      pass.hasRow(SEARCH, {});
+      await pass.minutes(1);
+      assert.deepEqual([pass.scene.bench.entries(), pass.asked.length], [before, 4]);
+    }));
+}
 
 test('an answer that waits for a read is settled by a later look with no call, and is said once however many looks it waits', () =>
   PassScene.use(async (pass) => {

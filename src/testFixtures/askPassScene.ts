@@ -6,12 +6,13 @@ import type { ModelRequest } from '../ask.js';
 import type { PassWorld } from '../askPass.js';
 import { runAskPass } from '../askPassMain.js';
 import { PROVIDER_KEY_VARS } from '../config.js';
+import type { EntrantRow } from '../entrants.js';
 import type { FileLock } from '../kernelGuard.js';
 import { PROVIDER, type Call, type Came } from '../modelCall.js';
 import { readPrices } from '../modelCost.js';
 import { MODELS } from '../modelEntrants.js';
 import { timeUp } from '../runClock.js';
-import { argvOf, ask, CANADIENS, KEYS, marketsAsked, PISTONS, PLAIN, PROMPTS, provider, scored, SEARCH, type AskEnd, type Sent } from './askBench.js';
+import { argvOf, ask, CANADIENS, KEYS, marketsAsked, MODEL_ROWS, PISTONS, PLAIN, PROMPTS, provider, scored, SEARCH, type AskEnd, type Sent } from './askBench.js';
 import { answerTo, Scene } from './askScene.js';
 import { capturedBoard, ENDPOINTS, fetchGameAt, MINUTE, SECOND, type League, type ListedGame, type Listing, type PageAnswer } from './picksBench.js';
 
@@ -174,6 +175,12 @@ export class PassScene {
   /** Writes the cap of a day, in dollars. */
   caps(usd: number): void {
     writeFileSync(this.path('day-cap.json'), JSON.stringify({ usd }));
+  }
+
+  /** Changes an entrant's row in the list of entrants from one that counts at every block, or takes it away. */
+  hasRow(entrant: string, row: Partial<EntrantRow> | null): void {
+    const rows = MODEL_ROWS.flatMap((each) => (each.entrant !== entrant ? [each] : row === null ? [] : [{ ...each, ...row }]));
+    writeFileSync(this.world.entrants, JSON.stringify(rows));
   }
 
   /** Has the board list these games alone, each with its numbers fetched now. */
