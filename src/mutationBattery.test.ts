@@ -124,3 +124,31 @@ test('never a program of a run that is left when the run was ended', () =>
     if (isLeft) process.kill(id);
     assert.equal(isLeft, false);
   }));
+
+test('incomplete rows fail the process without changing verdicts or leaving mutations behind', () => {
+  const result = python(`${WITH_THE_TOOL}
+import tempfile
+from pathlib import Path
+with tempfile.TemporaryDirectory() as folder:
+    path = Path(folder) / 'source'
+    path.write_text('original', encoding='utf-8')
+    battery.REPO = folder
+    battery.MUTANTS = [('row', 'source', 'original', 'changed', ['test'])]
+    for outcome, expected in [('FAIL', 0), ('PASS', 0), ('HUNG', 1)]:
+        calls = iter(['PASS', outcome])
+        battery.run = lambda files, limit: next(calls)
+        sys.argv = ['battery']
+        status = battery.main()
+        assert status == expected, (outcome, status)
+        assert path.read_text(encoding='utf-8') == 'original'
+    battery.MUTANTS = [('invalid', 'source', 'missing', 'changed', ['test'])]
+    battery.run = lambda files, limit: 'PASS'
+    assert battery.main() == 1
+    assert path.read_text(encoding='utf-8') == 'original'
+`);
+  assert.equal(result.status, 0, result.err);
+  assert.match(result.out, /KILLED\s+1/);
+  assert.match(result.out, /SURVIVED\s+1/);
+  assert.match(result.out, /HUNG\s+1/);
+  assert.match(result.out, /INVALID\s+1/);
+});
