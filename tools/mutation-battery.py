@@ -4047,6 +4047,8 @@ def main():
         names = [m for m, v in results if v == verdict]
         print('%-9s %d%s' % (verdict, len(names), (': ' + ', '.join(names)) if names and verdict != 'KILLED' else ''))
 
+    return int(any(verdict in ('INVALID', 'HUNG') for _, verdict in results))
+
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
