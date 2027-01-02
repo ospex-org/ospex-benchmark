@@ -157,6 +157,11 @@ export class PassScene {
     return this.scene.now;
   }
 
+  /** The number of the block that the board has now. */
+  get block(): number {
+    return Number(this.listings.nba.block.number);
+  }
+
   /** The names of the locks that are held now. */
   get locks(): string[] {
     return [...this.held].map((path) => basename(path)).sort();
@@ -177,9 +182,10 @@ export class PassScene {
     writeFileSync(this.path('day-cap.json'), JSON.stringify({ usd }));
   }
 
-  /** Changes an entrant's row in the list of entrants from one that counts at every block, or takes it away. */
-  hasRow(entrant: string, row: Partial<EntrantRow> | null): void {
-    const rows = MODEL_ROWS.flatMap((each) => (each.entrant !== entrant ? [each] : row === null ? [] : [{ ...each, ...row }]));
+  /** Changes an entrant's row in the list of entrants from one that counts at every block, or takes it away. A second row may stand beside it. */
+  hasRow(entrant: string, row: Partial<EntrantRow> | null, second: Partial<EntrantRow> | null = null): void {
+    const changes = [row, second].filter((change) => change !== null);
+    const rows = MODEL_ROWS.flatMap((each) => (each.entrant !== entrant ? [each] : changes.map((change) => ({ ...each, ...change }))));
     writeFileSync(this.world.entrants, JSON.stringify(rows));
   }
 

@@ -3948,6 +3948,10 @@ MUTANTS = [
      'if (this.#authorOf(this.#planOf(place), planned) === null) return;',
      '',
      ['src/askPass.test.ts']),
+    ('M911-an-answer-that-waits-is-settled-only-where-a-row-counts-at-the-read-that-settles-it', 'src/askPass.ts',
+     'endEarlier(place, board.listed(game), this.#worldOf(noCall, this.#purse, lines));',
+     'if (open === null || this.#authorOf(this.#planOf(place), plannedNow(open, this.#quiet)) !== null) endEarlier(place, board.listed(game), this.#worldOf(noCall, this.#purse, lines));',
+     ['src/askPass.test.ts']),
 ]
 
 

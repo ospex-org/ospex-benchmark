@@ -9,10 +9,10 @@ import { fileURLToPath } from 'node:url';
 import type { EntrantRow } from './entrants.js';
 import { callThrough, PROVIDER } from './modelCall.js';
 import { shortEasternTime } from './slateDate.js';
-import { CANADIENS, countFile, PISTONS, PLAIN, readJson, SEARCH } from './testFixtures/askBench.js';
+import { CANADIENS, countFile, MODEL_ADDRESSES, PISTONS, PLAIN, readJson, SEARCH } from './testFixtures/askBench.js';
 import { answerTo, FAULT, NO_NUMBER } from './testFixtures/askScene.js';
 import { CAP, GOOD, LAB, mostAtOnce, OTHER_KEY, OTHER_LAB, PassScene, type Answer, type Asked, type Back } from './testFixtures/askPassScene.js';
-import { Bench, ENDPOINTS, fetchedAt, HOUR, MINUTE, numbersOf, SECOND } from './testFixtures/picksBench.js';
+import { Bench, ENDPOINTS, fetchedAt, HOUR, MINUTE, numbersOf, SECOND, TEST_AUTHOR } from './testFixtures/picksBench.js';
 import { complaintsOf, startLine, withSystemd } from './testFixtures/units.js';
 
 /** Captured games by how long after the first look of a case they start: 86, 116 and 206 minutes. */
@@ -631,6 +631,33 @@ test('an answer that waits for a read is settled by a later look with no call, a
     await pass.minutes(1);
     assert.deepEqual([pass.asked.length, pass.entries().length], [1, 1]);
   }));
+
+/** What the list of entrants has of an entrant whose row ended at a block: that row alone, or a second one beside it that counts from the next block on. */
+const ENDED_AT: Record<string, (block: number) => [Partial<EntrantRow>, Partial<EntrantRow> | null]> = {
+  'has ended': (block) => [{ last: block }, null],
+  'has ended and a second one with another address counts': (block) => [{ last: block }, { address: TEST_AUTHOR, first: block + 1 }],
+};
+for (const [name, endedAt] of Object.entries(ENDED_AT)) {
+  test(`an answer that waits gets its entry, with the address of the row that counted at the block of its read, also where that row ${name} by the look that settles it`, () =>
+    PassScene.use(async (pass) => {
+      pass.entrants = { [LAB]: [SEARCH] };
+      pass.lists(PISTONS);
+      pass.scene.only(PISTONS, 'total');
+      pass.does[LAB] = () => {
+        pass.scene.blocked = () => ({ nba: [NOT_SHOWN], nhl: [NOT_SHOWN] });
+        return GOOD;
+      };
+      const { block } = pass;
+      await pass.minutes(2);
+      assert.deepEqual([pass.said(/waits for a read/).length, pass.entries()], [1, []]);
+      pass.hasRow(SEARCH, ...endedAt(block));
+      pass.scene.blocked = null;
+      await pass.minutes(1);
+      assert.deepEqual([pass.entries(), pass.asked.length], [[`${SEARCH}.${PISTONS}.total`], 1]);
+      const { author } = pass.scene.entry(PISTONS, 'total') ?? assert.fail('there is no entry');
+      assert.deepEqual([author, pass.scene.records().map(({ read }) => read?.block)], [MODEL_ADDRESSES[SEARCH], [block]]);
+    }));
+}
 
 test('a clock that is set back and an old copy of the board make no pick of an answer that waits once its game has started, while another call keeps the run at work', () =>
   PassScene.use(async (pass) => {
