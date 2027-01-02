@@ -82,3 +82,40 @@ jobs:
       - name: Test
         run: yarn test
         timeout-minutes: 20
+
+  # The suite as an ordinary account of a Linux machine runs it: each file that
+  # git writes, and each one that the suite makes, can be written by the group
+  # too. The checkout is plain git, because the action that checks out does not
+  # take a step's umask, and the step after it fails where a file of the
+  # checkout has another mode.
+  build-group-writable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash -c "umask 0002 && exec bash -eo pipefail {0}"
+    steps:
+      - name: Checkout
+        run: |
+          git init -q .
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+
+      - name: The umask, and the modes of the files that git wrote
+        run: |
+          test "$(umask)" = 0002
+          git ls-files -z | xargs -0 stat -c %a | sort | uniq -c
+          test -z "$(git ls-files -z | xargs -0 stat -c '%a %n' | grep -vE '^(664|775) ')"
+
+      - name: Set up the Node that runs the units
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.node-version'
+          cache: 'yarn'
+
+      - name: Install
+        run: yarn install --frozen-lockfile --ignore-scripts
+
+      - name: Test
+        run: yarn test
+        timeout-minutes: 20
