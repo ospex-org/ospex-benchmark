@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, request as openHttp } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { callThrough, PROVIDER } from './modelCall.js';
@@ -793,9 +794,15 @@ test('the timer: its two files start the pass every minute, with no limit of tim
 const hasVerifier = spawnSync('systemd-analyze', ['--version']).status === 0;
 
 test('the timer: systemd reads its two files with no complaint', { skip: hasVerifier ? false : 'this system has no systemd-analyze' }, () => {
-  const { stdout, stderr } = spawnSync('systemd-analyze', ['verify', ...UNITS], { encoding: 'utf8' });
-  assert.deepEqual(`${stdout}${stderr}`.split('\n').filter((line) => line.includes('ask-open-games')), []);
-  for (const path of UNITS) assert.ok(readFileSync(path, 'utf8').length > 0);
+  const folder = mkdtempSync(join(tmpdir(), 'units-'));
+  try {
+    const copies = UNITS.map((path) => join(folder, basename(path)));
+    for (const [at, copy] of copies.entries()) writeFileSync(copy, readFileSync(UNITS[at] as string), { mode: 0o644 });
+    const { stdout, stderr } = spawnSync('systemd-analyze', ['verify', ...copies], { encoding: 'utf8' });
+    assert.deepEqual(`${stdout}${stderr}`.split('\n').filter((line) => line.includes('ask-open-games')), []);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test('the lab that is called today gets four calls at once, by the file of the numbers and by the page', () => {

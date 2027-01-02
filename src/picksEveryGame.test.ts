@@ -718,11 +718,12 @@ test('the timer: systemd reads its two files with no complaint', { skip: hasVeri
       const { stdout, stderr } = spawnSync('systemd-analyze', ['verify', ...units], { encoding: 'utf8' });
       return `${stdout}${stderr}`.split('\n').filter((line) => line.includes('picks.'));
     };
-    assert.deepEqual(complaints(UNITS), []);
-    const spoilt = UNITS.map((path) => {
-      const copy = join(bench.root, basename(path));
-      writeFileSync(copy, readFileSync(path, 'utf8').replace('Type=oneshot', 'Type=once').replace('=minutely', '=sometimes'));
-      return copy;
-    });
-    assert.notDeepEqual(complaints(spoilt), []);
+    const written = (change: (text: string) => string): string[] =>
+      UNITS.map((path) => {
+        const copy = join(bench.root, basename(path));
+        writeFileSync(copy, change(readFileSync(path, 'utf8')));
+        return copy;
+      });
+    assert.deepEqual(complaints(written((text) => text)), []);
+    assert.notDeepEqual(complaints(written((text) => text.replace('Type=oneshot', 'Type=once').replace('=minutely', '=sometimes'))), []);
   }));
