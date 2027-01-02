@@ -119,3 +119,51 @@ jobs:
       - name: Test
         run: yarn test
         timeout-minutes: 20
+
+  battery-rows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash -c "umask 0002 && exec bash -eo pipefail {0}"
+    steps:
+      - name: Checkout
+        run: |
+          git init -q .
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+
+      - name: The umask, and the modes of the files that git wrote
+        run: |
+          test "$(umask)" = 0002
+          git ls-files -z | xargs -0 stat -c %a | sort | uniq -c
+          test -z "$(git ls-files -z | xargs -0 stat -c '%a %n' | grep -vE '^(664|775) ')"
+
+      - name: Set up the Node that runs the units
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.node-version'
+          cache: 'yarn'
+
+      - name: Install
+        run: yarn install --frozen-lockfile --ignore-scripts
+
+      - name: The rows of the battery
+        run: |
+          python3 -B tools/mutation-battery.py \
+            M836-with-a-folder-to-flush-a-file-that-takes-a-place-is-not-flushed-there \
+            M837-with-a-folder-to-flush-a-new-file-is-not-flushed-there \
+            M423-the-timer-names-the-switch \
+            M889-the-unit-of-the-asks-gets-the-node \
+            M891-the-unit-of-the-asks-runs-another-command \
+            M480-a-name-that-no-row-has-runs-the-control-alone \
+            M481-the-names-are-looked-at-after-the-control \
+            M900-a-unit-takes-the-node-that-a-shell-finds \
+            M901-a-unit-goes-on-to-another-node-when-its-own-is-not-there \
+            M902-a-unit-names-a-version-of-its-own \
+            M903-a-published-probability-is-off-in-its-twelfth-digit \
+            M904-a-number-of-the-table-that-no-power-gives-is-off-in-its-last-digit \
+            M905-with-a-checkout-that-the-group-can-write-a-bench-copies-the-mode \
+            M906-with-process-groups-only-the-first-process-of-a-run-is-ended \
+            M907-with-process-groups-the-program-that-ends-a-run-is-the-one-of-windows
+        timeout-minutes: 50
