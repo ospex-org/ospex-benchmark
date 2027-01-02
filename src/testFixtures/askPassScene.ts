@@ -194,12 +194,12 @@ export class PassScene {
     return ask(this.scene.bench, argvOf(game, SEARCH), { ...this.world, clock: () => this.scene.bench.clock(), count: timeUp, call });
   }
 
-  /** Starts a run now, whether or not another one works. */
-  start(): PassRun {
+  /** Starts a run now, whether or not another one works. The timer gives it no argument. */
+  start(argv: readonly string[] = []): PassRun {
     const run: PassRun = { code: null, isStopped: false };
     this.started += 1;
     this.running.add(run);
-    void this.ending(run);
+    void this.ending(run, argv);
     return run;
   }
 
@@ -335,10 +335,10 @@ export class PassScene {
     };
   }
 
-  private async ending(run: PassRun): Promise<void> {
+  private async ending(run: PassRun, argv: readonly string[]): Promise<void> {
     const mine = new Set<string>();
     try {
-      run.code = await runAskPass([], this.worldOf(run, mine));
+      run.code = await runAskPass(argv, this.worldOf(run, mine));
     } catch (error) {
       if (!run.isStopped) this.crash = { error };
     }

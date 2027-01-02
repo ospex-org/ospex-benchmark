@@ -3893,6 +3893,10 @@ MUTANTS = [
      'const board = await this.#time.readBoard();',
      'const board = await (this.#time = runClock(this.world)).readBoard();',
      ['src/askPass.test.ts']),
+    ('M908-the-pass-runs-with-an-argument', 'src/askPassMain.ts',
+     'if (argv.length > 0) throw',
+     'if (argv.length < 0) throw',
+     ['src/askPass.test.ts']),
 ]
 
 

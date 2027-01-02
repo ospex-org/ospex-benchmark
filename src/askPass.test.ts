@@ -722,6 +722,31 @@ test('a lab with no key is not called, which is said once, and the other lab is'
     { [OTHER_KEY]: undefined },
   ));
 
+/** What a person could start the pass with, by what it would pick. */
+const ARGUMENTS: Record<string, readonly string[]> = {
+  'a game': ['--game', PISTONS],
+  'an entrant': ['--entrant', SEARCH],
+  'a market': ['--market', 'total'],
+  'a side': ['--side', 'under'],
+  'a game with no flag': [PISTONS],
+  'none of these': ['--show'],
+  'nothing, as it is empty': [''],
+};
+for (const [name, argv] of Object.entries(ARGUMENTS)) {
+  test(`the pass takes no argument: with one that picks ${name} it asks nothing, reads no board, writes no file and says its usage, and without it all that is due is asked`, () =>
+    PassScene.use(async (pass) => {
+      pass.lists(PISTONS);
+      const files = pass.files();
+      const run = pass.start(argv);
+      await pass.passes(MINUTE);
+      assert.deepEqual(pass.asked, []);
+      assert.deepEqual([run.code, pass.said(/./), pass.files(), pass.scene.bench.requests], [1, ['usage: yarn -s ask-open-games\nNothing was run.'], files, []]);
+      pass.start();
+      await pass.passes(MINUTE);
+      assert.equal(pass.asked.length, 4);
+    }));
+}
+
 /** The settings of the chain and of the courier, each with a made-up value. */
 const OF_THE_CHAIN = { ...ENDPOINTS, OSPEX_TAKE_MAIN: '/a-made-up-folder/main.js', OSPEX_ENTRY_COST_CAP: 'a-made-up-cost' };
 for (const [name, value] of Object.entries(OF_THE_CHAIN)) {
