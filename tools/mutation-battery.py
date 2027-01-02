@@ -29,8 +29,8 @@ Windows specifics, all learned the hard way and all load-bearing here:
     call kills `cmd.exe` and leaves the `node` grandchild holding the stdout
     pipe, so the parent then blocks forever reading a pipe nobody will close --
     reporting nothing, scoring nothing, and orphaning test runners.
-  * a run that passes its limit is ended as a TREE, not just its root: with `taskkill /F /T` here, and as a
-    process group on a system that has those.
+  * a run that passes its limit is ended as a TREE, not just its root: with
+    `taskkill /F /T` here, and as a process group on a system that has those.
   * every verdict is flushed, so a wedged battery is distinguishable from a
     slow one.
   * the tree is restored in a `finally`, so a hang cannot stack the next mutant
@@ -46,6 +46,9 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROW_LIMIT = 600
 CONTROL_LIMIT = 1200
+
+with io.open(os.path.join(REPO, '.node-version'), encoding='utf-8') as named:
+    UNITS_NODE = named.read().strip()
 
 # (id, file, needle, replacement, [test files whose failure counts as a kill])
 #
@@ -3911,7 +3914,7 @@ MUTANTS = [
      ['src/unitsNode.test.ts']),
     ('M902-a-unit-names-a-version-of-its-own', 'operations/ask-open-games.service',
      '$$(cat .node-version)',
-     '26.15.1',
+     UNITS_NODE,
      ['src/unitsNode.test.ts']),
     ('M903-a-published-probability-is-off-in-its-twelfth-digit', 'data/totals-dispersion-TOTALS_V1_PROVISIONAL.json',
      '0.10861571052475079',
